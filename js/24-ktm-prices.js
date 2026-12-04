@@ -2,6 +2,18 @@
 (function (root) {
     'use strict';
     const norm = v => String(v ?? '').trim().toLowerCase().replace(/\s+/g,' ');
+    const nonBrands = new Set(['diverse','unbekannt','meterware','montage','montage techniker','service',
+        'dübel/schrauben','dübel','schrauben','kabelbinder','kältemittel','kabelkanäle','zubehör',
+        'arbeitsleistung','kondensat','kupfer & rohrsysteme','befestigung & montage','elektroinstallation',
+        'steuerung & regelung','klimageräte','steuerleitung','rohrisolierung','zuleitung','kompakt','zweck']);
+    const knownSuppliers=new Set(['schiessl','klimastore','klima store','klima-store','kältetechnikshop.com']);
+    function ktmIsSupplierLabel(value) {
+        const name=norm(value);
+        return (name.length<=72&&/\p{L}/u.test(name)&&!/[;:|<>"=]/.test(name)&&!nonBrands.has(name)&&
+            !/^(?:r|hfc[- ]?)\d{2,4}[a-z]?$/.test(name)&&
+            !/^(?:warengruppe\b|artikelnummer\b|bruttopreise\b|importbasis\b|empfohlene feldstruktur\b|live-web-snapshot\b|nk\/tk nur\b|quelle url\b|taxonomie der\b|webquellen,)/.test(name));
+    }
+    const ktmIsManufacturerLabel=value=>ktmIsSupplierLabel(value)&&!knownSuppliers.has(norm(value));
     const measure = v => norm(v).replace(/×/g,'x').replace(/[″”]/g,'"').replace(/\s+/g,'');
     const unitName = v => { const x = norm(v).replace(/\.$/,''); return ({lfm:'m', meter:'m', st:'stk', stück:'stk', stueck:'stk', stunden:'std', h:'std', packung:'paket'})[x] || x; };
     const number = v => {
@@ -30,16 +42,21 @@
         const catalogueNet = stored == null ? null : stored / (m?.priceIncludesVat === true ? 1+vat : 1);
         const specific = percent(m?.dealerDiscount);
         const byName = (key) => percent(Object.entries(discounts || {}).find(([k]) => norm(k) === norm(key) && norm(key))?.[1]);
-        const supplier = norm(m?.supplier) && norm(m?.manufacturer) ? byName(m.supplier + '|' + m.manufacturer) : null;
-        const dealer = specific ?? supplier ?? byName(m?.manufacturer);
+        const supplierName=norm(m?.supplier)||(/^Schiessl DATANORM /i.test(m?.notes||'')?'schiessl':'');
+        const manufacturer=ktmIsManufacturerLabel(m?.manufacturer)?m.manufacturer:'';
+        const supplier = ktmIsSupplierLabel(supplierName) && manufacturer ? byName(supplierName+'|'+manufacturer) : null;
+        const brand=manufacturer?byName(manufacturer):null;
+        const supplierDefault=ktmIsSupplierLabel(supplierName)?byName('Lieferant:'+supplierName):null;
+        const dealer = specific ?? supplier ?? supplierDefault ?? brand;
         const buyer = percent(customerDiscountPercent) ?? 0;
         const listNet = divisor && catalogueNet != null ? catalogueNet/divisor : null;
         const saleNet = listNet == null ? null : round(listNet*(1-buyer/100));
         const saleGross = saleNet == null ? null : round(saleNet*(1+vat));
         const ekNet = listNet == null || dealer == null ? null : listNet*(1-dealer/100);
         const ekGross = ekNet == null ? null : round(ekNet*(1+vat));
+        const dealerSource= specific != null ? 'Artikelrabatt' : supplier != null || supplierDefault != null ? 'Lieferantenrabatt' : brand != null ? 'Markenrabatt' : 'fehlt';
         return {known:listNet != null,listNet,saleNet,saleGross,ekNet,ekGross,unit:targetUnit ?? m?.unit ?? '',
-            dealerDiscountPercent:dealer,ekSource:ekNet == null ? 'fehlt' : specific != null ? 'Artikelrabatt' : supplier != null ? 'Lieferantenrabatt' : 'Markenrabatt',
+            dealerDiscountPercent:dealer,dealerSource,ekSource:ekNet == null ? 'fehlt' : dealerSource,
             recordedEkNet:divisor && amount(m?.purchasePrice) != null ? amount(m.purchasePrice)/divisor : null,
             priceSource:m?.listPriceSource || m?.priceSource || 'Materialstamm',divisor,vat};
     }
@@ -63,5 +80,7 @@
     root.ktmCatalogPrice = ktmCatalogPrice;
     root.ktmCatalogConflicts = ktmCatalogConflicts;
     root.ktmCatalogUnit = unitName;
+    root.ktmIsManufacturerLabel=ktmIsManufacturerLabel;
+    root.ktmIsSupplierLabel=ktmIsSupplierLabel;
     if (typeof module !== 'undefined') module.exports = { ktmCatalogKey,ktmCatalogPrice,ktmCatalogConflicts,ktmCatalogUnit };
 })(globalThis);

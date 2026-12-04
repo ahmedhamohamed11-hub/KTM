@@ -1606,6 +1606,11 @@ function compressImage(file, maxWidth = 800, quality = 0.7) {
             const raw = await getSetting('dealerDiscounts', '');
             let map = {};
             try { map = raw ? JSON.parse(raw) : {}; } catch (e) { map = {}; }
+            if(!map || Array.isArray(map) || typeof map!=='object')map={};
+            const local=await window.ktmPrivatePrices?.get('rebate').catch(()=>undefined);
+            if(local!=null && String(local).trim()!=='' && Number.isFinite(Number(local)) && Number(local)>=0 && Number(local)<=100){
+                map['Lieferant:Schiessl']=Number(local);
+            }
             window.__ktmDealerDiscounts = map;
             return map;
         }

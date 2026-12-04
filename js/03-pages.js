@@ -2493,7 +2493,7 @@
                         </div>
                         <div class="nav-card" onclick="app.openDealerDiscounts()">
                             <div class="card-icon teal">🏷️</div>
-                            <div><div class="card-title">Händlerrabatte</div><div class="card-subtitle">EK-Rabatt je Marke (LG, Daikin ...)</div></div>
+                            <div><div class="card-title">Händlerrabatte</div><div class="card-subtitle">EK-Rabatt je Lieferant oder Marke</div></div>
                         </div>
                         <div class="nav-card" onclick="app.confirmImportKatalog()">
                             <div class="card-icon teal">📥</div>

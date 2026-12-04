@@ -6497,60 +6497,80 @@
                 this.navigate('materials');
             },
 
-            // ===== Händlerrabatte je Marke =====
+            // ===== Einkaufsrabatte nach Lieferant oder Marke =====
             async openDealerDiscounts() {
-                const raw = await getSetting('dealerDiscounts', '');
-                let map = {};
-                try { map = raw ? JSON.parse(raw) : {}; } catch (e) { map = {}; }
-                // Marken aus dem Materialkatalog sammeln + gängige vorschlagen
-                const mats = await db.getAll('materials');
-                const brands = [...new Set([...Object.keys(map), ...mats.map(m => m.manufacturer).filter(Boolean), 'LG', 'Daikin', 'Samsung', 'Hisense'])].sort();
-
-                showModal('Händlerrabatte je Marke', `
-                    <div style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;">
-                        Trag hier ein, wie viel <strong>Rabatt auf den Listenpreis</strong> du bei welcher Marke bekommst. Die App rechnet daraus automatisch deinen <strong>Einkaufspreis</strong> und <strong>Gewinn</strong>.
-                    </div>
+                const [raw,mats,schiessl] = await Promise.all([
+                    getSetting('dealerDiscounts',''),db.getAll('materials'),
+                    ktmPrivatePrices.get('rebate').catch(()=>undefined),
+                ]);
+                const parse = raw => {
+                    try {
+                        const o=JSON.parse(raw);
+                        return o && typeof o==='object' && !Array.isArray(o) ? o : {};
+                    } catch { return {}; }
+                };
+                const map=parse(raw);
+                const supplierPrefix='Lieferant:';
+                const brand=window.ktmIsManufacturerLabel;
+                const supplier=window.ktmIsSupplierLabel;
+                const numbered = value => value == null || String(value).trim()==='' || !Number.isFinite(Number(value)) || Number(value)<0 || Number(value)>100 ? '' : String(Number(value));
+                const labels = (values,valid) => [...new Map(values.map(x=>String(x??'').trim()).filter(valid).map(x=>[x.toLowerCase(),x])).values()].sort((a,b)=>a.localeCompare(b,'de-AT'));
+                const suppliers=labels(['Klimastore',...mats.map(m=>m.supplier),...Object.keys(map).filter(k=>k.startsWith(supplierPrefix)).map(k=>k.slice(supplierPrefix.length))],x=>supplier(x)&&x.toLowerCase()!=='schiessl');
+                const brands=labels(['Bosch','Daikin','Hisense','LG','Samsung',...mats.map(m=>m.manufacturer),...Object.keys(map)],brand);
+                const count=Object.keys(map).filter(k=>!brand(k)&&!k.startsWith(supplierPrefix)&&!k.includes('|')).length;
+                const field=(k,label,val)=>`<div class="dd-row"><label>${escapeHtml(label)}</label><div class="dd-input"><input aria-label="${escapeHtml(label+' Einkaufsrabatt')}" type="number" min="0" max="100" step="any" data-dd-key="${escapeHtml(k)}" value="${numbered(val)}" placeholder="offen"> <span>%</span></div></div>`;
+                const mapped = (key)=>Object.keys(map).find(k=>k.trim().toLowerCase()===key.toLowerCase())??key;
+                const modal=showModal('Einkaufsrabatte nach Lieferant und Marke',`
+                    <p>Ein Rabatt gilt für die ganze Liste deiner Lieferanten oder Marke. Leer heißt unbekannt; 0 % heißt kein Rabatt. Feste Einkaufspreise und Artikelrabatte bleiben erhalten.</p>
+                    <h4>Lieferanten</h4>
                     <div class="dd-list">
-                        ${brands.map(b => `
-                            <div class="dd-row">
-                                <label>${escapeHtml(b)}</label>
-                                <div class="dd-input"><input type="number" min="0" max="100" step="1" data-brand="${escapeHtml(b)}" value="${map[b] != null ? map[b] : ''}" placeholder="0"> <span>%</span></div>
-                            </div>`).join('')}
+                        ${field('@local-schiessl','Schiessl',schiessl)}
+                        ${suppliers.map(x=>{const k=mapped(supplierPrefix+x);return field(k,x,map[k]);}).join('')}
                     </div>
-                    <div class="form-group" style="margin-top:12px;">
-                        <label>Weitere Marke hinzufügen</label>
-                        <input type="text" id="ddNewBrand" placeholder="Marke eingeben und speichern">
+                    <p>Schiessl wird nur in diesem Browser gespeichert. Für eine ganze neue Preisliste öffne den Produktkatalog.</p>
+                    <button class="btn btn-outline btn-sm" type="button" data-dd-catalog>Zum Produktkatalog</button>
+                    <h4 style="margin-top:14px">Marken</h4>
+                    <div class="dd-list">
+                        ${brands.map(x=>{const k=mapped(x);return field(k,x,map[k]);}).join('')}
                     </div>
-                `, async () => {
-                    const newMap = {};
-                    document.querySelectorAll('.dd-row input[data-brand]').forEach(inp => {
-                        const v = parseFloat(inp.value);
-                        if (v > 0) newMap[inp.dataset.brand] = v;
-                    });
-                    const nb = document.getElementById('ddNewBrand')?.value.trim();
-                    if (nb && !(nb in newMap)) newMap[nb] = 0;
-                    await setSetting('dealerDiscounts', JSON.stringify(newMap));
-                    window.__ktmDealerDiscounts = newMap;
-
-                    // Ein gespeicherter fester EK ueberstimmt jeden Markenrabatt. Deshalb
-                    // hier anbieten, die festen EK der betroffenen Marken zu loeschen -
-                    // sonst wirkt ein neu eingetragener Rabatt scheinbar gar nicht.
-                    const marken = Object.keys(newMap);
-                    const mats = await db.getAll('materials');
-                    const betroffen = mats.filter(m => Number(m.purchasePrice) > 0
-                        && marken.includes((m.manufacturer || '').trim()));
-                    if (betroffen.length) {
-                        const ok = await showConfirm(
-                            `Bei <strong>${betroffen.length}</strong> Artikeln dieser Marken ist ein fester Einkaufspreis gespeichert. ` +
-                            `Der hat Vorrang – der Rabatt würde dort nicht greifen.<br><br>Feste Einkaufspreise löschen und den Händlerrabatt verwenden?`,
-                            { title: 'Feste Einkaufspreise gefunden', okText: 'Löschen, Rabatt nutzen', cancelText: 'Behalten' });
-                        if (ok) {
-                            for (const m of betroffen) await db.put('materials', { ...m, purchasePrice: 0 });
-                            showToast(`${betroffen.length} feste Einkaufspreise gelöscht – Händlerrabatte gelten jetzt.`, 'success');
-                            return;
-                        }
+                    <p>Bei einem bekannten Lieferanten gilt dessen Rabatt. Ohne Lieferantenrabatt gilt der Markenrabatt. Ein gespeicherter Rabatt für genau diese Kombination hat Vorrang. Rabatte werden nicht zusammengerechnet.</p>
+                    ${count?`<p>${count} unklare alte Einträge bleiben gespeichert, werden aber nicht als Marken verwendet. Artikelnummern und Warengruppen sind keine Marken.</p>`:''}
+                    <div class="form-group">
+                        <label for="ddNewBrand">Weitere Marke hinzufügen</label>
+                        <input type="text" id="ddNewBrand" placeholder="Markenname">
+                    </div>
+                    <p data-dd-error role="status"></p>
+                `,async overlay=>{
+                    const error=overlay.querySelector('[data-dd-error]');
+                    error.textContent='';
+                    const fields=[...overlay.querySelectorAll('input[data-dd-key]')];
+                    if(fields.some(input=>!input.validity.valid)){
+                        error.textContent='Bitte einen Rabatt zwischen 0 und 100 % eingeben.';return;
                     }
-                    showToast('Händlerrabatte gespeichert.', 'success');
+                    const nb=overlay.querySelector('#ddNewBrand').value.trim();
+                    if(nb&&!brand(nb)){error.textContent='Bitte einen Markennamen eingeben, keine Nummer oder Warengruppe.';return;}
+                    try {
+                        const next=Object.assign(Object.create(null),parse(await getSetting('dealerDiscounts','')));
+                        let changed=false,privateChange;
+                        for(const input of fields){
+                            if(input.value===input.defaultValue)continue;
+                            const k=input.dataset.ddKey, v=input.value===''?null:Number(input.value);
+                            if(k==='@local-schiessl'){privateChange=v;continue;}
+                            if(v==null)delete next[k];else next[k]=v;
+                            changed=true;
+                        }
+                        if(nb && !Object.keys(next).some(k=>k.trim().toLowerCase()===nb.toLowerCase())){
+                            next[nb]=null;changed=true;
+                        }
+                        if(changed)await setSetting('dealerDiscounts',JSON.stringify(next));
+                        if(privateChange!==undefined)await ktmPrivatePrices.set('rebate',privateChange===null?null:String(privateChange));
+                        window.__ktmDealerDiscounts=null;
+                        overlay.remove();
+                        showToast('Einkaufsrabatte gespeichert.','success');
+                    }catch{error.textContent='Die Änderung konnte nicht vollständig gespeichert werden. Bitte erneut öffnen und prüfen.';}
+                });
+                modal?.querySelector('[data-dd-catalog]')?.addEventListener('click',()=>{
+                    modal.remove();app.navigate('produktkatalog');
                 });
             },
 
@@ -6923,11 +6943,11 @@
                     const purchEl = modal.querySelector('#matPurchasePrice');
                     const box = modal.querySelector('#matProfitBox');
                     const brandOf = () => (modal.querySelector('#matManufacturer')?.value || mat?.manufacturer || '').trim();
+                    const suggestedRate = () => ktmCatalogPrice({...mat,manufacturer:brandOf(),dealerDiscount:null},discounts);
                     const effectiveDiscount = () => {
                         const manual = discEl.value.trim();
                         if (manual !== '') return parseFloat(manual) || 0;
-                        const b = brandOf();
-                        return discounts[b] != null ? discounts[b] : null; // null = kein Marken-Rabatt hinterlegt
+                        return suggestedRate().dealerDiscountPercent;
                     };
                     const recalc = (fromDiscount) => {
                         const sell = parseFloat(sellEl.value) || 0;
@@ -6942,13 +6962,13 @@
                         const profit = sell - purch;
                         const marginPct = sell > 0 ? (profit / sell * 100) : 0;
                         const hasIndividual = discEl.value.trim() !== '';
-                        const b = brandOf();
-                        const brandRate = discounts[b];
+                        const brandRate = suggestedRate().dealerDiscountPercent;
+                        const rebateSource=suggestedRate().dealerSource;
                         let discInfo;
                         if (hasIndividual) {
-                            discInfo = `Individueller Rabatt ${parseFloat(discEl.value) || 0}%` + (brandRate != null ? ` <a href="#" id="matDiscReset" style="color:var(--accent);font-weight:600;">↺ auf Marke ${escapeHtml(b)} (${brandRate}%)</a>` : '');
+                            discInfo = `Individueller Rabatt ${parseFloat(discEl.value) || 0}%` + (brandRate != null ? ` <a href="#" id="matDiscReset" style="color:var(--accent);font-weight:600;">↺ Standard anwenden (${brandRate}%)</a>` : '');
                         } else if (disc != null) {
-                            discInfo = `Rabatt ${disc}% (aus Marke ${escapeHtml(b)})`;
+                            discInfo = `Rabatt ${disc}% (${rebateSource==='Lieferantenrabatt'?'Lieferant':'Marke'})`;
                         } else {
                             discInfo = 'kein Rabatt hinterlegt';
                         }

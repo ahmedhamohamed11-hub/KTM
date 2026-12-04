@@ -420,7 +420,7 @@
         f('save').addEventListener('click',async ()=>{
             const v=f('ek').value;
             if((v!==''&&pct(v)==null)||f('ek').validity.badInput){showToast('Bitte 0 bis 100 % eingeben.','error');return;}
-            await ktmPrivatePrices.set('rebate',v||null);showToast(v===''?'Einkaufsrabatt zurückgesetzt.':'Schiessl-Standard gespeichert.','success');
+            await ktmPrivatePrices.set('rebate',v||null);root.__ktmDealerDiscounts=null;showToast(v===''?'Einkaufsrabatt zurückgesetzt.':'Schiessl-Standard gespeichert.','success');
         });
         for(const k of ['mode','source']) f(k).addEventListener('change',()=>{shown=36;filters();draw();});
         for(const k of ['category','brand','state','ek'])f(k).addEventListener('input',()=>{shown=36;draw();});

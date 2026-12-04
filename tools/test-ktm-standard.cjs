@@ -35,3 +35,14 @@ assert.match(ktmStandardRows([...mats,clash],set,{},5,{},20).issues.join(' '),/P
 const missing=mats.map(x=>x.id==='duct'?{...x,sellingPrice:0}:x);
 assert.match(ktmStandardRows(missing,set,{},5,{},20).issues.join(' '),/Netto-Listenpreis fehlt/);
 console.log('OK: 100/95/114/80/96; brutto gespeicherter Listenpreis; Mengen und Gebinde; Bosch 5 m; Fehlpreis und Konflikte blockieren.');
+
+const priceGroup = {sellingPrice:100,unit:'Stk',manufacturer:'LG',supplier:'Klimastore'};
+const rates = {'Lieferant:Klimastore':30,LG:20,Meterware:100,'4156':100};
+assert.equal(ktmCatalogPrice(priceGroup,rates).ekNet,70);
+assert.equal(ktmCatalogPrice(priceGroup,rates).ekSource,'Lieferantenrabatt');
+assert.equal(ktmCatalogPrice(priceGroup,{...rates,'Klimastore|LG':10}).ekNet,90);
+assert.equal(ktmCatalogPrice({...priceGroup,dealerDiscount:0},rates).ekNet,100);
+assert.equal(ktmCatalogPrice({...priceGroup,supplier:'Anderer Händler'},rates).ekNet,80);
+assert.equal(ktmCatalogPrice({...priceGroup,supplier:'',manufacturer:'Meterware'},rates).ekNet,null);
+assert.equal(ktmCatalogPrice({...priceGroup,supplier:'',manufacturer:'4156'},rates).ekNet,null);
+assert.equal(ktmCatalogPrice({...priceGroup,supplier:'',notes:'Schiessl DATANORM 2026-03-01'},{'Lieferant:Schiessl':10,LG:30}).ekNet,90);
