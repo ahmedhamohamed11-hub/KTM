@@ -20,38 +20,88 @@
         {key:'mount',name:'Befestigung nach Montageart',category:'befestigung & montage',meter:false,optional:true,nameCheck:/wandkonsole|standfuß|big foot|bodenkonsole/i},
         {key:'small',name:'Kleinmaterial',category:'befestigung & montage',meter:false,optional:true,nameCheck:/kleinmaterial/i}
     ];
-    const emptyHeat=()=>({area:'',windows:'',persons:'',dir:'sued',shade:'normal',building:'normal'});
-    function heatEstimate(r){
-        const number=v=>/^\d+(?:[.,]\d+)?$/.test(String(v??'').trim())?Number(String(v).trim().replace(',','.')):NaN;
-        const area=number(r?.area), windows=number(r?.windows), persons=number(r?.persons);
-        if(!Number.isFinite(area)||!(area>0)||!Number.isFinite(windows)||!Number.isFinite(persons))return null;
-        return calcRoomLoad({area,windows,persons,dir:r.dir,shade:r.shade},r.building).total;
+    const emptyHeat=()=>({roomLength:'',roomWidth:'',height:'',area:'',windows:'',persons:'',dir:'sued',shade:'normal',building:'normal'});
+    const decimal=v=>/^\d+(?:[.,]\d+)?$/.test(String(v??'').trim())?Number(String(v).trim().replace(',','.')):NaN;
+    const finitePositive=v=>Number.isFinite(v)&&v>0;
+    const entered=v=>String(v??'').trim()!=='';
+    function heatGeometry(r){
+        const {roomLength,roomWidth,height,area}=r||{};
+        const hasSides=entered(roomLength)||entered(roomWidth);
+        const l=decimal(roomLength),w=decimal(roomWidth),h=decimal(height);
+        const floor=hasSides?(finitePositive(l)&&finitePositive(w)?l*w:NaN):decimal(area);
+        return {area:finitePositive(floor)?floor:null,
+            height:finitePositive(h)?h:null,
+            heightEntered:entered(height),hasSides,
+            volume:finitePositive(floor)&&finitePositive(h)&&finitePositive(floor*h)?floor*h:null};
     }
-    const heatText=n=>n==null?'Fläche, Fenster und Personen eintragen (0 ist möglich).':n.toLocaleString('de-AT',{minimumFractionDigits:2,maximumFractionDigits:2})+' kW geschätzte Kühllast';
+    function heatEstimate(r,calc=globalThis.calcRoomLoad){
+        const g=heatGeometry(r), windows=decimal(r?.windows), persons=decimal(r?.persons);
+        if(!g.area||(g.hasSides||g.heightEntered)&&!g.height||!Number.isSafeInteger(windows)||!Number.isSafeInteger(persons)
+            ||windows<0||persons<0||typeof calc!=='function')return null;
+        const previous=calc({area:g.area,windows,persons,dir:r.dir,shade:r.shade},r.building);
+        // Keep the old 2.5m estimate unchanged and scale only the base building
+        // component by volume. Window/people assumptions are not height-dependent.
+        const rough=(previous.base*(g.height??2.5)/2.5+previous.sun+previous.glass+previous.persons)*1.05;
+        return finitePositive(rough)?Math.round(rough*100)/100:null;
+    }
+    const measure=n=>n.toLocaleString('de-AT',{maximumFractionDigits:2});
+    const heatText=n=>n==null?'Für den Überschlag Maße, Fenster und Personen eintragen (bei Anzahl ist 0 möglich).':n.toLocaleString('de-AT',{minimumFractionDigits:2,maximumFractionDigits:2})+' kW geschätzte Kühllast';
+    const heatHasInputs=r=>['roomLength','roomWidth','height','area','windows','persons'].some(k=>entered(r?.[k]));
+    function roomHeatData(room,saved){
+        const existing=room?.tech?.ktmHeatInputs;
+        const validRoom=room&&Number(room.length)>0&&Number(room.width)>0&&!entered(existing?.area)&&!entered(saved?.area);
+        return {...emptyHeat(),...(validRoom?{roomLength:String(room.length),roomWidth:String(room.width),height:Number(room.height)>0?String(room.height):''}:{}),
+            ...(existing||{}),...(saved||{})};
+    }
     function heatForm(data,open=false){
         const E=escapeHtml,r={...emptyHeat(),...data};
-        const field=(k,title)=>'<label>'+title+'<input data-heat="'+k+'" type="number" step="any" min="0" inputmode="decimal" value="'+E(String(r[k]))+'"></label>';
+        const field=(k,title,step='any')=>'<label>'+title+'<input data-heat="'+k+'" type="number" step="'+step+'" min="0" inputmode="'+(step==='1'?'numeric':'decimal')+'" value="'+E(String(r[k]).replace(',','.'))+'"></label>';
         const select=(k,title,opts)=>'<label>'+title+'<select data-heat="'+k+'">'+opts.map(([value,name])=>'<option value="'+value+'"'+(r[k]===value?' selected':'')+'>'+name+'</option>').join('')+'</select></label>';
-        const load=heatEstimate(r);
-        return '<details class="ktm-heat"'+(open?' open':'')+'><summary>Kühllast (Überschlag)</summary><div class="ktm-heat-fields">'+field('area','Fläche (m²)')+field('windows','Fenster (Anzahl)')+field('persons','Personen (Anzahl)')+
+        return '<details class="ktm-heat"'+(open?' open':'')+'><summary>Kühllast (Überschlag)</summary><div class="ktm-heat-fields">'+field('roomLength','Raumlänge (m)')+field('roomWidth','Raumbreite (m)')+field('height','Raumhöhe (m)')+field('windows','Fenster (Anzahl)','1')+field('persons','Personen (Anzahl)','1')+
             select('building','Gebäude',[['neu','Neubau / sehr gut'],['normal','Saniert / normal'],['alt','Altbau / unsaniert']])+
             select('dir','Ausrichtung',[['sued','Süd'],['west','West'],['ost','Ost'],['nord','Nord']])+
             select('shade','Beschattung',[['keine','Keine'],['normal','Normal'],['stark','Stark']])+
-            '</div><p data-heat-out aria-live="polite">'+E(heatText(load))+'</p><p data-heat-hint aria-live="polite"></p><small>Richtwert für die Gerätewahl. Keine Auslegung nach Norm.</small></details>';
+            '</div><p><small>Alternativ nur die Fläche eingeben (Länge und Breite leer lassen).</small></p>'+field('area','Fläche (m²)')+
+            '<p data-heat-geometry aria-live="polite"></p><p data-heat-out aria-live="polite">'+E(heatText(heatEstimate(r)))+'</p><p data-heat-hint aria-live="polite"></p><small>Grober Richtwert. Die Höhe beeinflusst nur die pauschale Gebäudelast. Bei direkter Fläche ohne Höhe gilt der bisherige Ansatz mit 2,5 m. Keine Auslegung nach Norm.</small></details>';
     }
     function bindHeat(host,data,onEstimate){
         const details=host.querySelector('.ktm-heat');
         const draw=()=>{
-            const load=heatEstimate(data);
+            const load=heatEstimate(data),g=heatGeometry(data);
             details.querySelector('[data-heat-out]').textContent=heatText(load);
+            details.querySelector('[data-heat-geometry]').textContent=g.area==null?'':measure(g.area)+' m² Fläche'+(g.volume==null?'':(' · '+measure(g.volume)+' m³ Volumen'));
             onEstimate?.(load,details.querySelector('[data-heat-hint]'));
         };
         details.addEventListener('input',e=>{const k=e.target.dataset.heat;if(k){data[k]=e.target.value;draw();}});
         draw();
         return details;
     }
-    root.ktmHeat={emptyHeat,heatEstimate,heatForm,bindHeat};
-    const initial = () => ({ project:'',room:'',brand:'',capacity:'',length:'5',discount:null,model:'', choices:{}, profileKey:'',heat:emptyHeat(),heatOpen:false,confirmed:false,busy:false });
+    function rankSingleSets(materials,manufacturer,target,discounts={},roomLoad=null){
+        if(!finitePositive(target)||!lower(manufacturer))return [];
+        const clashes=ktmCatalogConflicts(materials,discounts);
+        const bySize=new Map(),seen=new Set();
+        for(const m of materials){
+            if(!device(m)||lower(m.manufacturer)!==lower(manufacturer)
+                ||/multi[- ]?split/i.test([m.bauart,m.name,m.series].join(' '))
+                ||!['stk','set'].includes(ktmCatalogUnit(m.unit)))continue;
+            const key=ktmCatalogKey(m);
+            if(seen.has(key)||clashes.has(key)||!(ktmCatalogPrice(m,discounts,0,m.unit).saleGross>0))continue;
+            seen.add(key);
+            const size=kw(m);
+            if(!bySize.has(size))bySize.set(size,[]);
+            bySize.get(size).push(m);
+        }
+        const sizes=[...bySize.keys()].sort((a,b)=>a-b);
+        const exact=sizes.find(x=>Math.abs(x-target)<1e-8);
+        const lowerSize=exact==null?sizes.filter(x=>x<target).at(-1):null;
+        const higher=sizes.filter(x=>x>target+1e-8).slice(0,2);
+        return [exact??lowerSize,...higher].filter(x=>x!=null).map(size=>({
+            size,kind:size<target-1e-8||finitePositive(roomLoad)&&size<roomLoad-1e-8?'check':size===exact?'exact':'higher',
+            items:bySize.get(size).sort((a,b)=>String(a.name).localeCompare(String(b.name),'de',{numeric:true}))
+        }));
+    }
+    root.ktmHeat={emptyHeat,heatEstimate,heatForm,bindHeat,heatGeometry,heatHasInputs,roomHeatData};
+    const initial = () => ({ project:'',room:'',brand:'',capacity:'',length:'5',discount:null,model:'', choices:{}, profileKey:'',heatByRoom:new Map(),heatOpen:false,requestedByRoom:new Map(),confirmed:false,busy:false });
     let S = initial(), generation=0;
     const configuredMeter = m=>root.ktmCatalogUnit(m.unit)==='m'||(['rolle','bund','stange','pack','paket','karton'].includes(root.ktmCatalogUnit(m.unit))&&Number(m.bundleLength)>0);
     function usableFor(m,c,r) {
@@ -99,7 +149,7 @@
             category:r.part.category||'Zubehör',size:r.part.size||'',unit:r.unit,quantity:r.qty,price:r.price.listNet,priceIncludesVat:false,discount:rate,
             ...(r.price.ekNet==null?{}:{purchasePriceNet:r.price.ekNet})}));
     }
-    function saveProjectKit(project,rows,choices,discount,catalogSnapshot,roomId){
+    function saveProjectKit(project,rows,choices,discount,catalogSnapshot,roomId,heat){
         const allowed=rows.filter(r=>r.part);
         if(!allowed.length||allowed.some(r=>!r.price?.known||(!(r.qty>0))))return Promise.reject(Error('Bitte Artikel und Preise prüfen.'));
         return new Promise((resolve,reject)=>{
@@ -127,7 +177,13 @@
                     const old=current.calcData&&typeof current.calcData==='object'&&!Array.isArray(current.calcData)?current.calcData:{};
                     const meta=old.standardMontageDraft;
                     if(meta&&meta.discountPercent!==discount)throw Error('Im Projekt ist bereits ein anderer Kundenrabatt für die Standardmontage gespeichert. Rabatt im Angebot festlegen.');
-                    projects.put({...current,calcData:{...old,standardMontageDraft:{discountPercent:discount,catalogSnapshot}},updatedAt:now,_synced:false});
+                    const keepHeat=heatHasInputs(heat)?{...heat}:null;
+                    const draft={...(meta||{}),discountPercent:discount,catalogSnapshot};
+                    projects.put({...current,calcData:{...old,standardMontageDraft:draft,...(!roomId&&keepHeat?{singleCalculationHeat:keepHeat}:{})},updatedAt:now,_synced:false});
+                    if(roomId&&keepHeat){
+                        const oldRoom=r.result, oldTech=oldRoom.tech||{};
+                        tx.objectStore('rooms').put({...oldRoom,tech:{...oldTech,ktmHeatInputs:keepHeat},updatedAt:now,_synced:false});
+                    }
                     for(const row of allowed){
                         const net=row.price.listNet;
                         const gross=Math.round((net*1.2+Number.EPSILON)*100)/100;
@@ -135,6 +191,29 @@
                           size:row.part.size||'',price:gross,priceIncludesVat:true,_ktmCatalogEkNet:row.price.ekNet,
                           note:'Standardmontage',createdAt:now,updatedAt:now,_synced:false});
                     }
+                }catch(e){failure=e;tx.abort();}
+            };
+        });
+    }
+    function saveSingleOffer(project,customer,roomId,heat,draft){
+        return new Promise((resolve,reject)=>{
+            const tx=db.db.transaction(['offers','projects','rooms'],'readwrite');
+            const offers=tx.objectStore('offers'),projects=tx.objectStore('projects'),rooms=tx.objectStore('rooms');
+            const current=projects.get(project.id),roomRequest=roomId?rooms.get(roomId):null;
+            const id=generateUUID(),now=new Date().toISOString();
+            let failure;
+            tx.onabort=()=>reject(failure||tx.error||Error('Entwurf konnte nicht gespeichert werden.'));
+            tx.oncomplete=()=>resolve(id);
+            (roomRequest||current).onsuccess=()=>{
+                try{
+                    const record=current.result,room=roomRequest?.result;
+                    if(!record||!comp(record.customerId,customer.id)||roomId&&!comp(room?.projectId,project.id))
+                        throw Error('Projekt oder Raum geändert. Bitte nochmals auswählen.');
+                    if(heatHasInputs(heat)){
+                        if(room)rooms.put({...room,tech:{...(room.tech||{}),ktmHeatInputs:{...heat}},updatedAt:now,_synced:false});
+                        else projects.put({...record,calcData:{...(record.calcData||{}),singleCalculationHeat:{...heat}},updatedAt:now,_synced:false});
+                    }
+                    offers.add({...draft,id,updatedAt:now,_synced:false});
                 }catch(e){failure=e;tx.abort();}
             };
         });
@@ -206,6 +285,11 @@
             .map(m=>[ktmCatalogKey(m),m])).values()] : [];
         const model=candidates.find(m=>comp(m.id,S.model)) || (candidates.length===1?candidates[0]:null);
         const projectRooms=(project?rooms.filter(r=>comp(r.projectId,project.id)):[]);
+        const currentRoom=projectRooms.find(r=>comp(r.id,S.room));
+        const heatKey=JSON.stringify([project?.id??null,currentRoom?.id??null]);
+        if(!S.heatByRoom.has(heatKey))S.heatByRoom.set(heatKey,roomHeatData(currentRoom,currentRoom?null:(project?.calcData?.singleCalculationHeat||project?.calcData?.standardMontageDraft?.heat)));
+        const currentHeat=S.heatByRoom.get(heatKey);
+        let requestedKW=S.requestedByRoom.get(heatKey)??'';
         const customer=project && customers.find(c=>comp(c.id,project.customerId));
         const key=model ? ktmCatalogKey(model) : '';
         if(key!==S.profileKey){S.choices={...(profiles[key]||{})};S.profileKey=key;}
@@ -223,9 +307,11 @@
             <label>Anlagentyp<select id="ktmSystemType"><option value="single">Single-Split</option><option value="multi">Multi-Split</option></select></label>
             <div><label>Projekt / Kunde<select id="ktmStdProject">${opt('','Projekt wählen …',S.project)}${projects.map(p=>{const c=customers.find(x=>comp(x.id,p.customerId));return opt(p.id,(p.title||'Projekt')+(c?' · '+customerDisplayName(c):''),S.project);}).join('')}</select></label><button type="button" class="btn btn-sm btn-outline" id="ktmStdNewProject">Neues Projekt für Kunden</button></div>
             ${projectRooms.length?`<label>Raum<select id="ktmStdRoom">${opt('','Ganzes Projekt',S.room)}${projectRooms.map(r=>opt(r.id,r.name||'Raum',S.room)).join('')}</select></label>`:''}
-            <div class="ktm-inline-heat">${heatForm(S.heat,S.heatOpen)}</div>
+            <div class="ktm-inline-heat">${heatForm(currentHeat,S.heatOpen||heatHasInputs(currentHeat))}</div>
             <label>1. Marke<select id="ktmStdBrand">${opt('','Marke wählen …',S.brand)}${brands.map(b=>opt(b,b,S.brand)).join('')}</select></label>
             <label>2. Leitungslänge in m<input id="ktmStdLength" type="number" step="0.1" min="0.1" inputmode="decimal" value="${E(S.length)}"></label>
+            <label>Leistungswunsch (optional, kW)<input type="number" min="0.01" step="any" id="ktmRequestedKW" value="${E(requestedKW)}" inputmode="decimal" placeholder="z. B. 1,5"></label>
+            <div class="ktm-inline-heat" data-std-suggestions aria-live="polite"></div>
             <label>3. Nennleistung Kühlen<select id="ktmStdKW" ${!S.brand?'disabled':''}>${opt('','Leistung wählen …',S.capacity)}${capacities.map(n=>opt(n,n.toLocaleString('de-AT')+' kW',S.capacity)).join('')}</select></label>
             <label>Kundenrabatt auf Netto (%)<input type="number" min="0" max="99.99" step="0.01" id="ktmStdDiscount" value="${E(String(S.discount??inherited))}"></label>
           </div>
@@ -252,13 +338,44 @@
             for (const id of ['ktmStdSave','ktmStdAddProject','ktmStdConfirm']) if(q(id)) q(id).disabled=true;
             return renderKtmStandard().catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error'));
         };
-        q('ktmStdNewProject').onclick=()=>newCustomerProject(customers,id=>{S.project=String(id);S.room='';S.discount=null;S.confirmed=false;redraw();});
-        const heat=bindHeat(target,S.heat,(load,hint)=>{
-            if(load==null||!S.brand){hint.textContent='';return;}
-            const suggested=capacities.find(k=>k>=load);
-            hint.textContent=suggested==null?'Kein Set dieser Marke erreicht den Richtwert.':('Für '+S.brand+' im Katalog ab '+suggested.toLocaleString('de-AT')+' kW Nennleistung ansehen.');
+        q('ktmStdNewProject').onclick=()=>newCustomerProject(customers,id=>{S.project=String(id);S.room='';S.discount=null;S.confirmed=false;
+            S.heatByRoom.set(JSON.stringify([id,null]),{...currentHeat});S.requestedByRoom.set(JSON.stringify([id,null]),requestedKW);redraw();});
+        const suggestionBox=target.querySelector('[data-std-suggestions]');
+        const suggestions=load=>{
+            const requested=decimal(requestedKW);
+            const wanted=finitePositive(requested)?requested:load;
+            if(!S.brand||!finitePositive(wanted)){
+                suggestionBox.textContent='Für Set-Vorschläge zuerst eine Marke und Kühllast oder Leistungswunsch eingeben.';
+                return;
+            }
+            const result=rankSingleSets(materials,S.brand,wanted,dd,load);
+            const heading='<p><strong>Single-Split-Sets für '+E(measure(wanted))+' kW</strong> · '+E(S.brand)+'</p>';
+            suggestionBox.innerHTML=heading+(result.length?result.map(row=>
+                '<div><strong>'+E(measure(row.size))+' kW</strong> · '+(row.kind==='check'?'Unter Richtwert / Wunsch – nur zur Prüfung':row.kind==='exact'?'Entspricht dem gewünschten Wert':'Nächstgrößere Katalogleistung')+
+                '<ul>'+row.items.map(m=>'<li>'+E([m.name,m.articleNumber].filter(Boolean).join(' · '))+
+                    (row.kind==='check'?'':' <button type="button" class="btn btn-sm btn-outline" data-select-heat-model="'+E(String(m.id))+'">Set wählen</button>')+'</li>').join('')+'</ul></div>'
+            ).join('')+'<small>Nur Komplettsets der gewählten Marke mit eindeutigem Preis. Katalog-Nennleistung und Raum-Richtwert sind kein Nachweis der Eignung.</small>'
+              :'<p>Keine passende Katalogauswahl mit eindeutigem Preis. Andere Marke wählen oder Setdaten und Preis im Materialstamm prüfen.</p>');
+        };
+        let firstHeatDraw=true;
+        const heat=bindHeat(target,currentHeat,(load,hint)=>{
+            hint.textContent=model&&load!=null&&kw(model)<load?'Gewähltes Set liegt unter dem Raum-Richtwert. Leistung prüfen.':'';
+            if(!firstHeatDraw){
+                S.confirmed=false;
+                if(q('ktmStdConfirm'))q('ktmStdConfirm').checked=false;
+                if(q('ktmStdAddProject'))q('ktmStdAddProject').disabled=true;
+                if(q('ktmStdSave'))q('ktmStdSave').disabled=true;
+            }
+            suggestions(load);
         });
+        firstHeatDraw=false;
         heat.addEventListener('toggle',()=>{S.heatOpen=heat.open;});
+        q('ktmRequestedKW').addEventListener('input',e=>{requestedKW=e.target.value;S.requestedByRoom.set(heatKey,requestedKW);suggestions(heatEstimate(currentHeat));});
+        suggestionBox.addEventListener('click',e=>{
+            const choice=e.target.closest('[data-select-heat-model]'), m=sets.find(x=>comp(x.id,choice?.dataset.selectHeatModel));
+            if(!m)return;
+            S.model=String(m.id);S.capacity=String(kw(m));S.confirmed=false;redraw();
+        });
         q('ktmSystemType').onchange=e=>{if(e.target.value==='multi')app.setCalculatorMode('multi',S.project?parseId(S.project):null);};
         const bind=(id,field,action)=>{const el=q(id);if(el)el.onchange=()=>{S[field]=el.value;S.confirmed=false;action?.();redraw();};};
         bind('ktmStdBrand','brand',()=>{S.capacity='';S.model='';});bind('ktmStdKW','capacity',()=>S.model='');
@@ -286,7 +403,7 @@
                 const current=latest.find(m=>comp(m.id,model.id));
                 const check=ktmStandardRows(latest,current,S.choices,length,latestD,discount);
                 if(check.issues.length||JSON.stringify(ktmStandardOfferData(check.rows,discount))!==JSON.stringify(pos)) throw Error('Der Katalog hat sich geändert. Bitte Preise erneut prüfen.');
-                await saveProjectKit(project,check.rows,S.choices,discount,new Date().toISOString(),S.room?parseId(S.room):null);
+                await saveProjectKit(project,check.rows,S.choices,discount,new Date().toISOString(),S.room?parseId(S.room):null,currentHeat);
                 backgroundSyncPush().catch(e=>console.warn(e));
                 showToast('Materialliste im Projekt gespeichert. Nichts wurde versendet.','success');
                 app.navigate('projects',project.id);
@@ -307,7 +424,8 @@
                 const draft={offerNumber:number,projectId:project.id,customerId:customer.id,positions:pos,status:'Angebot offen',
                     vatEnabled:true,vatRate:0.20,subtotal:calc.net,netAfterDiscount:calc.netAfter,vatAmount:calc.vatAmount,totalPrice:calc.total,
                     createdAt:new Date().toISOString()};
-                const id=await db.add('offers',draft);
+                const id=await saveSingleOffer(project,customer,S.room?parseId(S.room):null,currentHeat,draft);
+                backgroundSyncPush().catch(e=>console.warn(e));
                 showToast('Angebotsentwurf angelegt. Nichts wurde versendet.', 'success');
                 app.navigate('offers');await app.openOfferEdit(id);
             } catch(err){showToast(err.message||'Entwurf konnte nicht gespeichert werden.', 'error');}
@@ -317,5 +435,6 @@
     root.renderKtmStandard = renderKtmStandard;
     root.ktmStandardRows = ktmStandardRows;
     root.ktmStandardOfferData = ktmStandardOfferData;
-    if(typeof module!=='undefined')module.exports={ktmStandardRows,ktmStandardOfferData};
+    root.ktmRankSingleSets=rankSingleSets;
+    if(typeof module!=='undefined')module.exports={ktmStandardRows,ktmStandardOfferData,rankSingleSets,heatGeometry,heatEstimate};
 })(globalThis);

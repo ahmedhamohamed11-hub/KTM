@@ -2004,7 +2004,7 @@
                         const imgs = Array.isArray(m.images) && m.images.length ? m.images : (m.image ? [m.image] : []);
                         return `<div class="mat-card mat-product" draggable="true" ondragstart="app.matProductDragStart(event, ${idJS(m.id)})" onclick="app.openMaterialDetail(${idJS(m.id)})">
                             <button class="mat-fav ${m.favorite ? 'on' : ''}" onclick="event.stopPropagation(); app.toggleFavorite(${idJS(m.id)})" title="Favorit">${m.favorite ? '★' : '☆'}</button><button class="mat-move" onclick="event.stopPropagation(); app.moveMaterialToCategory(${idJS(m.id)})" title="In andere Kategorie verschieben">⇄</button>
-                            <div class="mat-product-img">${imgs.length ? `<img src="${imgs[0]}">` : `<span>${matCatIcon(m.category)}</span>`}${imgs.length > 1 ? `<span class="mat-img-count">📷 ${imgs.length}</span>` : ''}</div>
+                            <div class="mat-product-img"${window.ktmLocalProductPhotos?.thumbAttr(m) || ''}>${imgs.length ? `<img src="${escapeHtml(imgs[0])}" alt="">` : `<span>${matCatIcon(m.category)}</span>`}${imgs.length > 1 ? `<span class="mat-img-count">📷 ${imgs.length}</span>` : ''}</div>
                             <div class="mat-card-body">
                                 <div class="mat-card-title">${escapeHtml(m.name)}</div>
                                 <div class="mat-card-sub">${[m.manufacturer, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
@@ -2014,6 +2014,7 @@
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
+                            ${window.ktmLocalProductPhotos?.buttonHtml(m) || ''}
                             <button class="btn btn-sm btn-primary mat-add" onclick="event.stopPropagation(); app.addMaterialToProject(${idJS(m.id)})">${icon('plus')} Zum Projekt</button>
                         </div>`;
                     };
@@ -2048,7 +2049,7 @@
                                 draggable="${selectMode ? 'false' : 'true'}" ondragstart="app.matProductDragStart(event, ${idJS(m.id)})"
                                 onclick="${clickAction}">
                             ${selectMode ? `<div class="mat-select-cb ${isSel ? 'on' : ''}">${isSel ? '✓' : ''}</div>` : `<button class="mat-fav ${m.favorite ? 'on' : ''}" onclick="event.stopPropagation(); app.toggleFavorite(${idJS(m.id)})" title="Favorit">${m.favorite ? '★' : '☆'}</button><button class="mat-move" onclick="event.stopPropagation(); app.moveMaterialToCategory(${idJS(m.id)})" title="In andere Kategorie verschieben">⇄</button>`}
-                            <div class="mat-product-img">${imgs.length ? `<img src="${imgs[0]}">` : `<span>${matCatIcon(m.category)}</span>`}${imgs.length > 1 ? `<span class="mat-img-count">📷 ${imgs.length}</span>` : ''}</div>
+                            <div class="mat-product-img"${window.ktmLocalProductPhotos?.thumbAttr(m) || ''}>${imgs.length ? `<img src="${escapeHtml(imgs[0])}" alt="">` : `<span>${matCatIcon(m.category)}</span>`}${imgs.length > 1 ? `<span class="mat-img-count">📷 ${imgs.length}</span>` : ''}</div>
                             <div class="mat-card-body">
                                 <div class="mat-card-title">${escapeHtml(m.name)}</div>
                                 <div class="mat-card-sub">${[m.manufacturer, m.series, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
@@ -2058,6 +2059,7 @@
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
+                            ${!selectMode ? window.ktmLocalProductPhotos?.buttonHtml(m) || '' : ''}
                             ${!selectMode ? `<button class="btn btn-sm btn-primary mat-add" onclick="event.stopPropagation(); app.addMaterialToProject(${idJS(m.id)})">${icon('plus')} Zum Projekt</button>` : ''}
                         </div>`;
                     };
@@ -2107,6 +2109,7 @@
                         <button class="btn btn-outline btn-sm" onclick="app.importMaterialsExcel()">Excel Import</button>
                         <button class="btn btn-outline btn-sm" onclick="app.openPreislistenImport()">Preislisten übernehmen</button>
                         <button class="btn btn-outline btn-sm" onclick="app.navigate('settings','material-rabatt')">Kundenrabatt einstellen</button>
+                        ${window.ktmLocalProductPhotos ? '<button type="button" class="btn btn-outline btn-sm" data-kmp-import>Foto-Paket laden</button>' : ''}
                     </div>
                     <div class="mat-crumbs">${crumbs.join('<span class="crumb-sep">›</span>')}
                         ${searching ? `<span class="crumb-hint">${inScope.length} Treffer</span>` : ''}
@@ -2122,6 +2125,9 @@
                     <button class="fab" onclick="app.openMaterialModal()" title="Neues Material">+</button>
                 `;
 
+                window.ktmLocalProductPhotos?.mount(contentArea, materials, () => {
+                    if(app.currentPage==='materials')renderMaterials();
+                });
                 const inp = document.getElementById('matSearch');
                 inp.addEventListener('input', () => {
                     F.q = inp.value;
