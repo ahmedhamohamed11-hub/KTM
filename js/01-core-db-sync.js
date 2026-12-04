@@ -1193,41 +1193,24 @@ function compressImage(file, maxWidth = 800, quality = 0.7) {
         // Positionen OHNE materialId werden NIE automatisch gemischt - dafuer gibt es
         // detectPositionNameConflicts() als sichtbare Warnung statt stiller Annahme.
         function mergeOfferPositions(positions) {
-            const list = positions || [];
-            const groups = new Map();
-            const einzeln = [];
-            for (const p of list) {
-                if (p.materialId == null || p.materialId === '') { einzeln.push(p); continue; }
-                const key = `${String(p.materialId)}|${p.unit || ''}`;
-                if (!groups.has(key)) groups.set(key, []);
-                groups.get(key).push(p);
+            const out=[], groups=new Map();
+            for(const p of positions||[]){
+                if(!p)continue;
+                const qty=Number(p.quantity);
+                if(p.materialId==null||p.materialId===''||!Number.isFinite(qty)||qty<=0){out.push(p);continue;}
+                const snap=p.purchasePriceNet;
+                const key=JSON.stringify([String(p.materialId),p.unit||'',p.category||'',isLaborPos(p),
+                    !!p.priceIncludesVat,Number(p.price)||0,Number(p.discount)||0,
+                    snap==null||snap===''?null:Number(snap)]);
+                if(!groups.has(key)){
+                    groups.set(key,out.length);out.push(p);continue;
+                }
+                const index=groups.get(key), first=out[index];
+                const description=[...new Set([first.description,p.description].flatMap(x=>
+                    String(x||'').split(',').map(t=>t.trim()).filter(Boolean)))].join(', ');
+                out[index]={...first,quantity:Number(first.quantity)+qty,description,_merged:(first._merged||1)+1};
             }
-            const out = [];
-            for (const [, group] of groups) {
-                if (group.length === 1) { out.push(group[0]); continue; }
-                const qty = group.reduce((s, p) => s + (Number(p.quantity) || 0), 0);
-                const totalNet = group.reduce((s, p) =>
-                    s + (Number(p.price) || 0) * (Number(p.quantity) || 0) * (1 - (Number(p.discount) || 0) / 100), 0);
-                // Der Stueckpreis wird NICHT auf 2 Stellen gerundet: bei 7 m und
-                // 16,0457 EUR/m ergaebe 16,05 x 7 = 112,35 statt 112,32 - die
-                // Zeilensumme wuerde sich durch das blosse Zusammenfassen aendern.
-                // Der volle Stueckpreis bleibt erhalten, gerundet wird erst in der
-                // Anzeige. Zusaetzlich wird die urspruengliche Zeilensumme als
-                // _lineTotal mitgefuehrt, damit sie exakt nachvollziehbar bleibt.
-                const price = qty > 0 ? totalNet / qty : 0;
-                const desc = [...new Set(group.flatMap(p =>
-                    String(p.description || '').split(',').map(s => s.trim()).filter(Boolean)))].join(', ');
-                out.push({
-                    ...group[0],
-                    quantity: Math.round(qty * 100) / 100,
-                    price,                       // ungerundet - siehe Begruendung oben
-                    discount: 0,
-                    description: desc,
-                    _merged: group.length,
-                    _lineTotal: Math.round(totalNet * 100) / 100
-                });
-            }
-            return [...out, ...einzeln];
+            return out;
         }
         window.mergeOfferPositions = mergeOfferPositions;
 
@@ -1398,42 +1381,16 @@ function compressImage(file, maxWidth = 800, quality = 0.7) {
         function ekInfo(m, dealerDiscounts) {
             const leer = { ekNetto: 0, ekBrutto: 0, quelle: 'keiner', rabatt: null, anteil: null, listenpreis: 0 };
             if (!m) return leer;
-            const list = Number(m.sellingPrice) || 0;
-            // Rabatte werden ueberall als PROZENTZAHL erfasst (Eingabefelder, Katalog,
-            // Haendlerrabatt-Einstellungen) - also 42 fuer 42 %. Die frueher hier
-            // eingebaute "Rettung" (d <= 1 als Anteil deuten und mal 100 nehmen) hat
-            // einen echten Rabatt von 1 % in 100 % verwandelt -> Einkaufspreis 0 EUR
-            // und Marge 100 %. Ein Rabatt von 0,5 % wurde zu 50 %. Deshalb: Werte
-            // immer als Prozent nehmen und nur auf einen sinnvollen Bereich begrenzen.
-            const norm = d => {
-                const v = Number(d);
-                if (!isFinite(v) || v <= 0) return 0;
-                return Math.min(v, 100);     // ueber 100 % Rabatt gibt es nicht
-            };
-
-            // 1. tatsaechlicher EK hat Vorrang
-            const ist = Number(m.purchasePrice) || 0;
-            if (ist > 0) {
-                return { ekNetto: ist, ekBrutto: ist * EK_VAT, quelle: 'ist',
-                         rabatt: list > 0 ? Math.round((1 - ist / list) * 1000) / 10 : null,
-                         anteil: list > 0 ? Math.round((ist / list) * 1000) / 10 : null, listenpreis: list };
+            const list=matNetto(m), ist=Number(m.purchasePrice);
+            if(Number.isFinite(ist)&&ist>0){
+                return {ekNetto:ist,ekBrutto:ist*EK_VAT,quelle:'ist',
+                    rabatt:list>0?Math.round((1-ist/list)*1000)/10:null,
+                    anteil:list>0?Math.round(ist/list*1000)/10:null,listenpreis:list};
             }
-            if (!(list > 0)) return leer;
-
-            // 2./3. Rabatt: erst Artikel, dann Marke
-            let rabatt = null;
-            if (m.dealerDiscount != null && m.dealerDiscount !== '') rabatt = norm(m.dealerDiscount);
-            if (rabatt == null) {
-                const brand = (m.manufacturer || '').trim();
-                const dd = dealerDiscounts || window.__ktmDealerDiscounts || {};
-                if (brand && dd[brand] != null && dd[brand] !== '') rabatt = norm(dd[brand]);
-            }
-            if (rabatt == null || !(rabatt > 0)) return { ...leer, listenpreis: list };
-
-            const anteil = 100 - rabatt;
-            const ekNetto = list * anteil / 100;
-            return { ekNetto, ekBrutto: ekNetto * EK_VAT, quelle: 'kalk',
-                     rabatt: Math.round(rabatt * 10) / 10, anteil: Math.round(anteil * 10) / 10, listenpreis: list };
+            const p=window.ktmCatalogPrice(m,dealerDiscounts||window.__ktmDealerDiscounts||{});
+            if(p.ekNet==null)return {...leer,listenpreis:list};
+            return {ekNetto:p.ekNet,ekBrutto:p.ekNet*EK_VAT,quelle:'kalk',
+                rabatt:p.dealerDiscountPercent,anteil:100-p.dealerDiscountPercent,listenpreis:list};
         }
         // ===== Materialpreise als Endpreise inkl. 20 % =====
         // sellingPrice bleibt INTERN der Netto-Listenpreis - der Haendlerrabatt ist
@@ -1530,20 +1487,10 @@ function compressImage(file, maxWidth = 800, quality = 0.7) {
                     //    damaligen EK, auch wenn der Materialstamm spaeter geaendert wird -
                     //    und der EK geht nicht mehr verloren, wenn es vom selben Artikel
                     //    mehrere Materialdatensaetze gibt (Duplikate).
-                    const snap = Number(it.purchasePriceNet);
-                    if (it.purchasePriceNet != null && it.purchasePriceNet !== '' && snap >= 0 && isFinite(snap)) {
-                        known = true; ekUnit = snap; quelle = 'ist'; cost = snap * qty;
-                    } else {
-                        // 2. sonst aus dem Materialstamm (tatsaechlicher EK -> Artikel-
-                        //    rabatt -> Markenrabatt), wie bisher
-                        const m = materials.find(mm => String(mm.id) === String(it.materialId));
-                        if (!m) { known = false; }
-                        else {
-                            const r = ekPerSalesUnit(m, dd);
-                            known = r.known; ekUnit = r.ek; quelle = r.quelle;
-                            if (known) cost = ekUnit * qty;
-                        }
-                    }
+                    const m=materials.find(mm=>it.materialId!=null&&it.materialId!==''&&String(mm.id)===String(it.materialId));
+                    const r=ekForOfferPosition(it,m,dd);
+                    known=r.known;ekUnit=r.ek;quelle=r.quelle;
+                    if(known)cost=ekUnit*qty;
                     if (!known) missing++;
                     if (quelle === 'ist') ekIst += cost;
                     else if (quelle === 'kalk') { ekKalk += cost; kalkPos++; }
@@ -1583,17 +1530,28 @@ function compressImage(file, maxWidth = 800, quality = 0.7) {
         // einen Gewinn/EK je Position berechnet, MUSS diese Funktion nutzen statt eigener
         // Kopien - sonst wird ein hier behobener Bug an anderer Stelle erneut eingebaut.
         // Gibt EK PRO VERKAUFTER EINHEIT zurück (z.B. € je Meter statt € je Rolle).
-        function ekPerSalesUnit(m, dealerDiscounts) {
-            if (!m) return { ek: 0, known: false, quelle: 'keiner' };
-            const info = ekInfo(m, dealerDiscounts);
-            const ekPack = info.ekNetto;
-            if (!(ekPack > 0)) return { ek: 0, known: false, quelle: 'keiner' };
-            const bl = Number(m.bundleLength) || 0;
-            const isPack = ['Rolle', 'Bund', 'Stange'].includes(m.unit || '') && bl > 0;
-            // quelle: 'ist' = tatsaechlich eingekauft, 'kalk' = aus Rabatt gerechnet
-            return { ek: isPack ? ekPack / bl : ekPack, known: true, quelle: info.quelle };
+        function ekPerSalesUnit(m, dealerDiscounts, targetUnit) {
+            const unknown={ek:0,known:false,quelle:'keiner'};
+            if(!m)return unknown;
+            const info=ekInfo(m,dealerDiscounts);
+            if(info.quelle==='keiner')return unknown;
+            const src=window.ktmCatalogUnit(m.unit);
+            const pack=['rolle','bund','stange','pack','paket','karton'].includes(src);
+            const length=Number(m.bundleLength);
+            const want=targetUnit==null?(pack&&length>0?'m':src):window.ktmCatalogUnit(targetUnit);
+            if(src===want&&src)return {ek:info.ekNetto,known:true,quelle:info.quelle};
+            if(want==='m'&&pack&&Number.isFinite(length)&&length>0)
+                return {ek:info.ekNetto/length,known:true,quelle:info.quelle};
+            return unknown;
         }
-        window.ekPerSalesUnit = ekPerSalesUnit;
+        window.ekPerSalesUnit=ekPerSalesUnit;
+        function ekForOfferPosition(position,material,discounts){
+            const raw=position.purchasePriceNet,snap=Number(raw);
+            if(raw!=null&&String(raw).trim()!==''&&Number.isFinite(snap)&&snap>=0)
+                return {ek:snap,known:true,quelle:'ist'};
+            return ekPerSalesUnit(material,discounts,position.unit||'');
+        }
+        window.ekForOfferPosition=ekForOfferPosition;
 
         // Bucht den Verbrauch von Metern bei Rollen-/Bund-/Stangen-Material.
         // stock = Anzahl ganzer Rollen, openMeters = Rest der angebrochenen Rolle.

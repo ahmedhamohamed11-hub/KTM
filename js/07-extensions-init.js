@@ -878,7 +878,7 @@
                             // werden - er gehoert zum ersetzten Artikel. Stattdessen den
                             // EK des neuen Geraets aus dem Materialstamm uebernehmen.
                             const rNeu = (typeof ekPerSalesUnit === 'function')
-                                ? ekPerSalesUnit(repl, _ddVar) : { known: false };
+                                ? ekPerSalesUnit(repl, _ddVar, p.unit || repl.unit || 'Stk') : { known: false };
                             const posNeu = {
                                 ...p,
                                 materialId: repl.id,
@@ -887,6 +887,7 @@
                                 articleNumber: repl.articleNumber || '',
                                 category: repl.category,
                                 price: matUnitPrice(repl, p.unit || repl.unit || 'Stk'),
+                                priceIncludesVat: true,
                                 description: [repl.size, repl.series].filter(Boolean).join(' · ')
                             };
                             delete posNeu.purchasePriceNet;
@@ -1075,37 +1076,18 @@
                         laborSales += lineSales;
                         note = 'Arbeit (kein Materialeinkauf)';
                     } else {
-                        m = materials.find(mm => String(mm.id) === String(it.materialId));
-                        if (!m) { known = false; note = '⚠️ Material nicht mehr in Datenbank'; }
-                        else {
-                            if (typeof ekInfo === 'function') {
-                                const info = ekInfo(m);
-                                const bl = Number(m.bundleLength) || 0;
-                                const proMeter = ['Rolle','Bund','Stange'].includes(m.unit || '') && bl > 0 && (it.unit === 'm');
-                                EKI = {
-                                    listenpreis: proMeter ? info.listenpreis / bl : info.listenpreis,
-                                    rabatt: info.rabatt, anteil: info.anteil,
-                                    ekNetto: proMeter ? info.ekNetto / bl : info.ekNetto,
-                                    quelle: info.quelle
-                                };
-                            }
-                            // GLEICHE Reihenfolge wie offerProfitCore: erst der an der
-                            // Position gespeicherte Snapshot, dann der Materialstamm.
-                            // Ohne diesen Schritt zeigte die Zeilenliste "fehlt", waehrend
-                            // die Summenrechnung den Snapshot laengst kannte - Warnung und
-                            // Liste widersprachen sich dann.
-                            const snapV = Number(it.purchasePriceNet);
-                            if (it.purchasePriceNet != null && it.purchasePriceNet !== '' && snapV >= 0 && isFinite(snapV)) {
-                                known = true; ekUnit = snapV; quelle = 'ist';
-                                cost = ekUnit * qty;
-                                note = 'tatsächlicher EK';
-                            } else {
-                                const r = ekPerSalesUnit(m); known = r.known; ekUnit = r.ek; quelle = r.quelle;
-                                if (known) {
-                                    cost = ekUnit * qty;
-                                    note = quelle === 'ist' ? 'tatsächlicher EK' : 'kalkuliert aus Rabatt';
-                                } else note = '⚠️ kein EK und kein Rabatt hinterlegt';
-                            }
+                        m=materials.find(mm=>it.materialId!=null&&String(mm.id)===String(it.materialId));
+                        const ek=ekForOfferPosition(it,m,dealerDiscounts);
+                        known=ek.known;ekUnit=ek.ek;quelle=ek.quelle;
+                        if(known){
+                            cost=ekUnit*qty;
+                            note=quelle==='ist'?'gespeicherter EK':'kalkuliert aus Rabatt';
+                        }else note=m?'⚠️ kein EK für diese Einheit hinterlegt':'⚠️ kein verknüpfter Katalogartikel';
+                        if(m){
+                            const price=ktmCatalogPrice(m,dealerDiscounts,0,it.unit||'');
+                            const list=price.listNet??0;
+                            EKI={listenpreis:list,rabatt:known&&list>0?Math.round((1-ekUnit/list)*1000)/10:null,
+                                anteil:known&&list>0?Math.round(ekUnit/list*1000)/10:null,ekNetto:ekUnit,quelle};
                         }
                         if (!known) missing++;
                     }
@@ -3989,101 +3971,8 @@
                     }
                 } catch (e) { console.warn('Bauart-Migration fehlgeschlagen (nicht kritisch):', e); }
 
-                // Einmalige Migration: gespeicherte Angebotssummen (totalPrice/subtotal/
-                // vatAmount) korrigieren, die ueber den alten "Angebot erstellen"-Bildschirm
-                // entstanden sind. Dessen computeOfferTotals() hat Positionspreise (bereits
-                // brutto, priceIncludesVat) faelschlich als netto behandelt und die USt ein
-                // zweites Mal aufgeschlagen - Ergebnis 44 % statt 20 % Aufschlag. Die
-                // Ursache ist behoben; hier werden nur noch die dadurch bereits falsch
-                // gespeicherten Datensaetze nachgezogen. Ansichten, die ohnehin live per
-                // recomputeOffer() rechnen (Liste, Diagnose, PDF), waren davon nicht
-                // betroffen - hier geht es um Stellen, die den gespeicherten Wert direkt
-                // lesen (Dashboard-Summen, Excel-Export, Auftrags-Trichter).
-                try {
-                    const migT = await getSetting('offerTotalsFixV144', '');
-                    if (!migT) {
-                        const allOffers = await db.getAll('offers');
-                        let geaendert = 0;
-                        const log = [];
-                        for (const o of allOffers) {
-                            if (!o || !Array.isArray(o.positions) || !o.positions.length) continue;
-                            if (typeof recomputeOffer !== 'function') break;
-                            const R = recomputeOffer(o);
-                            const alt = Number(o.totalPrice) || 0;
-                            const neu = Number(R.total) || 0;
-                            // Nur echte Abweichungen korrigieren (> 1 Cent), Rundungsrauschen ignorieren
-                            if (Math.abs(alt - neu) > 0.01) {
-                                log.push(`${o.offerNumber || o.id}: ${alt.toFixed(2)} € → ${neu.toFixed(2)} €`);
-                                o.subtotal = R.net;
-                                o.discountAmount = R.globalDiscount;
-                                o.netAfterDiscount = R.netAfter;
-                                o.vatAmount = R.vatAmount;
-                                o.totalPrice = R.total;
-                                await db.put('offers', o);
-                                geaendert++;
-                            }
-                        }
-                        await setSetting('offerTotalsFixV144', '1');
-                        if (geaendert > 0) {
-                            console.log(`Angebotssummen-Migration v144: ${geaendert} Angebot(e) korrigiert:\n${log.join('\n')}`);
-                            showToast(`${geaendert} Angebotssumme${geaendert > 1 ? 'n' : ''} korrigiert (doppelte USt entfernt).`, 'success');
-                        } else {
-                            console.log('Angebotssummen-Migration v144: keine Abweichungen gefunden.');
-                        }
-                    }
-                } catch (e) { console.warn('Angebotssummen-Migration fehlgeschlagen (nicht kritisch):', e); }
-
-                // Einmalige Migration: EK-Snapshot in bestehende Angebotspositionen
-                // nachtragen. Bisher wurde der Einkaufspreis bei JEDER Anzeige neu aus
-                // dem Materialstamm gesucht - gab es vom selben Artikel mehrere
-                // Materialdatensaetze (Duplikate aus frueheren Versionen), zeigte ein
-                // Angebot auf einen Datensatz OHNE gepflegten EK und meldete dauerhaft
-                // "EK fehlt", obwohl der Preis am Zwillings-Datensatz laengst gepflegt war.
-                // Der Snapshot macht jedes Angebot davon unabhaengig.
-                try {
-                    const migEk = await getSetting('ekSnapshotV152', '');
-                    if (!migEk) {
-                        const alleMats = await db.getAll('materials');
-                        const dd = (typeof getDealerDiscounts === 'function') ? await getDealerDiscounts() : {};
-                        const norm = (v) => String(v || '').toLowerCase()
-                            .replace(/[äöüß]/g, c => ({ 'ä':'ae','ö':'oe','ü':'ue','ß':'ss' }[c]))
-                            .replace(/[^a-z0-9]/g, '');
-                        // Je normalisiertem Namen den Datensatz MIT gepflegtem EK bevorzugen
-                        const besteProName = new Map();
-                        for (const m of alleMats) {
-                            const k = norm(m.name); if (!k) continue;
-                            const vorhanden = besteProName.get(k);
-                            if (!vorhanden || (Number(m.purchasePrice) > 0 && !(Number(vorhanden.purchasePrice) > 0))) {
-                                besteProName.set(k, m);
-                            }
-                        }
-                        const alleOffers = await db.getAll('offers');
-                        let nOffers = 0, nPos = 0;
-                        for (const o of alleOffers) {
-                            let geaendert = false;
-                            for (const pp of (o.positions || [])) {
-                                if (pp.purchasePriceNet != null && pp.purchasePriceNet !== '') continue;   // schon vorhanden
-                                if (typeof isLaborPos === 'function' && isLaborPos(pp)) continue;           // Arbeit hat keinen EK
-                                let m = alleMats.find(x => String(x.id) === String(pp.materialId));
-                                if (!m || !(Number(m.purchasePrice) > 0)) {
-                                    const alt = besteProName.get(norm(pp.name));
-                                    if (alt && Number(alt.purchasePrice) > 0) m = alt;
-                                }
-                                if (!m || typeof ekPerSalesUnit !== 'function') continue;
-                                const r = ekPerSalesUnit(m, dd);
-                                if (!r.known) continue;
-                                pp.purchasePriceNet = Math.round(r.ek * 100) / 100;
-                                geaendert = true; nPos++;
-                            }
-                            if (geaendert) { await db.put('offers', o); nOffers++; }
-                        }
-                        await setSetting('ekSnapshotV152', '1');
-                        if (nPos > 0) {
-                            console.log(`EK-Snapshot-Migration v152: ${nPos} Position(en) in ${nOffers} Angebot(en) ergaenzt.`);
-                            showToast(`${nPos} Einkaufspreise in ${nOffers} Angeboten ergänzt.`, 'success');
-                        }
-                    }
-                } catch (e) { console.warn('EK-Snapshot-Migration fehlgeschlagen (nicht kritisch):', e); }
+                // Historical offers are not rewritten on startup. A missing EK is
+                // shown as missing unless the exact article and unit can be read.
 
                 // QR-Code einer Anlage gescannt? -> direkt öffnen
                 // Splash SOFORT ausblenden - egal was danach kommt, der Nutzer
@@ -5070,7 +4959,7 @@
                     if (p.materialId != null) {
                         const mm = _mats.find(x => String(x.id) === String(p.materialId));
                         if (mm && typeof ekPerSalesUnit === 'function') {
-                            const r = ekPerSalesUnit(mm, _dd);
+                            const r = ekPerSalesUnit(mm, _dd, p.einheit || 'Stk');
                             if (r.known) snap = Math.round(r.ek * 100) / 100;
                         }
                     }
@@ -5648,7 +5537,7 @@
                     // EK-SNAPSHOT: aktuellen Einkaufspreis aus dem Materialstamm mitnehmen.
                     // Dadurch steht der EK sofort in jedem neuen Angebot zur Verfuegung und
                     // bleibt dort fest, auch wenn der Materialstamm spaeter geaendert wird.
-                    const r = (typeof ekPerSalesUnit === 'function') ? ekPerSalesUnit(m, dd0) : { known: false };
+                    const r = (typeof ekPerSalesUnit === 'function') ? ekPerSalesUnit(m, dd0, unit) : { known: false };
                     return {
                         materialId: m.id, name: m.name,
                         manufacturer: m.manufacturer || '', articleNumber: m.articleNumber || '',
@@ -6264,7 +6153,7 @@
                             const m = materials.find(x => String(x.id) === r.dataset.mid);
                             if (!m) return;
                             const z = S.zeilen[index];
-                            const r2 = (typeof ekPerSalesUnit === 'function') ? ekPerSalesUnit(m, dd) : { known: false };
+                            const r2 = (typeof ekPerSalesUnit === 'function') ? ekPerSalesUnit(m, dd, m.unit || 'Stk') : { known: false };
                             z.name = m.name;
                             z.einheit = m.unit || 'Stk';
                             z.materialId = m.id;
@@ -7152,52 +7041,54 @@
     const manufacturers = [...new Set(materials.map(m => m.manufacturer).filter(Boolean))];
     const defaults = await loadOfferDefaults();
 
-    let selected = [];
+    let selected = [], loadingPositions=false, loadGeneration=0;
+    const projectOverrides=new Map();
+    const rememberPosition=(p,removed=false)=>{
+        if(p._projectSelection)projectOverrides.set(p._projectSelection,removed?null:{...p});
+    };
     let activeFilter = 'Alle';
 
     // --- Räume für das Angebot: standardmäßig ALLE aktiv ---
     const offerRooms = (project.rooms || []).map(r => String(r.id));
     let activeRooms = new Set([...offerRooms, '__none__']);   // '__none__' = Positionen ohne Raum
 
-    // --- Projekt-Materialien als Angebotspositionen (aktuelle Preise) ---
-    async function buildPositionsFromProject() {
-        const pms = (await db.getByIndex('projectMaterials', 'projectId', projectId)) || [];
-        const freshMats = await db.getAll('materials');   // immer AKTUELLE Katalogpreise ziehen
-        const rooms = project.rooms || [];
-        const roomName = (rid) => rooms.find(r => String(r.id) === String(rid))?.name || '';
-        // Gleiches Material + Einheit + Preis über Räume hinweg zusammenfassen,
-        // Räume in der Bemerkung sammeln
-        const agg = new Map();
-        for (const x of pms) {
-            // Nur Positionen aus den ausgewählten Räumen übernehmen
-            const rkey = x.roomId != null && offerRooms.includes(String(x.roomId)) ? String(x.roomId) : '__none__';
-            if (!activeRooms.has(rkey)) continue;
-            const mat = freshMats.find(m => String(m.id) === String(x.materialId));
-            const unit = x.unit || mat?.unit || 'Stk';
-            const price = (x.price !== undefined && x.price !== null) ? Number(x.price) : matUnitPrice(mat, unit);
-            const purchasePriceNet = x._ktmCatalogEkNet == null ? null : Number(x._ktmCatalogEkNet);
-            const key = `${String(x.materialId)}|${unit}|${price}|${purchasePriceNet ?? ''}`;
-            if (!agg.has(key)) agg.set(key, {
-                materialId: mat?.id, name: mat?.name || x.name || 'Material',
-                unit, price, purchasePriceNet, quantity: 0, manufacturer: mat?.manufacturer || '',
-                articleNumber: mat?.articleNumber || '', category: mat?.category || '',
-                size: x.size || mat?.size || '', rooms: new Set()
+    // Import only the selected, valid project rows. Free-text items must never be merged by an empty ID.
+    async function buildPositionsFromProject(selection) {
+        const [pms,freshMats]=await Promise.all([db.getByIndex('projectMaterials','projectId',projectId),db.getAll('materials')]);
+        const byId=new Map(freshMats.map(m=>[String(m.id),m]));
+        const roomName=rid=>(project.rooms||[]).find(r=>String(r.id)===String(rid))?.name||'';
+        const agg=new Map();
+        for(const row of pms||[]){
+            const rkey=row.roomId!=null&&offerRooms.includes(String(row.roomId))?String(row.roomId):'__none__';
+            const qty=Number(row.quantity);
+            if(!selection.has(rkey)||!Number.isFinite(qty)||qty<=0)continue;
+            const mat=byId.get(String(row.materialId));
+            const unit=row.unit||mat?.unit||'Stk';
+            const hasPrice=row.price!=null&&String(row.price).trim()!=='';
+            const price=hasPrice?Number(row.price):matUnitPrice(mat,unit);
+            if(!Number.isFinite(price)||price<0)continue;
+            // Legacy project rows without a flag were stored in gross prices.
+            const priceIncludesVat=hasPrice?row.priceIncludesVat!==false:true;
+            const cost=ekForOfferPosition({unit,purchasePriceNet:row._ktmCatalogEkNet},mat,dealerDiscounts);
+            const purchasePriceNet=cost.known?cost.ek:null;
+            const size=row.size||mat?.size||'';
+            const key=JSON.stringify([mat?.id??'free:'+row.id,unit,price,priceIncludesVat,purchasePriceNet,size]);
+            if(!agg.has(key))agg.set(key,{
+                materialId:mat?.id,name:mat?.name||row.name||row.note||'Material',
+                unit,price,priceIncludesVat,purchasePriceNet,quantity:0,manufacturer:mat?.manufacturer||'',
+                articleNumber:mat?.articleNumber||'',category:mat?.category||row.category||'',size,rooms:new Set(),ids:[]
             });
-            const a = agg.get(key);
-            a.quantity += Number(x.quantity) || 0;
-            const rn = roomName(x.roomId); if (rn) a.rooms.add(rn);
+            const line=agg.get(key);
+            line.quantity+=qty;line.ids.push(String(row.id));
+            const rn=roomName(row.roomId);if(rn)line.rooms.add(rn);
         }
-        return [...agg.values()].map(a => ({
-            materialId: a.materialId, name: a.name, unit: a.unit, price: a.price,
-            ...(a.purchasePriceNet == null ? {} : { purchasePriceNet: a.purchasePriceNet }),
-            // price kommt aus matUnitPrice()/gespeichertem Positionspreis - das ist
-            // IMMER der Endpreis inkl. 20 %. Ohne dieses Flag wurde der Betrag beim
-            // Summieren nochmals mit USt beaufschlagt (doppelte Steuer).
-            priceIncludesVat: true,
-            quantity: Math.round(a.quantity * 100) / 100 || 1,
-            manufacturer: a.manufacturer, articleNumber: a.articleNumber, category: a.category,
-            description: (a.size ? a.size + (a.rooms.size ? ' · ' : '') : '') + [...a.rooms].join(', '),
-            image: ''
+        return [...agg].map(([key,line])=>({
+            materialId:line.materialId,name:line.name,unit:line.unit,price:line.price,
+            ...(line.purchasePriceNet==null?{}:{purchasePriceNet:line.purchasePriceNet}),
+            priceIncludesVat:line.priceIncludesVat,quantity:line.quantity,
+            manufacturer:line.manufacturer,articleNumber:line.articleNumber,category:line.category,
+            description:[line.size,[...line.rooms].join(', ')].filter(Boolean).join(' · '),image:'',
+            _projectSelection:JSON.stringify([key,line.ids.sort()])
         }));
     }
 
@@ -7303,7 +7194,7 @@
             <div>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                     <label style="font-size:13px;font-weight:600;color:var(--text-secondary);">Ausgewählte Positionen</label>
-                    <button type="button" class="btn btn-sm btn-outline" id="offerReloadProject" title="Alle Projekt-Materialien mit aktuellen Preisen laden">↻ Projekt-Material</button>
+                    <button type="button" class="btn btn-sm btn-outline" id="offerReloadProject" title="Gespeicherte Projektpositionen neu laden">↻ Projekt-Material</button>
                 </div>
                 <div class="offer-rooms" id="offerRoomPicker"></div>
                 <div class="offer-pos-list" id="offerPosList"></div>
@@ -7328,6 +7219,9 @@
                 return;
             }
 
+            if(loadingPositions||overlay.querySelector('.offer-qty-input:invalid, .offer-price-input:invalid')){
+                showToast('Bitte warte auf die Positionen und prüfe Menge und Preis.','error');return;
+            }
             const offerDate = overlay.querySelector('#offerDateInput').value;
             const validUntilEnabled = overlay.querySelector('#offerValidUntilToggle').checked;
             const validUntil = overlay.querySelector('#offerValidUntilInput').value;
@@ -7366,7 +7260,11 @@
                 contactPhone: overlay.querySelector('#offerPhone').value.trim(),
                 contactEmail: overlay.querySelector('#offerEmail').value.trim(),
                 siteAddress: overlay.querySelector('#offerSiteAddress').value.trim(),
-                positions: selected.map(s => ({ ...s })),
+                positions:selected.map(({_projectSelection,...position})=>{
+                    const mat=materials.find(m=>position.materialId!=null&&String(m.id)===String(position.materialId));
+                    const ek=ekForOfferPosition(position,mat,dealerDiscounts);
+                    return ek.known?{...position,purchasePriceNet:ek.ek}:position;
+                }),
                 subtotal: calc.subtotal,
                 discountAmount: calc.discountAmount,
                 netAfterDiscount: calc.netAfterDiscount,
@@ -7414,7 +7312,7 @@
             vatEnabled: offerSettings.vatEnabled,
             vatRate: offerSettings.vatEnabled ? (Number(offerSettings.vatRate) || 0) : 0,
             discountEnabled: offerSettings.discountEnabled,
-            discountRate: offerSettings.discountRate,
+            discountRate: Math.min(100,Math.max(0,Number(offerSettings.discountRate)||0))/100,
             discountScope: offerSettings.discountScope,
             agreedPrice: null
         };
@@ -7531,10 +7429,21 @@
         renderSummary();
     });
 
+    function shownPositionGross(it){
+        return (Number(it.price)||0)*(Number(it.quantity)||0)*(it.priceIncludesVat?1:1+vatForPos(it));
+    }
+    function refreshOfferRow(input,position){
+        const cell=input.closest('.offer-pos-item').querySelector('[data-offer-line-total]');
+        const gross=shownPositionGross(position), pct=Number(position.discount)||0;
+        cell.innerHTML=formatCurrency(gross*(1-pct/100))+(pct>0?`<div style="font-size:10px;color:var(--text-muted);text-decoration:line-through;">${formatCurrency(gross)}</div>`:'');
+        rememberPosition(position);
+        renderSummary();
+    }
+
     function renderPosList() {
         const list = modal.querySelector('#offerPosList');
         list.innerHTML = selected.map((s, idx) => {
-            const lineNet = s.price * s.quantity;
+            const lineNet = shownPositionGross(s);
             const disc = Number(s.discount) || 0;
             const lineAfter = lineNet * (1 - disc / 100);
             return `
@@ -7543,106 +7452,37 @@
                     <div class="pos-name">${escapeHtml(s.name)}</div>
                     <div class="pos-meta">${escapeHtml(s.manufacturer || '')} ${s.articleNumber ? '· ' + escapeHtml(s.articleNumber) : ''}</div>
                 </div>
-                <div class="offer-pos-price"><input type="number" min="0" step="0.01" value="${s.price}" data-price="${idx}" class="offer-price-input" title="Verkaufspreis je Einheit">€</div>
-                <input type="number" min="1" value="${s.quantity}" data-idx="${idx}" class="offer-qty-input" title="Menge">
+                <div class="offer-pos-price"><input type="number" min="0" step="any" value="${s.price}" data-price="${idx}" required class="offer-price-input" title="Verkaufspreis ${s.priceIncludesVat?'brutto':'netto'} je Einheit">€</div>
+                <input type="number" required min="0.000001" step="any" value="${s.quantity}" data-idx="${idx}" class="offer-qty-input" title="Menge ${escapeHtml(s.unit||'')}">
                 <div class="offer-pos-disc"><input type="number" min="0" max="100" step="1" value="${disc || ''}" placeholder="0" data-disc="${idx}" class="offer-disc-input" title="Rabatt auf diese Position in %"><span>%</span></div>
-                <div style="text-align:right;font-weight:600;">${formatCurrency(lineAfter)}${disc > 0 ? `<div style="font-size:10px;color:var(--text-muted);text-decoration:line-through;">${formatCurrency(lineNet)}</div>` : ''}</div>
+                <div data-offer-line-total style="text-align:right;font-weight:600;">${formatCurrency(lineAfter)}${disc > 0 ? `<div style="font-size:10px;color:var(--text-muted);text-decoration:line-through;">${formatCurrency(lineNet)}</div>` : ''}</div>
                 <button class="btn btn-sm btn-danger" data-remove="${idx}" style="padding:4px 8px;">✕</button>
             </div>
         `;
         }).join('') || '<div style="color:var(--text-muted);font-size:13px;padding:12px;text-align:center;">Noch keine Positionen ausgewählt.</div>';
 
-        list.querySelectorAll('.offer-disc-input').forEach(inp => {
-            inp.addEventListener('input', (e) => {
-                const idx = parseInt(e.target.dataset.disc);
-                let v = parseFloat(e.target.value);
-                if (isNaN(v) || v < 0) v = 0; if (v > 100) v = 100;
-                selected[idx].discount = v;
-                updateSettingsFromUI();
-                renderSummary();
-                // Zeilensumme live aktualisieren ohne Neuaufbau (Fokus behalten)
-                const cell = e.target.closest('.offer-pos-item').querySelector('div[style*="text-align:right"]');
-                const lineNet = selected[idx].price * selected[idx].quantity;
-                const lineAfter = lineNet * (1 - v / 100);
-                if (cell) cell.innerHTML = `${formatCurrency(lineAfter)}${v > 0 ? `<div style="font-size:10px;color:var(--text-muted);text-decoration:line-through;">${formatCurrency(lineNet)}</div>` : ''}`;
-            });
-        });
-
-        list.querySelectorAll('.offer-price-input').forEach(inp => {
-            // live: Preis der Position aktualisieren
-            inp.addEventListener('input', (e) => {
-                const idx = parseInt(e.target.dataset.price);
-                selected[idx].price = parseFloat(e.target.value) || 0;
-                updateSettingsFromUI();
-                renderSummary();
-                const cell = e.target.closest('.offer-pos-item').querySelector('div[style*="text-align:right"]');
-                const d = Number(selected[idx].discount) || 0;
-                const lineNet = selected[idx].price * selected[idx].quantity;
-                const lineAfter = lineNet * (1 - d / 100);
-                if (cell) cell.innerHTML = `${formatCurrency(lineAfter)}${d > 0 ? `<div style="font-size:10px;color:var(--text-muted);text-decoration:line-through;">${formatCurrency(lineNet)}</div>` : ''}`;
-            });
-            // beim Verlassen: fragen, ob dauerhaft in die Materialdatenbank
-            inp.addEventListener('change', async (e) => {
-                const idx = parseInt(e.target.dataset.price);
-                const pos = selected[idx];
-                const newPriceBrutto = parseFloat(e.target.value) || 0;   // Feld zeigt den Endpreis (brutto)
-                if (!pos.materialId) return;   // freie Position ohne Material – nichts zu speichern
-                const m = materials.find(mm => String(mm.id) === String(pos.materialId));
-                if (!m) return;
-                const oldPrice = Number(m.sellingPrice) || 0;   // gespeichert ist immer netto
-                // WICHTIG: materials.sellingPrice ist IMMER netto. Das Eingabefeld zeigt aber
-                // den Endpreis (brutto, priceIncludesVat) - ohne diese Umrechnung wurde der
-                // Bruttowert direkt ins Netto-Feld geschrieben und bei jeder erneuten
-                // Speicherung nochmals mit 1,20 aufgeschlagen (Ursache der wiederholt
-                // gemeldeten verdoppelten Katalogpreise).
-                // vatForPos() ist im selben Bereich weiter oben definiert (Material/
-                // Geraete immer 20%, nur Arbeit folgt dem Angebots-Toggle) - keine
-                // eigene, moeglicherweise abweichende Berechnung hier daneben.
-                const rate = vatForPos(pos);
-                const newPrice = pos.priceIncludesVat ? Math.round((newPriceBrutto / (1 + rate)) * 100) / 100 : newPriceBrutto;
-                if (Math.abs(newPrice - oldPrice) < 0.005) return;   // keine echte Änderung
-                // Geraete-Listenpreise kommen aus der Herstellerpreisliste und werden ueber
-                // den Haendlerrabatt gerechnet - ein einzelnes Angebot darf sie nicht
-                // dauerhaft verstellen (gleiche Regel wie in der Stuecklisten-Vorschau).
-                const istGeraet = /gerät|geraet|klima/i.test(pos.category || m.category || '');
-                if (istGeraet) {
-                    showToast(`Preisänderung gilt nur für dieses Angebot – der Listenpreis von „${m.name}" bleibt geschützt.`, 'info');
-                    return;
+        for(const [selector,field,index] of [
+            ['.offer-disc-input','discount','disc'],['.offer-price-input','price','price'],['.offer-qty-input','quantity','idx']
+        ]){
+            list.querySelectorAll(selector).forEach(input=>input.addEventListener('input',()=>{
+                const position=selected[Number(input.dataset[index])];
+                if(!position)return;
+                const num=input.valueAsNumber;
+                if(field==='discount')position.discount=Math.min(100,Math.max(0,Number.isFinite(num)?num:0));
+                else{
+                    if(!Number.isFinite(num)||num<0||field==='quantity'&&num<=0)return;
+                    position[field]=num;
                 }
-                const choice = await showPriceSaveDialog(m.name, oldPrice, newPriceBrutto);
-                if (choice === 'permanent') {
-                    m.sellingPrice = newPrice;
-                    await db.put('materials', { ...m, sellingPrice: newPrice });
-                    showToast(`Preis für „${m.name}" dauerhaft gespeichert (netto ${formatCurrency(newPrice)}).`, 'success');
-                }
-                // bei 'once' bleibt der Preis nur in diesem Angebot (schon in selected gesetzt)
-                // bei 'cancel' zurücksetzen
-                if (choice === 'cancel') {
-                    pos.price = oldPrice;
-                    renderPosList();
-                    updateSettingsFromUI();
-                    renderSummary();
-                }
-            });
-        });
-
-        list.querySelectorAll('.offer-qty-input').forEach(inp => {
-            inp.addEventListener('input', (e) => {
-                const idx = parseInt(e.target.dataset.idx);
-                selected[idx].quantity = parseInt(e.target.value) || 1;
-                renderPosList();
-                updateSettingsFromUI();
-                renderSummary();
-            });
-        });
-        list.querySelectorAll('[data-remove]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                selected.splice(parseInt(btn.dataset.remove), 1);
-                renderPosList();
-                updateSettingsFromUI();
-                renderSummary();
-            });
-        });
+                // Quote-specific changes never overwrite the catalogue or open a second dialog.
+                refreshOfferRow(input,position);
+            }));
+        }
+        list.querySelectorAll('[data-remove]').forEach(btn=>btn.addEventListener('click',()=>{
+            const [removed]=selected.splice(Number(btn.dataset.remove),1);
+            if(removed)rememberPosition(removed,true);
+            renderPosList();
+            renderSummary();
+        }));
     }
 
     function renderSummary() {
@@ -7656,7 +7496,7 @@
             vatEnabled: offerSettings.vatEnabled,
             vatRate: offerSettings.vatEnabled ? (Number(offerSettings.vatRate) || 0) : 0,
             discountEnabled: offerSettings.discountEnabled,
-            discountRate: offerSettings.discountRate,
+            discountRate: Math.min(100,Math.max(0,Number(offerSettings.discountRate)||0))/100,
             discountScope: offerSettings.discountScope,
             agreedPrice: null
         };
@@ -7691,33 +7531,9 @@
         modal.querySelector('#offerSummaryBox').innerHTML = html;
         renderInternalCalc();
     }
-    // Ist eine Position Arbeitszeit/Anfahrt (zählt zu Arbeitskosten, nicht Material)?
-    function isLabor(it) {
-        const c = (it.category || '').toLowerCase();
-        const n = (it.name || '').toLowerCase();
-        return c.includes('arbeit') || c.includes('anfahrt') || c.includes('montage') || n.includes('arbeitsleistung') || n.includes('montage') || n.includes('anfahrt');
-    }
-
-    // Einkaufspreis je VERKAUFTER Einheit für eine Position – nutzt die zentrale
-    // Logik (individueller Rabatt → Markenrabatt → fester EK, inkl. Rolle/Bund/
-    // Stange -> Meter-Umrechnung). Vorher wurde hier bei Rollenware der EK der
-    // GANZEN Rolle mit der Meter-Menge multipliziert -> massiv negativer Gewinn
-    // in der Live-Kalkulation beim Angebot-Erstellen, obwohl die Angebotsliste
-    // (offerProfit) bereits korrekt rechnete. Jetzt dieselbe zentrale Funktion.
     function purchaseUnitFor(it) {
-        const m = materials.find(mm => String(mm.id) === String(it.materialId));
-        if (m) {
-            const r = window.ekPerSalesUnit(m, dealerDiscounts);
-            if (r.known && r.ek > 0) return r.ek;
-        }
-        // Fallback: Markenrabatt direkt auf den Positionspreis (kein Material verknüpft)
-        const brand = (it.manufacturer || m?.manufacturer || '').trim();
-        const disc = dealerDiscounts && brand ? Number(dealerDiscounts[brand]) : 0;
-        if (disc > 0) {
-            const rate = disc > 1 ? disc / 100 : disc;
-            return (Number(it.price) || 0) * (1 - rate);
-        }
-        return 0;
+        const m=materials.find(mm=>it.materialId!=null&&String(mm.id)===String(it.materialId));
+        return ekForOfferPosition(it,m,dealerDiscounts);
     }
 
     // Interne Kalkulation – NUR für dich, kommt nie ins PDF/Angebot.
@@ -7733,11 +7549,11 @@
             const _unitPr = Number(it.price) || 0;
             const _unitNet = it.priceIncludesVat ? _unitPr / (1 + vatForPos(it)) : _unitPr;
             const vkLine = _unitNet * qty * (1 - (Number(it.discount) || 0) / 100);
-            if (isLabor(it)) { laborVK += vkLine; return; }
+            if (isLaborPos(it)) { laborVK += vkLine; return; }
             materialVK += vkLine;
-            const ekUnit = purchaseUnitFor(it);
-            if (ekUnit > 0) {
-                const ekLine = ekUnit * qty;
+            const ek=purchaseUnitFor(it);
+            if (ek.known) {
+                const ekLine = ek.ek * qty;
                 materialEK += ekLine;
                 const profit = vkLine - ekLine;
                 const margin = vkLine > 0 ? (profit / vkLine) * 100 : 0;
@@ -7803,7 +7619,7 @@
     function addMaterial(materialId) {
         const m = materials.find(mm => mm.id === materialId);
         if (!m) return;
-        const existing = selected.find(s => s.materialId === materialId);
+        const existing = selected.find(s => !s._projectSelection && s.materialId === materialId);
         if (existing) { existing.quantity += 1; }
         else {
             // Rolle/Bund/Stange wird laut Materialstammdaten "pro Meter verkauft" - die
@@ -7861,14 +7677,21 @@
     });
 
     // --- Raum-Auswahl: welche Räume kommen ins Angebot? ---
-    async function reloadFromRooms(toast = true) {
-        const pos = await buildPositionsFromProject();
-        selected = pos;
-        renderPosList();
-        updateSettingsFromUI();
-        renderSummary();
-        renderRoomPicker();
-        if (toast) showToast(pos.length ? `${pos.length} Position(en) aus ${activeRooms.size - (activeRooms.has('__none__') ? 1 : 0)} Raum/Räumen geladen.` : 'Keine Positionen in der Auswahl.', pos.length ? 'success' : 'info');
+    async function reloadFromRooms(toast=false) {
+        const turn=++loadGeneration;
+        loadingPositions=true;
+        try{
+            const pos=await buildPositionsFromProject(new Set(activeRooms));
+            if(turn!==loadGeneration||!modal.isConnected)return;
+            const manual=selected.filter(p=>!p._projectSelection);
+            const imported=pos.map(p=>projectOverrides.has(p._projectSelection)?projectOverrides.get(p._projectSelection):p).filter(Boolean);
+            selected=[...imported,...manual];
+            renderPosList();
+            renderSummary();
+            renderRoomPicker();
+            if(toast)showToast(pos.length?'Projektpositionen geladen.':'Keine Projektpositionen in dieser Auswahl.','info');
+        }catch(e){if(turn===loadGeneration)showToast('Projektpositionen konnten nicht geladen werden.','error');}
+        finally{if(turn===loadGeneration)loadingPositions=false;}
     }
     function renderRoomPicker() {
         const box = modal.querySelector('#offerRoomPicker');
@@ -7901,26 +7724,15 @@
         });
     }
 
-    modal.querySelector('#offerReloadProject')?.addEventListener('click', async () => {
-        const pos = await buildPositionsFromProject();
-        if (!pos.length) { showToast('Keine Materialien in der Raum-Auswahl gefunden.', 'info'); return; }
-        selected = pos;
-        renderPosList();
-        updateSettingsFromUI();
-        renderSummary();
-        showToast(`${pos.length} Position(en) mit aktuellen Preisen neu geladen.`, 'success');
+    modal.querySelector('#offerReloadProject')?.addEventListener('click',async ()=>{
+        if(projectOverrides.size&&!await showConfirm(
+            'Projektpositionen neu laden und ihre Änderungen in diesem Entwurf zurücksetzen? Eigene Ergänzungen bleiben.',
+            {title:'Projektpositionen neu laden',okText:'Neu laden',danger:false}))return;
+        projectOverrides.clear();
+        await reloadFromRooms(true);
     });
     renderRoomPicker();
-    // Positionen aus dem Projekt automatisch vorladen (aktuelle Preise)
-    buildPositionsFromProject().then(pos => {
-        if (pos.length && selected.length === 0) {
-            selected = pos;
-            renderPosList();
-            updateSettingsFromUI();
-            renderSummary();
-            showToast(`${pos.length} Position(en) aus dem Projekt mit aktuellen Preisen geladen.`, 'success');
-        }
-    });
+    reloadFromRooms();
     renderQuickResults();
     renderPosList();
     renderSummary();

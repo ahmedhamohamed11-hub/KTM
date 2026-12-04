@@ -73,6 +73,56 @@ with sync_playwright() as pw:
   order=page.locator('.modal-overlay').filter(has=page.locator('#ordItems'))
   assert 'Kabelkanal' in order.locator('#ordItems').input_value()
   assert page.evaluate("async()=> (await db.getAll('orders')).length")==0
+  # Regression: one percent versus 100%, decimal quantities, and only the draft gets edited.
+  page.evaluate("p=>{document.querySelector('.modal-overlay')?.remove();app.navigate('projects',p)}",PID)
+  page.evaluate("""async p=>{
+    for(const [id,title,qty] of [['zero','Nicht übernehmen',0],['free1','Sonderleistung A',1],['free2','Sonderleistung B',1]])
+      await db.addLocalOnly('projectMaterials',{id,projectId:p,name:title,quantity:qty,unit:'Stk',price:12,priceIncludesVat:true});
+  }""",PID)
+  project.get_by_role('button',name='Angebot',exact=True).click()
+  offer=page.locator('.modal-overlay').filter(has=page.locator('#offerNumberInput'))
+  item=offer.locator('.offer-pos-item').filter(has_text='Kabelkanal')
+  item.wait_for()
+  assert not offer.locator('#offerPosList').get_by_text('Nicht übernehmen').count()
+  assert offer.locator('#offerPosList').get_by_text('Sonderleistung A').count()==1
+  assert offer.locator('#offerPosList').get_by_text('Sonderleistung B').count()==1
+  item.locator('.offer-qty-input').fill('5.5')
+  item.locator('.offer-price-input').fill('16.75')
+  offer.locator('tr[data-add="K1"]').click()
+  offer.locator('[data-room="'+RID+'"]').click()
+  item.wait_for(state='detached')
+  assert offer.locator('#offerPosList').get_by_text('Kommunikationskabel').count()==1
+  offer.locator('[data-room="'+RID+'"]').click()
+  item.wait_for()
+  assert item.locator('.offer-qty-input').input_value()=='5.5'
+  assert item.locator('.offer-price-input').input_value()=='16.75'
+  assert offer.locator('#offerPosList').get_by_text('Kommunikationskabel').count()==2
+  total=offer.locator('#offerSummaryBox .total span').last
+  euro=lambda a: float(''.join(c for c in a.replace('.','').replace(',','.') if c.isdigit() or c=='.'))
+  offer.locator('#offerDiscountRate').fill('0')
+  before=euro(total.inner_text())
+  offer.locator('#offerDiscountRate').fill('1')
+  after=euro(total.inner_text())
+  assert abs(after-before*.99)<0.02 and after>0,(before,after)
+  offer.locator('#offerNumberInput').fill('TEST-KIT-AUDIT')
+  offer.locator('.save-btn').click();offer.wait_for(state='detached')
+  outcome=page.evaluate("""async()=>{
+    const o=(await db.getAll('offers')).find(x=>x.offerNumber==='TEST-KIT-AUDIT'),p=o.positions.find(p=>p.materialId==='KK1');
+    return [p.quantity,p.price,o.discountRate,o.totalPrice,(await db.get('materials','KK1')).sellingPrice,
+      o.positions.some(p=>Object.hasOwn(p,'_projectSelection'))];
+  }""")
+  assert outcome[:3]==[5.5,16.75,.01] and abs(outcome[3]-after)<0.02 and outcome[4:]==[24,False],outcome
+  outcomes=page.evaluate("""()=>{
+    const m={id:'bundle',name:'Stange',unit:'Stange',bundleLength:2,sellingPrice:24,priceIncludesVat:true,dealerDiscount:0};
+    const base={name:'Stange',materialId:m.id,unit:'Stange',price:24,priceIncludesVat:true,category:'Kabelkanäle'};
+    const grossAndNet={positions:[{...base,quantity:1,purchasePriceNet:15},
+       {...base,quantity:1,price:20,priceIncludesVat:false,purchasePriceNet:18}]};
+    return [ekPerSalesUnit(m,{},'m').ek,ekPerSalesUnit(m,{},'Stange').ek,ekPerSalesUnit(m,{},'Stk').known,
+       recomputeOffer(grossAndNet).total,offerProfitCore(grossAndNet,[m],{}).materialCost,
+       offerProfitCore({positions:[{...base,quantity:2}]},[m],{}).materialCost,
+       mergeOfferPositions([{...base,quantity:.125},{...base,quantity:.125}])[0].quantity];
+  }""")
+  assert outcomes==[10,20,False,48,33,40,.25],outcomes
   assert not errors,errors
-  print('OK 390 px: Bosch 5 m, sechs Artikel im gewählten Raum, kein Dublettensatz, Angebot übernimmt Rabatt und Bestellliste übernimmt dieselbe Materialliste.')
+  print('OK 390 px: Bosch-Projekt, Bestellung, 1 %-Rabatt, 5,5 m, Raumwechsel, getrennte EK-Rechenwerte und unveränderter Katalog.')
   b.close()
