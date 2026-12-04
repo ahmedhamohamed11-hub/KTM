@@ -51,7 +51,7 @@
         return details;
     }
     root.ktmHeat={emptyHeat,heatEstimate,heatForm,bindHeat};
-    const initial = () => ({ project:'',room:'',brand:'',capacity:'',length:'5',discount:'0',model:'', choices:{}, profileKey:'',heat:emptyHeat(),heatOpen:false,confirmed:false,busy:false });
+    const initial = () => ({ project:'',room:'',brand:'',capacity:'',length:'5',discount:null,model:'', choices:{}, profileKey:'',heat:emptyHeat(),heatOpen:false,confirmed:false,busy:false });
     let S = initial(), generation=0;
     const configuredMeter = m=>root.ktmCatalogUnit(m.unit)==='m'||(['rolle','bund','stange','pack','paket','karton'].includes(root.ktmCatalogUnit(m.unit))&&Number(m.bundleLength)>0);
     function usableFor(m,c,r) {
@@ -187,23 +187,24 @@
     async function renderKtmStandard(reset=false,presetProject=null) {
         const turn=++generation;
         if(reset) S=initial();
-        if(presetProject!=null&&String(S.project)!==String(presetProject)){S.project=String(presetProject);S.room='';S.confirmed=false;}
+        if(presetProject!=null&&String(S.project)!==String(presetProject)){S.project=String(presetProject);S.room='';S.discount=null;S.confirmed=false;}
         const target=document.getElementById('contentArea');
         if(!target)return;
-        const [materials,projects,customers,rooms,dd,profiles] = await Promise.all(['materials','projects','customers','rooms'].map(t=>db.getAll(t)).concat(
-            [getDealerDiscounts(),getSetting('ktmStandardProfiles','{}').then(x=>{try{return JSON.parse(x)||{};}catch{return {};}})]));
+        const [materials,projects,customers,rooms,dd,profiles,standardRabatt] = await Promise.all(['materials','projects','customers','rooms'].map(t=>db.getAll(t)).concat(
+            [getDealerDiscounts(),getSetting('ktmStandardProfiles','{}').then(x=>{try{return JSON.parse(x)||{};}catch{return {};}}),getMaterialCustomerDiscount()]));
         if(turn!==generation || app.currentPage!=='calc' || app.ktmRoute?.mode==='multi')return;
         const E=escapeHtml, cash=x=>x==null?'fehlt':formatCurrency(x), brand=m=>String(m.manufacturer||'').trim();
         const sets=materials.filter(device);
         const brands=[...new Set(sets.map(brand))].sort((a,b)=>a.localeCompare(b,'de'));
         const capacities=[...new Set(sets.filter(m=>lower(brand(m))===lower(S.brand)).map(kw))].sort((a,b)=>a-b);
         const length=Number(String(S.length).replace(',','.'));
-        const discount=Number(String(S.discount).replace(',','.'));
+        const project=projects.find(p=>comp(p.id,S.project));
+        const inherited=project?.calcData?.standardMontageDraft?.discountPercent??standardRabatt;
+        const discount=S.discount==null?inherited:parseCustomerDiscountPct(S.discount);
         const show=!!S.brand && !!S.capacity && Number.isFinite(length) && length>0;
         const candidates=show ? [...new Map(sets.filter(m=>lower(brand(m))===lower(S.brand) && Math.abs(kw(m)-Number(S.capacity))<0.001)
             .map(m=>[ktmCatalogKey(m),m])).values()] : [];
         const model=candidates.find(m=>comp(m.id,S.model)) || (candidates.length===1?candidates[0]:null);
-        const project=projects.find(p=>comp(p.id,S.project));
         const projectRooms=(project?rooms.filter(r=>comp(r.projectId,project.id)):[]);
         const customer=project && customers.find(c=>comp(c.id,project.customerId));
         const key=model ? ktmCatalogKey(model) : '';
@@ -226,7 +227,7 @@
             <label>1. Marke<select id="ktmStdBrand">${opt('','Marke wählen …',S.brand)}${brands.map(b=>opt(b,b,S.brand)).join('')}</select></label>
             <label>2. Leitungslänge in m<input id="ktmStdLength" type="number" step="0.1" min="0.1" inputmode="decimal" value="${E(S.length)}"></label>
             <label>3. Nennleistung Kühlen<select id="ktmStdKW" ${!S.brand?'disabled':''}>${opt('','Leistung wählen …',S.capacity)}${capacities.map(n=>opt(n,n.toLocaleString('de-AT')+' kW',S.capacity)).join('')}</select></label>
-            <label>Kundenrabatt auf Netto (%)<input type="number" min="0" max="99.99" step="0.01" id="ktmStdDiscount" value="${E(S.discount)}"></label>
+            <label>Kundenrabatt auf Netto (%)<input type="number" min="0" max="99.99" step="0.01" id="ktmStdDiscount" value="${E(String(S.discount??inherited))}"></label>
           </div>
           ${show?`<div class="panel"><h3>4. Gerätevorschlag</h3>${!candidates.length?'<p>Kein preispflegbares Komplettset für diese Auswahl im Katalog. Keine automatische Kombination einzelner Geräte.</p>':
            `<label>Katalog-Set<select id="ktmStdSet">${opt('','Katalog-Set auswählen …',model?.id||'')}${candidates.map(m=>opt(m.id,[m.name,m.articleNumber].filter(Boolean).join(' · '),model?.id)).join('')}</select></label>`}</div>`:''}
@@ -251,7 +252,7 @@
             for (const id of ['ktmStdSave','ktmStdAddProject','ktmStdConfirm']) if(q(id)) q(id).disabled=true;
             return renderKtmStandard().catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error'));
         };
-        q('ktmStdNewProject').onclick=()=>newCustomerProject(customers,id=>{S.project=String(id);S.room='';S.confirmed=false;redraw();});
+        q('ktmStdNewProject').onclick=()=>newCustomerProject(customers,id=>{S.project=String(id);S.room='';S.discount=null;S.confirmed=false;redraw();});
         const heat=bindHeat(target,S.heat,(load,hint)=>{
             if(load==null||!S.brand){hint.textContent='';return;}
             const suggested=capacities.find(k=>k>=load);
@@ -261,7 +262,7 @@
         q('ktmSystemType').onchange=e=>{if(e.target.value==='multi')app.setCalculatorMode('multi',S.project?parseId(S.project):null);};
         const bind=(id,field,action)=>{const el=q(id);if(el)el.onchange=()=>{S[field]=el.value;S.confirmed=false;action?.();redraw();};};
         bind('ktmStdBrand','brand',()=>{S.capacity='';S.model='';});bind('ktmStdKW','capacity',()=>S.model='');
-        bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';});bind('ktmStdRoom','room');bind('ktmStdDiscount','discount');bind('ktmStdSet','model');
+        bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';S.discount=null;});bind('ktmStdRoom','room');bind('ktmStdDiscount','discount',()=>{if(S.discount==='')S.discount=null;});bind('ktmStdSet','model');
         q('ktmStdConfirm')?.addEventListener('change',e=>{S.confirmed=e.target.checked;const save=q('ktmStdSave');if(save)save.disabled=!(ready&&customer&&S.confirmed&&!S.busy);const add=q('ktmStdAddProject');if(add)add.disabled=!(ready&&project&&S.confirmed&&!S.busy);});
         target.querySelectorAll('[data-stdpart]').forEach(x=>x.onchange=()=>{S.choices[x.dataset.stdpart]=x.value;S.confirmed=false;redraw();});
         target.querySelectorAll('[data-std-detail]').forEach(x=>x.onclick=()=>app.openMaterialDetail(parseId(x.dataset.stdDetail)));

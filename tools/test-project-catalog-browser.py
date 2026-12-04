@@ -37,6 +37,16 @@ with sync_playwright() as pw:
     }"""
     page.evaluate(awaitable,PID)
     page.locator('#projectDetail').wait_for()
+    page.evaluate("app.navigate('materials')")
+    page.get_by_role('button',name='Kundenrabatt einstellen',exact=True).click()
+    field=page.get_by_label('Standard-Kundenrabatt (%)')
+    assert field.input_value()=='0'
+    field.fill('100')
+    page.get_by_role('button',name='Kundenrabatt speichern').click()
+    page.get_by_text('Bitte einen Rabatt zwischen 0 und 99,99 % eingeben.',exact=True).wait_for()
+    field.fill('20,00')
+    page.get_by_role('button',name='Kundenrabatt speichern').click()
+    page.get_by_text('Gespeichert: 20 %.',exact=True).wait_for()
     page.evaluate("app.navigate('produktkatalog')")
     page.get_by_text('Material und Lieferantenliste verwalten',exact=True).click()
     data=BytesIO()
@@ -71,7 +81,7 @@ with sync_playwright() as pw:
     panel.locator('[data-pc=ek]').fill('30')
     panel.locator('[data-pc=save]').click()
     panel.get_by_text('EK netto 14,00',exact=False).wait_for()
-    panel.locator('[data-pc=vk]').fill('20')
+    assert panel.locator('[data-pc=vk]').count()==0
     panel.get_by_text('VK brutto 19,20',exact=False).wait_for()
     panel.locator('[data-pc-qty]').fill('3')
     panel.get_by_role('button',name='Hinzufügen',exact=True).click()
@@ -116,10 +126,13 @@ with sync_playwright() as pw:
     page.locator('#projectDetail').get_by_role('button',name='Angebot',exact=True).click()
     offer=page.locator('.modal-overlay').filter(has=page.locator('#offerNumberInput'))
     offer.locator('#offerPosList').get_by_text('Optimal Duct',exact=False).first.wait_for()
+    assert offer.locator('#offerDiscountRate').input_value()=='20'
+    offer.locator('#offerDiscountRate').fill('5')
     offer.locator('#offerNumberInput').fill('TEST-KATALOG-001')
     offer.locator('.save-btn').click()
     offer.wait_for(state='detached')
     saved=page.evaluate("async()=>{const [o]=await db.getAll('offers');return o.positions.find(x=>x.articleNumber==='723.6168')}")
+    assert page.evaluate('async()=>await getMaterialCustomerDiscount()')==20
     assert saved['purchasePriceNet']==14 and saved['price']==24 and saved['priceIncludesVat'] is True,saved
     page.evaluate("""async(projectId)=>{
       const [x]=(await db.getByIndex('projectMaterials','projectId',projectId)).filter(p=>p._ktmCatalogEkNet===14);
@@ -169,8 +182,26 @@ with sync_playwright() as pw:
      (await db.get('materials','ek-m')).purchasePrice,(await db.get('materials','ek-duplicate')).purchasePrice]""")
     assert costs==[2.25,None,1.5,1.5,None],costs
     quick.get_by_role('button',name='Abbrechen').click()
+    async_setup="""async()=>{
+      await setMaterialCustomerDiscount('1');
+      Object.assign(SA_STATE,{customerId:'00000000-0000-4000-8000-000000000002',rabatt:null,bruttoAnzeige:false,zeilen:[
+       {name:'Artikel',materialId:'AA09SP.NS1',menge:1,einheit:'Stk',vkNetto:100,ekNetto:60,category:'Klimageräte'},
+       {name:'Montagestunde',materialId:'test-labor',menge:1,einheit:'Stk',vkNetto:50,category:'Arbeitsleistung'}
+      ]});
+      app.navigate('schnellangebot');
+    }"""
+    page.evaluate(async_setup)
+    assert page.locator('#saRabatt').input_value()=='1'
+    assert '149,00' in page.locator('.sa-sum-gesamt').inner_text()
+    page.locator('#saBrutto').check()
+    page.wait_for_function("document.querySelector('.sa-sum-gesamt')?.textContent.includes('178,80')")
+    page.locator('#saErstellen').click()
+    page.wait_for_function("()=>app.currentPage==='offers'")
+    result=page.evaluate("async()=>{const a=(await db.getAll('offers')).find(x=>x.positions.some(p=>p.name==='Montagestunde'));return [a.discountRate,a.totalPrice,a.positions[1].category];}")
+    assert result==[.01,178.8,'Arbeitsleistung'],result
     assert not errors,errors
     page.evaluate("app.navigate('calc')")
     page.get_by_role('heading',name='Schnellberechnung · Standardmontage',exact=True).wait_for()
+    assert page.locator('#ktmStdDiscount').input_value()=='1'
     print('OK 390 px: Projektkatalog, Nullpreisfilter, EK 30% gespeichert, VK separat, Kanal übernommen, LG-Paar atomar und unzulässiges 4×5 kW geprüft.')
     browser.close()

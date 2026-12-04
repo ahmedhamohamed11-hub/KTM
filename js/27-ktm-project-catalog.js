@@ -243,9 +243,9 @@
         if(overlay) overlay.querySelector('.pc-host').append(shell);
         else contentArea.replaceChildren(shell);
         shell.innerHTML='<p>Katalog wird geladen …</p>';
-        const [catalog,discounts,raw,saved,rooms]=await Promise.all([
+        const [catalog,discounts,raw,saved,rooms,buyerDiscount]=await Promise.all([
             db.getAll('materials'),getDealerDiscounts(),ktmPrivatePrices.get('feed').catch(()=>null),ktmPrivatePrices.get('rebate').catch(()=>null),
-            projectId==null?[]:db.getByIndex('rooms','projectId',projectId)
+            projectId==null?[]:db.getByIndex('rooms','projectId',projectId),getMaterialCustomerDiscount()
         ]);
         const supplier=raw?{...raw,rows:raw.rows.map(row=>fromSupplier(row,raw.date))}:{rows:[],date:null,excluded:null};
         const date=supplier.date?supplier.date.split('-').reverse().join('.'):'nicht geladen';
@@ -272,8 +272,9 @@
           '<label>Preisstatus<select data-pc="state"><option value="priced">Mit Preis</option><option value="missing">Ohne Preis / Preis prüfen</option><option value="">Alle Artikel</option></select></label></div>'+
           '<details class="pc-import"><summary>Sets und Preisoptionen</summary><div class="km-filters"><label>Ansicht<select data-pc="mode"><option value="materials">Alle Artikel</option><option value="single">Single-Split Sets</option><option value="multi">Multi-Split prüfen</option></select></label>'+
           '<label>Schiessl-Einkaufsrabatt % <input data-pc="ek" type="number" min="0" max="100" step="any"><button class="btn btn-sm btn-outline" type="button" data-pc="save">Als Standard merken</button></label>'+
-          '<label>Kundenrabatt % (Vorschau)<input data-pc="vk" type="number" min="0" max="100" step="any" value="0"></label></div>'+
-          '<p>EK und VK bleiben getrennt. Leerer Einkaufsrabatt bedeutet unbekannter EK.</p></details>'+
+          '</div>'+
+          '<p>Leerer Einkaufsrabatt bedeutet unbekannter EK.</p></details>'+
+          '<p class="km-meta">VK-Vorschau mit Standard-Kundenrabatt: '+buyerDiscount.toLocaleString('de-AT')+' %. Änderung unter Einstellungen → Materialstamm · Kundenrabatt.</p>'+
           (projectId==null?'<details class="pc-import"><summary>Katalogunterlagen · LG, Samsung und weitere</summary><p>Produktunterlagen zeigen Modelle, nicht deine aktuellen Preise. Eigene Seiten bleiben in diesem Browser.</p><div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">LG, Samsung und weitere blättern</button><button class="btn btn-sm btn-outline" type="button" data-pc="ownDocs">Eigene Katalogseiten (z. B. Tecno)</button></div><div class="pc-docpages"></div></details><details class="pc-import"><summary>Material und Lieferantenliste verwalten</summary><div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button><button class="btn btn-sm btn-outline" type="button" data-pc="review">Preisprüfung / Materialbedarf</button></div><p>Schiessl-Datei verwalten · '+escapeHtml(date)+' · DNEU5.zip oder DATANORM.001 bleibt in diesem Browser.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p></details>':'')+
           '<p class="km-results" aria-live="polite"></p><div class="km-items"></div><button type="button" class="btn btn-outline km-more">Weitere Artikel</button><div class="pc-multi" hidden></div>';
         const f=k=>shell.querySelector('[data-pc='+k+']'), q=shell.querySelector('[data-km=q]');
@@ -348,7 +349,7 @@
             const defaultEk=isSchiessl(m)?pct(f('ek').value):null;
             const gross=m.priceIncludesVat===true;
             const value=n(m.sellingPrice)/(gross?1.2:1);
-            const buyer=preview?pct(f('vk').value):0;
+            const buyer=preview?buyerDiscount:0;
             const p=prices(value,defaultEk,buyer);
             if(!p||isSchiessl(m))return p;
             const legacy=ktmCatalogPrice(m,discounts,buyer);
@@ -422,7 +423,7 @@
             await ktmPrivatePrices.set('rebate',v||null);showToast(v===''?'Einkaufsrabatt zurückgesetzt.':'Schiessl-Standard gespeichert.','success');
         });
         for(const k of ['mode','source']) f(k).addEventListener('change',()=>{shown=36;filters();draw();});
-        for(const k of ['category','brand','state','ek','vk'])f(k).addEventListener('input',()=>{shown=36;draw();});
+        for(const k of ['category','brand','state','ek'])f(k).addEventListener('input',()=>{shown=36;draw();});
         q.addEventListener('input',()=>{shown=36;draw();});
         more.addEventListener('click',()=>{shown+=36;draw();});
         filters();draw();

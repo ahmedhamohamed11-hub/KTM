@@ -527,7 +527,7 @@
         // und Aufschlag sind NUR fuer die interne Kalkulation - im fertigen Angebot
         // und im PDF sieht der Kunde ausschliesslich den Verkaufspreis.
         // Der Zustand liegt in SA_STATE, damit ein Neuzeichnen nichts verwirft.
-        const SA_LEER = { customerId: '', kundeFrei: '', titel: '', bruttoAnzeige: true, rabatt: 0, zeilen: [] };
+        const SA_LEER = { customerId: '', kundeFrei: '', titel: '', bruttoAnzeige: true, rabatt: null, zeilen: [] };
         const SA_ENTWURF_KEY = 'schnellangebotEntwurf';
 
         const SA_STATE = window.SA_STATE || (window.SA_STATE = { ...SA_LEER, zeilen: [] });
@@ -563,7 +563,7 @@
                 Object.assign(SA_STATE, {
                     customerId: d.customerId || '', kundeFrei: d.kundeFrei || '',
                     titel: d.titel || '', bruttoAnzeige: d.bruttoAnzeige !== false,
-                    rabatt: Number(d.rabatt) || 0, zeilen: d.zeilen
+                    rabatt: parseCustomerDiscountPct(d.rabatt,100), zeilen: d.zeilen
                 });
                 SA_STATE.gespeichertAm = d.gespeichertAm || null;
             } catch (e) { console.warn('Entwurf konnte nicht geladen werden:', e); }
@@ -594,31 +594,31 @@
             return Math.round((((Number(z.vkNetto) || 0) / ek) - 1) * 1000) / 10;
         }
 
-        function saSummen() {
-            const MWST = (typeof MAT_VAT === 'number') ? MAT_VAT : 0.20;
-            let ek = 0, vk = 0;
-            for (const z of SA_STATE.zeilen) {
-                const m = Number(z.menge) || 0;
-                ek += (Number(z.ekNetto) || 0) * m;
-                vk += (Number(z.vkNetto) || 0) * m;
-            }
-            const rab = vk * ((Number(SA_STATE.rabatt) || 0) / 100);
-            const vkNachRabatt = vk - rab;
-            return {
-                ekNetto: ek, vkNetto: vk, rabattBetrag: rab, vkNachRabatt,
-                ust: vkNachRabatt * MWST,
-                brutto: vkNachRabatt * (1 + MWST),
-                gewinn: vkNachRabatt - ek,
-                marge: vkNachRabatt > 0 ? ((vkNachRabatt - ek) / vkNachRabatt) * 100 : 0
-            };
+        function saOfferPosition(z){
+            return {materialId:z.materialId||null,name:z.name,description:z.beschreibung||'',
+                unit:z.einheit||'Stk',quantity:Number(z.menge)||0,price:Number(z.vkNetto)||0,
+                priceIncludesVat:false,discount:0,category:z.category||'Zubehör',
+                ...(Number(z.ekNetto)>0?{purchasePriceNet:Number(z.ekNetto)}:{})};
+        }
+        function saSummen(percent) {
+            const rows=SA_STATE.zeilen.filter(z=>z.name&&Number(z.menge)>0);
+            const rate=percent/100;
+            const total=recomputeOffer({positions:rows.map(saOfferPosition),vatEnabled:true,vatRate:MAT_VAT,
+                discountEnabled:rate>0,discountRate:rate,discountScope:'material'});
+            const ek=rows.reduce((sum,z)=>sum+(Number(z.ekNetto)||0)*Number(z.menge),0);
+            const gewinn=total.netAfter-ek;
+            return {ekNetto:ek,vkNetto:total.net,rabattBetrag:total.globalDiscount,vkNachRabatt:total.netAfter,
+                ust:total.vatAmount,brutto:total.total,gewinn,marge:total.netAfter>0?gewinn/total.netAfter*100:0};
         }
 
         function renderSchnellAngebot() {
             (async () => {
                 await saEntwurfLaden();
-                const customers = await db.getAll('customers');
+                const [customers,standardRabatt]=await Promise.all([db.getAll('customers'),getMaterialCustomerDiscount()]);
+                if(app.currentPage!=='schnellangebot')return;
                 if (!SA_STATE.zeilen.length) SA_STATE.zeilen = [saLeereZeile()];
-                const S = saSummen();
+                const kundeRabatt=SA_STATE.rabatt??standardRabatt;
+                const S = saSummen(kundeRabatt);
                 const brutto = SA_STATE.bruttoAnzeige;
                 const MWST = (typeof MAT_VAT === 'number') ? MAT_VAT : 0.20;
                 const zeig = (nettoWert) => brutto ? nettoWert * (1 + MWST) : nettoWert;
@@ -648,7 +648,7 @@
 
                         <div class="sa-schalter">
                             <label><input type="checkbox" id="saBrutto" ${brutto ? 'checked' : ''}> Preise inkl. 20 % USt. anzeigen</label>
-                            <label>Rabatt <input type="number" id="saRabatt" step="0.1" min="0" max="100" value="${SA_STATE.rabatt}"> %</label>
+                            <label>Kundenrabatt Material <input type="number" id="saRabatt" step="0.01" min="0" max="100" placeholder="${standardRabatt}" value="${SA_STATE.rabatt??standardRabatt}"> %</label>
                         </div>
 
                         <div class="sa-scroll">
@@ -690,8 +690,8 @@
 
                         <div class="sa-summen">
                             <div class="sa-sum-zeile"><span>Zwischensumme ${brutto ? 'inkl. USt.' : 'netto'}</span><strong>${formatCurrency(zeig(S.vkNetto))}</strong></div>
-                            ${S.rabattBetrag > 0 ? `<div class="sa-sum-zeile"><span>Rabatt ${SA_STATE.rabatt} %</span><strong>− ${formatCurrency(zeig(S.rabattBetrag))}</strong></div>` : ''}
-                            <div class="sa-sum-zeile sa-sum-gesamt"><span>Gesamtbetrag</span><strong>${formatCurrency(S.brutto)}</strong></div>
+                            ${S.rabattBetrag > 0 ? `<div class="sa-sum-zeile"><span>Rabatt ${kundeRabatt.toLocaleString('de-AT')} %</span><strong>− ${formatCurrency(zeig(S.rabattBetrag))}</strong></div>` : ''}
+                            <div class="sa-sum-zeile sa-sum-gesamt"><span>Gesamtbetrag ${brutto?'inkl. USt.':'netto'}</span><strong>${formatCurrency(brutto?S.brutto:S.vkNachRabatt)}</strong></div>
                             <div class="sa-kalk">
                                 <span>Nur für dich – steht nicht im Angebot:</span>
                                 <div><span>Einkauf netto</span><strong>${formatCurrency(S.ekNetto)}</strong></div>

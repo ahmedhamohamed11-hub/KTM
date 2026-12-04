@@ -4168,7 +4168,7 @@
                     case 'angebotDuplikate': renderAngebotDuplikate(); break;
                     case 'ekUebersicht': renderEkUebersicht(); break;
                     case 'fields': renderFields(); break;
-                    case 'settings': renderSettings(); break;
+                    case 'settings': renderSettings(param); break;
                     case 'backup': renderBackup(); break;
                     default: renderDashboard();
                 }
@@ -6057,8 +6057,13 @@
                 });
                 q('#saKundeFrei')?.addEventListener('input', (e) => { S.kundeFrei = e.target.value; saEntwurfSpeichern(); });
                 q('#saTitel')?.addEventListener('input', (e) => { S.titel = e.target.value; saEntwurfSpeichern(); });
-                q('#saBrutto')?.addEventListener('change', (e) => { S.bruttoAnzeige = e.target.checked; renderSchnellAngebot(); });
-                q('#saRabatt')?.addEventListener('change', (e) => { S.rabatt = parseFloat(e.target.value) || 0; saEntwurfSpeichern(); renderSchnellAngebot(); });
+                q('#saBrutto')?.addEventListener('change', (e) => { S.bruttoAnzeige = e.target.checked; saEntwurfSpeichern(); renderSchnellAngebot(); });
+                q('#saRabatt')?.addEventListener('change', (e) => {
+                    const value=parseCustomerDiscountPct(e.target.value,100);
+                    if(value==null&&e.target.value!=='')showToast('Bitte einen Rabatt zwischen 0 und 100 % eingeben.','error');
+                    else S.rabatt=value;
+                    saEntwurfSpeichern();renderSchnellAngebot();
+                });
                 q('#saPlus')?.addEventListener('click', () => { S.zeilen.push(saLeereZeile()); saEntwurfSpeichern(); renderSchnellAngebot(); });
 
                 q('#saLeeren')?.addEventListener('click', async () => {
@@ -6157,10 +6162,12 @@
                             z.name = m.name;
                             z.einheit = m.unit || 'Stk';
                             z.materialId = m.id;
+                            z.category = m.category || 'Zubehör';
                             z.neu = false;
                             z.vkNetto = (typeof matNetto === 'function') ? matNetto(m) : (Number(m.sellingPrice) || 0);
                             z.ekNetto = r2.known ? Math.round(r2.ek * 100) / 100 : 0;
                             z.aufschlag = saAufschlagAusVk(z);
+                            saEntwurfSpeichern();
                             modal.remove();
                             renderSchnellAngebot();
                         });
@@ -6205,6 +6212,12 @@
                 const zeilen = S.zeilen.filter(z => z.name && (Number(z.menge) || 0) > 0);
                 if (!zeilen.length) { showToast('Bitte mindestens eine Position mit Name und Menge erfassen.', 'error'); return; }
 
+                if(this.saCreating)return;
+                if(!S.customerId&&!S.kundeFrei.trim()){showToast('Bitte einen Kunden wählen oder einen Namen eintippen.','error');return;}
+                this.saCreating=true;
+                const createButton=document.getElementById('saErstellen');
+                if(createButton)createButton.disabled=true;
+                try{
                 // Neue Artikel anbieten, bevor das Angebot entsteht
                 for (let i = 0; i < S.zeilen.length; i++) {
                     const z = S.zeilen[i];
@@ -6233,27 +6246,15 @@
                 });
 
                 const MWST = (typeof MAT_VAT === 'number') ? MAT_VAT : 0.20;
-                const positionen = zeilen.map(z => ({
-                    materialId: z.materialId || null,
-                    name: z.name,
-                    description: z.beschreibung || '',
-                    unit: z.einheit || 'Stk',
-                    quantity: Number(z.menge) || 0,
-                    // Positionspreise sind Endpreise inkl. USt. - wie ueberall in der App
-                    price: Math.round((Number(z.vkNetto) || 0) * (1 + MWST) * 100) / 100,
-                    priceIncludesVat: true,
-                    discount: 0,
-                    category: 'Zubehör',
-                    ...(Number(z.ekNetto) > 0 ? { purchasePriceNet: Math.round(Number(z.ekNetto) * 100) / 100 } : {})
-                }));
+                const positionen=zeilen.map(saOfferPosition);
+                const rate=(S.rabatt??await getMaterialCustomerDiscount())/100;
 
                 const entwurf = {
                     offerNumber: await getNextAutoNumber(),
                     projectId: projektId, customerId,
                     positions: positionen,
                     vatEnabled: true, vatRate: MWST,
-                    discountEnabled: (Number(S.rabatt) || 0) > 0,
-                    discountRate: Number(S.rabatt) || 0,
+                    discountEnabled: rate>0, discountRate:rate, discountScope:'material',
                     status: 'Angebot offen',
                     createdAt: new Date().toISOString(),
                     notes: ''
@@ -6268,6 +6269,8 @@
                 showToast(`Angebot ${entwurf.offerNumber} für ${cust ? `${cust.firstName || ''} ${cust.lastName || ''}`.trim() : 'Kunde'} erstellt – ${formatCurrency(R.total)}.`, 'success');
                 await saEntwurfVerwerfen();   // Entwurf ist verbraucht
                 app.navigate('offers');
+                }catch(error){console.warn(error);showToast('Schnell-Angebot konnte nicht gespeichert werden.','error');}
+                finally{this.saCreating=false;if(createButton)createButton.disabled=false;}
             },
 
             // ===== Bauart bei vorhandenen Materialien nachtragen =====
@@ -7238,9 +7241,8 @@
 
             await saveOfferDefault('autoNumber', autoNumber);
             await saveOfferDefault('vatEnabled', vatEnabled);
-            await saveOfferDefault('vatRate', vatRate);
+            await saveOfferDefault('defaultVatRate', vatRate);
             await saveOfferDefault('validUntilEnabled', validUntilEnabled);
-            await saveOfferDefault('defaultDiscount', discountRate);
 
             const calc = computeOfferTotals();
 

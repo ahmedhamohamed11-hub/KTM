@@ -1685,6 +1685,23 @@ function compressImage(file, maxWidth = 800, quality = 0.7) {
             return 'Zubehör';
         }
         window.autoCategory = autoCategory;
+const MATERIAL_CUSTOMER_DISCOUNT='materialCustomerDiscountPct';
+function parseCustomerDiscountPct(value,max=99.99){
+    const text=String(value??'').trim();
+    if(!/^\d+(?:[.,]\d{1,2})?$/.test(text))return null;
+    const percent=Number(text.replace(',','.'));
+    return percent>=0&&percent<=max?percent:null;
+}
+async function getMaterialCustomerDiscount(){
+    return parseCustomerDiscountPct(await getSetting(MATERIAL_CUSTOMER_DISCOUNT,'0'))??0;
+}
+async function setMaterialCustomerDiscount(value){
+    const percent=parseCustomerDiscountPct(value);
+    if(percent==null)throw Error('Bitte einen Rabatt zwischen 0 und 99,99 % eingeben.');
+    await setSetting(MATERIAL_CUSTOMER_DISCOUNT,String(percent));
+    return percent;
+}
+
 const OFFER_DEFAULTS = {
     autoNumber: true,
     lastNumber: 0,
@@ -1692,7 +1709,6 @@ const OFFER_DEFAULTS = {
     vatEnabled: true,
     validUntilEnabled: true,
     defaultValidDays: 14,
-    defaultDiscount: 0,
 };
 
 async function loadOfferDefaults() {
@@ -1705,6 +1721,7 @@ async function loadOfferDefaults() {
             else defaults[key] = val;
         }
     }
+    defaults.defaultDiscount=await getMaterialCustomerDiscount();
     return defaults;
 }
 

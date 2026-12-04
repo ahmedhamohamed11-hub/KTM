@@ -1945,6 +1945,7 @@
                         <button class="btn btn-outline btn-sm" onclick="app.exportMaterialsExcel()">Excel Export</button>
                         <button class="btn btn-outline btn-sm" onclick="app.importMaterialsExcel()">Excel Import</button>
                         <button class="btn btn-outline btn-sm" onclick="app.openPreislistenImport()">Preislisten übernehmen</button>
+                        <button class="btn btn-outline btn-sm" onclick="app.navigate('settings','material-rabatt')">Kundenrabatt einstellen</button>
                     </div>
                     <div class="mat-crumbs">${crumbs.join('<span class="crumb-sep">›</span>')}
                         ${searching ? `<span class="crumb-hint">${inScope.length} Treffer</span>` : ''}
@@ -2234,8 +2235,9 @@
         // ============================================================
         // ============ EINSTELLUNGEN =================================
         // ============================================================
-        function renderSettings() {
+        function renderSettings(section=null) {
             (async () => {
+                const customerDiscount=await getMaterialCustomerDiscount();
                 const companyName = await getSetting('companyName', '');
                 const companyPhone = await getSetting('companyPhone', '');
                 const companyEmail = await getSetting('companyEmail', '');
@@ -2275,6 +2277,19 @@
                             <div class="form-group"><label>E-Mail</label><input type="email" id="stgEmail" value="${escapeHtml(companyEmail)}"></div>
                         </div>
                         <button class="btn btn-primary" id="stgSaveBtn">Firmendaten speichern</button>
+                    </div>
+
+                    <div class="panel settings-form" id="stgMaterialCustomerPanel" style="margin-bottom:18px;">
+                        <div class="panel-title">Materialstamm · Kundenrabatt</div>
+                        <p>Standard für neue Angebote. Der Rabatt wird vom Netto-Materialpreis abgezogen, bevor die USt. berechnet wird. Arbeitsleistung und Schiessl-Einkaufsrabatt bleiben unverändert.</p>
+                        <form id="stgMaterialCustomerForm">
+                            <div class="form-group"><label for="stgMaterialCustomerPct">Standard-Kundenrabatt (%)</label>
+                                <input type="text" inputmode="decimal" maxlength="6" required id="stgMaterialCustomerPct" value="${escapeHtml(String(customerDiscount).replace('.',','))}">
+                            </div>
+                            <button type="submit" class="btn btn-primary">Kundenrabatt speichern</button>
+                            <span id="stgMaterialCustomerResult" aria-live="polite"></span>
+                        </form>
+                        <small>0 = kein Standardrabatt. Den Vorschlag kannst du in einem Angebot ändern, ohne den Standard zu überschreiben.</small>
                     </div>
 
                     <div class="panel settings-form" style="margin-bottom:18px;">
@@ -2343,6 +2358,21 @@
                         <div style="font-size:13.5px;color:var(--text-muted);">Version 3.0 · Supabase-Sync <span id="stgSyncState"></span></div>
                     </div>
                 `;
+
+                const customerForm=document.getElementById('stgMaterialCustomerForm');
+                customerForm?.addEventListener('submit',async e=>{
+                    e.preventDefault();
+                    const btn=customerForm.querySelector('button'),input=customerForm.querySelector('input'),status=document.getElementById('stgMaterialCustomerResult');
+                    if(btn.disabled)return;
+                    btn.disabled=true;
+                    try{
+                        const rate=await setMaterialCustomerDiscount(input.value);
+                        input.value=String(rate).replace('.',',');
+                        status.textContent='Gespeichert: '+rate.toLocaleString('de-AT')+' %.';
+                    }catch(error){status.textContent=error.message||'Kundenrabatt konnte nicht gespeichert werden.';}
+                    finally{btn.disabled=false;}
+                });
+                if(section==='material-rabatt')document.getElementById('stgMaterialCustomerPanel')?.scrollIntoView({block:'start'});
 
                 document.getElementById('stgDiagBtn').addEventListener('click', () => {
                     runSyncDiagnosis(document.getElementById('stgDiagResult'));
