@@ -58,6 +58,29 @@
         if(Number.isFinite(required)&&required>kw) return {...base,state:'unknown',reason:'Die gewünschte gleichzeitige Kühllast liegt über der Nennleistung. Leistung der exakten Kombination prüfen.'};
         return {...base,state:'unknown',reason:'Grenzwerte eingehalten. Genaue Gerätemodelle und Leistung der Kombination in der LG-Tabelle prüfen. Keine automatische Freigabe.'};
     };
+    // These are indoor device *classes* and not the delivered room cooling
+    // capacities for a given combination. LG only publishes the combined rating
+    // on the linked 4-unit MU4R27.U42 table. Never divide the total by units or index.
+    const indoorClasses = [[5,1.5,'1,5'],[7,2.1,'2,1'],[9,2.6,'2,6'],
+        [12,3.5,'3,5'],[15,4.2,'4,2'],[18,5,'5,0–5,3'],[24,7,'7,0']];
+    function recommendQuad(loads, simultaneous=null) {
+        if(!Array.isArray(loads)||loads.length!==4||loads.some(x=>!Number.isFinite(x)||x<=0)
+            ||(simultaneous!==null&&(!Number.isFinite(simultaneous)||simultaneous<=0)))return null;
+        const requested=simultaneous??loads.reduce((sum,k)=>sum+k,0);
+        const byNeed=loads.map((need,room)=>({need,room})).sort((a,b)=>a.need-b.need);
+        const choices=[];
+        for(const [key,rated] of Object.entries(quad)){
+            if(rated+1e-8<requested)continue;
+            const classes=key.split(',').map(index=>indoorClasses.find(r=>r[0]===Number(index)));
+            // A smaller individual nominal class is a useful exclusion; a larger class
+            // does NOT establish coverage in this exact multi-split arrangement.
+            if(classes.some((r,i)=>!r||r[1]<byNeed[i].need))continue;
+            const rooms=classes.map(([index,_kw,label],i)=>({...byNeed[i],index,label})).sort((a,b)=>a.room-b.room);
+            choices.push({key,rated,rooms,classTotal:classes.reduce((v,r)=>v+r[1],0),state:'preselection'});
+        }
+        choices.sort((a,b)=>a.classTotal-b.classTotal||a.rated-b.rated||a.key.localeCompare(b.key));
+        return {requested,choices};
+    }
     const clean = x => String(x??'').trim();
     const searchKey = x => clean(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ß/g,'ss').replace(/([\d])[,](?=\d)/g,'$1.').replace(/\s*[×x]\s*(?=\d)/g,'x');
     const textCode = x => clean(x).toUpperCase();
@@ -118,14 +141,70 @@
         });
         backgroundSyncPush().catch(e=>console.warn('Hintergrund-Sync:',e));
     }
-    function multiUI(host,pick,apply,save) {
-        host.innerHTML='<label>LG Außengerät<select data-pc="multiModel"></select></label><div class="pc-multi-fields"></div><label>Gleichzeitige Kühllast gesamt (kW), falls bekannt <input type="number" min="0" step="0.1" data-pc="load"></label><p class="pc-multi-result" aria-live="polite"></p><div class="pc-multi-package"></div><details><summary>LG-Leistungs- und Anschlussgrenzen</summary><div class="table-container"><table><thead><tr><th>Außengerät</th><th>Nennkälte kW</th><th>Max. Innengeräte</th><th>Max. Index je Gerät</th><th>Max. Index gesamt</th></tr></thead><tbody>'+models.map(([id,max,each,total,kw])=>'<tr><td>'+id+'</td><td>'+kw.toLocaleString('de-AT')+'</td><td>'+max+'</td><td>'+each+'</td><td>'+total+'</td></tr>').join('')+'</tbody></table></div></details><p><a target="_blank" rel="noopener noreferrer" href="'+limitDoc+'">LG: Modellgrenzen und Leistungstabelle</a> · <a target="_blank" rel="noopener noreferrer" href="'+lgDoc+'#page=87">LG: genaue Kombinationen</a> · <a target="_blank" rel="noopener noreferrer" href="'+quadDoc+'">LG MU4R27: Vierer-Kombinationen</a></p>';
+    function multiUI(host,pick,apply,save,rooms=[]) {
+        host.innerHTML='<section class="pc-multi-preselection"><h3>Vorauswahl aus 4 Raumkühllasten · LG MU4R27.U42</h3>' +
+            '<p>Raumkühllasten eingeben. Die App sucht passende Geräteklassen in der LG-Kombinationstabelle. Die Geräteleistung je Raum ist dadurch <strong>nicht</strong> bestätigt.</p>' +
+            '<div class="pc-multi-fields" data-pc-loads></div><p data-pc-load-note></p>' +
+            '<label>Gleichzeitige Kühllast gesamt (kW), falls separat ermittelt <input type="number" min="0.01" step="any" data-pc="preselectTotal"></label>' +
+            '<div data-pc-recommendations aria-live="polite"></div></section><h3>Manuelle Kombinationsprüfung</h3><label>LG Außengerät<select data-pc="multiModel"></select></label><div class="pc-multi-fields"></div><label>Gleichzeitige Kühllast gesamt (kW), falls bekannt <input type="number" min="0" step="0.1" data-pc="load"></label><p class="pc-multi-result" aria-live="polite"></p><div class="pc-multi-package"></div><details><summary>LG-Leistungs- und Anschlussgrenzen</summary><div class="table-container"><table><thead><tr><th>Außengerät</th><th>Nennkälte kW</th><th>Max. Innengeräte</th><th>Max. Index je Gerät</th><th>Max. Index gesamt</th></tr></thead><tbody>'+models.map(([id,max,each,total,kw])=>'<tr><td>'+id+'</td><td>'+kw.toLocaleString('de-AT')+'</td><td>'+max+'</td><td>'+each+'</td><td>'+total+'</td></tr>').join('')+'</tbody></table></div></details><p><a target="_blank" rel="noopener noreferrer" href="'+limitDoc+'">LG: Modellgrenzen und Leistungstabelle</a> · <a target="_blank" rel="noopener noreferrer" href="'+lgDoc+'#page=87">LG: genaue Kombinationen</a> · <a target="_blank" rel="noopener noreferrer" href="'+quadDoc+'">LG MU4R27: Vierer-Kombinationen</a></p>';
+        const loadBox=host.querySelector('[data-pc-loads]');
+        const loadNote=host.querySelector('[data-pc-load-note]');
+        const formatted=k=>k.toLocaleString('de-AT',{minimumFractionDigits:2,maximumFractionDigits:2});
+        const projectRooms=rooms.length===4?rooms:[];
+        const estimates=projectRooms.length&&typeof calculateCoolingCapacity==='function'
+            ?calculateCoolingCapacity(projectRooms).details:[];
+        let estimated=false;
+        for(let i=0;i<4;i++){
+            const label=document.createElement('label');
+            const name=projectRooms[i]?.name||'Raum '+(i+1);
+            label.textContent=name+' · Kühllast (kW)';
+            const input=document.createElement('input');
+            input.type='number'; input.min='0.01'; input.step='any'; input.setAttribute('data-pc-room-load','');
+            if(Number.isFinite(estimates[i]?.estimatedKW)&&estimates[i].estimatedKW>0){
+                input.value=String(estimates[i].estimatedKW);
+                estimated=true;
+            }
+            label.append(input);
+            loadBox.append(label);
+        }
+        loadNote.textContent=estimated?'Vorbelegte Werte sind Richtwerte aus den Projekt-Raummaßen, keine detaillierte Kühllastberechnung. Bitte prüfen und bei Bedarf ersetzen.'
+            :rooms.length>0&&rooms.length!==4?'Dieses Modul deckt nur eine Vierer-Kombination ab. Projekt-Räume werden daher hier nicht automatisch zugeordnet.':'Bitte ermittelte Kühllast je Raum eintragen.';
+        const result=host.querySelector('[data-pc-recommendations]');
+        function drawPreselection() {
+            const loads=[...loadBox.querySelectorAll('input')].map(e=>n(e.value));
+            const total=n(host.querySelector('[data-pc=preselectTotal]').value);
+            const candidates=recommendQuad(loads,total);
+            result.replaceChildren();
+            const p=document.createElement('p');
+            if(!candidates){
+                p.textContent='Vier positive Raumkühllasten eingeben. „Gleichzeitige Kühllast gesamt“ kann leer bleiben.';
+                result.append(p);return;
+            }
+            p.textContent='Vergleichslast gesamt: '+formatted(candidates.requested)+' kW ('+(total===null
+                ?'Summe der vier Raumwerte': 'eingegebener Gleichzeitigkeitswert')+').';
+            result.append(p);
+            if(!candidates.choices.length){
+                p.textContent+=' Keine passende Vorauswahl aus den hinterlegten LG-Zeilen. Daten oder anderes Außengerät fachlich prüfen.';
+                return;
+            }
+            const list=document.createElement('ol');
+            for(const candidate of candidates.choices.slice(0,4)){
+                const item=document.createElement('li');
+                item.textContent='LG-Index '+candidate.key.replaceAll(',',' + ')+': '+formatted(candidate.rated)+' kW Nennleistung gesamt. '+
+                    candidate.rooms.map(({room,need,label})=>(projectRooms[room]?.name||'Raum '+(room+1))+' '+formatted(need)+' kW Last → '+label+' kW Geräteklasse').join(' · ');
+                list.append(item);
+            }
+            result.append(list);
+            const warning=document.createElement('p');warning.textContent='Nur Vorauswahl ohne Freigabe: Herstellerleistung je Raum, genaue Innengeräte, Leitungslängen und Betriebsbedingungen prüfen. Diese Auswahl wird nicht automatisch übernommen.';
+            result.append(warning);
+        }
         const select=host.querySelector('select');
         models.forEach(([id,,, ,kw],i)=>select.add(new Option(id+' · '+kw.toLocaleString('de-AT')+' kW',i)));
         select.value='5';
-        const options='<option value="">Kein Gerät</option>'+[[5,'1,5'],[7,'2,1'],[9,'2,6'],[12,'3,5'],[15,'4,2'],[18,'5,0–5,3'],[24,'7,0']].map(([i,k])=>'<option value="'+i+'">'+k+' kW Klasse · Index '+i+'</option>').join('');
+        const options='<option value="">Kein Gerät</option>'+indoorClasses.map(([i,_kw,k])=>'<option value="'+i+'">'+k+' kW Klasse · Index '+i+'</option>').join('');
         for(let i=1;i<=5;i++) host.querySelector('.pc-multi-fields').insertAdjacentHTML('beforeend','<label>Raum '+i+'<select data-pc-room>'+options+'</select></label>');
         function check(){
+            drawPreselection();
             const selected=[...host.querySelectorAll('[data-pc-room]')].map(e=>Number(e.value)).filter(Boolean);
             const x=limits(models[Number(select.value)],selected,n(host.querySelector('[data-pc=load]').value));
             const v=host.querySelector('.pc-multi-result');
@@ -178,7 +257,7 @@
         const okOwn=own.filter(m=>{const g=groups.get(ktmCatalogKey(m));return g[0]===m&&!ktmCatalogConflicts(g,discounts).size;});
         const isSet = m => /\b(?:set|komplett|kombination)\b/i.test([m.bauart,m.name].join(' '))&&!/innengerät allein|außengerät allein/i.test(m.name);
         shell.innerHTML = '<div class="km-head"><div><div class="km-eyebrow">Interner Material- und Gerätekatalog</div><h2>Produktkatalog</h2><p>Artikel mit Preis · Single-Split als Set · Multi-Split prüfen</p></div></div>'+
-          (projectId==null?'<div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">Katalogunterlagen</button><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button></div><details class="pc-import"><summary>Schiessl-Datei verwalten · '+escapeHtml(date)+'</summary><p>Datei DNEU5.zip oder DATANORM.001 auswählen. Die Liste bleibt in diesem Browser. Keine Änderung an bestehenden Materialien, Angeboten oder Projekten.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p></details>':'')+
+          (projectId==null?'<div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">Katalogunterlagen</button><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button><button class="btn btn-sm btn-outline" type="button" data-pc="review">Preisprüfung / Materialbedarf</button></div><details class="pc-import"><summary>Schiessl-Datei verwalten · '+escapeHtml(date)+'</summary><p>Datei DNEU5.zip oder DATANORM.001 auswählen. Die Liste bleibt in diesem Browser. Keine Änderung an bestehenden Materialien, Angeboten oder Projekten.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p></details>':'')+
           '<div class="km-filters pc-controls"><label>Bereich<select data-pc="mode"><option value="materials">Material &amp; Artikel</option><option value="single">Single-Split Sets</option><option value="multi">Multi-Split prüfen</option><option value="components">Klimageräte-Komponenten ansehen</option></select></label>'+
           '<label>Schiessl-Einkaufsrabatt % <input data-pc="ek" type="number" min="0" max="100" step="any" placeholder="z. B. 10"><button class="btn btn-sm btn-outline" type="button" data-pc="save">Als Standard merken</button></label>'+
           '<label>Kundenrabatt % (Vorschau)<input data-pc="vk" type="number" min="0" max="100" step="any" value="0"></label>'+
@@ -193,6 +272,7 @@
         for(const r of rooms) f('room')?.add(new Option(r.name||'Raum',String(r.id)));
         f('documents')?.addEventListener('click',()=>app.navigate('katalog'));
         f('manage')?.addEventListener('click',()=>app.navigate('materials'));
+        f('review')?.addEventListener('click',()=>root.openKtmPriceReview());
         f('import')?.addEventListener('change',async e=>{
             const file=e.target.files[0];if(!file)return;
             const status=shell.querySelector('.pc-import-status');
@@ -261,7 +341,7 @@
         function draw() {
             const isMulti=f('mode').value==='multi';
             multi.hidden=!isMulti;items.hidden=isMulti;result.hidden=isMulti;shell.querySelector('.pc-filters').hidden=isMulti;
-            if(isMulti){more.hidden=true;if(!redrawMulti)redrawMulti=multiUI(multi,pickModel,apply,saveToProject);else redrawMulti();return;}
+            if(isMulti){more.hidden=true;if(!redrawMulti)redrawMulti=multiUI(multi,pickModel,apply,saveToProject,rooms);else redrawMulti();return;}
             const terms=searchKey(q.value).split(/\s+/).filter(Boolean);
             const matches=catalogForMode().filter(x=>(!f('category').value||x.cat===f('category').value)&&(!f('source').value||source(x)===f('source').value)&&terms.every(t=>x.hay.includes(t)));
             active=matches.slice(0,shown);
@@ -301,5 +381,5 @@
         filters();draw();
     }
     root.openKtmProjectCatalog = (...args) => open(...args).catch(e=>{console.error(e);showToast('Katalog konnte nicht geladen werden.','error');});
-    if(typeof module!=='undefined')module.exports={limits,prices,models,fromSupplier,singles};
+    if(typeof module!=='undefined')module.exports={limits,prices,models,fromSupplier,singles,recommendQuad};
 })(globalThis);

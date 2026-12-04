@@ -4216,7 +4216,7 @@
 
                 switch (page) {
                     case 'dashboard': renderDashboard(); break;
-                    case 'calc': renderKtmStandard().catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
+                    case 'calc': renderKtmStandard(false,param).catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
                     case 'produktkatalog': openKtmProjectCatalog(); break;
                     case 'customers': renderCustomers(); break;
                     case 'projects': renderProjects(param); break;
@@ -7185,6 +7185,9 @@
         }));
     }
 
+    const stdDiscount = project.calcData?.standardMontageDraft?.discountPercent;
+    const projectDefaultDiscount = Number.isFinite(stdDiscount)&&stdDiscount>=0&&stdDiscount<100
+        ? stdDiscount : defaults.defaultDiscount;
     let offerSettings = {
         offerNumber: defaults.autoNumber ? await getNextAutoNumber() : '',
         autoNumber: defaults.autoNumber,
@@ -7193,8 +7196,8 @@
         validUntil: toLocalDateString(new Date(Date.now() + defaults.defaultValidDays * 86400000)),
         vatEnabled: defaults.vatEnabled,
         vatRate: defaults.defaultVatRate,
-        discountEnabled: defaults.defaultDiscount > 0,
-        discountRate: defaults.defaultDiscount,
+        discountEnabled: projectDefaultDiscount > 0,
+        discountRate: projectDefaultDiscount,
         discountScope: 'material',   // 'material' = gesamtes Material | 'geraete' = nur Klimageräte
     };
 

@@ -20,7 +20,7 @@
         {key:'mount',name:'Befestigung nach Montageart',category:'befestigung & montage',meter:false,optional:true,nameCheck:/wandkonsole|standfuß|big foot|bodenkonsole/i},
         {key:'small',name:'Kleinmaterial',category:'befestigung & montage',meter:false,optional:true,nameCheck:/kleinmaterial/i}
     ];
-    const initial = () => ({ project:'',brand:'',capacity:'',length:'5',discount:'0',model:'', choices:{}, profileKey:'', confirmed:false,busy:false });
+    const initial = () => ({ project:'',room:'',brand:'',capacity:'',length:'5',discount:'0',model:'', choices:{}, profileKey:'', confirmed:false,busy:false });
     let S = initial(), generation=0;
     const configuredMeter = m=>root.ktmCatalogUnit(m.unit)==='m'||(['rolle','bund','stange','pack','paket','karton'].includes(root.ktmCatalogUnit(m.unit))&&Number(m.bundleLength)>0);
     function usableFor(m,c,r) {
@@ -68,12 +68,53 @@
             category:r.part.category||'Zubehör',size:r.part.size||'',unit:r.unit,quantity:r.qty,price:r.price.listNet,priceIncludesVat:false,discount:rate,
             ...(r.price.ekNet==null?{}:{purchasePriceNet:r.price.ekNet})}));
     }
-    async function renderKtmStandard(reset=false) {
+    function saveProjectKit(project,rows,choices,discount,catalogSnapshot,roomId){
+        const allowed=rows.filter(r=>r.part);
+        if(!allowed.length||allowed.some(r=>!r.price?.known||(!(r.qty>0))))return Promise.reject(Error('Bitte Artikel und Preise prüfen.'));
+        return new Promise((resolve,reject)=>{
+            const tx=db.db.transaction(['projects','projectMaterials','materials','rooms'],'readwrite');
+            const projects=tx.objectStore('projects'),pm=tx.objectStore('projectMaterials');
+            const p=projects.get(project.id),mats=tx.objectStore('materials').getAll();
+            const r=roomId?tx.objectStore('rooms').get(roomId):null;
+            const existing=pm.index('projectId').getAll(project.id);
+            let failure;
+            tx.onabort=()=>reject(failure||tx.error||Error('Speichern abgebrochen.'));
+            tx.oncomplete=resolve;
+            existing.onsuccess=()=>{
+                try{
+                    const current=p.result;
+                    if(!current||String(current.customerId)!==String(project.customerId)||roomId&&String(r.result?.projectId)!==String(project.id))
+                        throw Error('Projekt oder Raum geändert. Bitte nochmals auswählen.');
+                    const model=mats.result.find(m=>comp(m.id,allowed[0].part.id));
+                    const check=ktmStandardRows(mats.result,model,choices,allowed.find(row=>row.key==='fluid')?.qty,{},discount);
+                    // The click handler also checks vendor/price snapshots; here compare catalogue amounts inside the write transaction.
+                    if(check.issues.length||JSON.stringify(check.rows.filter(r=>r.part).map(r=>[r.part.id,r.qty,r.unit,r.price.listNet]))!==JSON.stringify(allowed.map(r=>[r.part.id,r.qty,r.unit,r.price.listNet])))
+                        throw Error('Materialliste hat sich geändert. Bitte Vorschlag erneut prüfen.');
+                    if(allowed.some(row=>existing.result.some(x=>comp(row.part.id,x.materialId)&&comp(x.roomId||'',roomId||'')&&ktmCatalogUnit(x.unit)===ktmCatalogUnit(row.unit))))
+                        throw Error('Mindestens ein Artikel steht schon in diesem Raum. Nichts doppelt hinzugefügt.');
+                    const now=new Date().toISOString();
+                    const old=current.calcData&&typeof current.calcData==='object'&&!Array.isArray(current.calcData)?current.calcData:{};
+                    const meta=old.standardMontageDraft;
+                    if(meta&&meta.discountPercent!==discount)throw Error('Im Projekt ist bereits ein anderer Kundenrabatt für die Standardmontage gespeichert. Rabatt im Angebot festlegen.');
+                    projects.put({...current,calcData:{...old,standardMontageDraft:{discountPercent:discount,catalogSnapshot}},updatedAt:now,_synced:false});
+                    for(const row of allowed){
+                        const net=row.price.listNet;
+                        const gross=Math.round((net*1.2+Number.EPSILON)*100)/100;
+                        pm.add({id:generateUUID(),projectId:project.id,roomId:roomId||null,materialId:row.part.id,quantity:row.qty,unit:row.unit,
+                          size:row.part.size||'',price:gross,priceIncludesVat:true,_ktmCatalogEkNet:row.price.ekNet,
+                          note:'Standardmontage',createdAt:now,updatedAt:now,_synced:false});
+                    }
+                }catch(e){failure=e;tx.abort();}
+            };
+        });
+    }
+    async function renderKtmStandard(reset=false,presetProject=null) {
         const turn=++generation;
         if(reset) S=initial();
+        if(presetProject!=null&&String(S.project)!==String(presetProject)){S.project=String(presetProject);S.room='';S.confirmed=false;}
         const target=document.getElementById('contentArea');
         if(!target)return;
-        const [materials,projects,customers,dd,profiles] = await Promise.all(['materials','projects','customers'].map(t=>db.getAll(t)).concat(
+        const [materials,projects,customers,rooms,dd,profiles] = await Promise.all(['materials','projects','customers','rooms'].map(t=>db.getAll(t)).concat(
             [getDealerDiscounts(),getSetting('ktmStandardProfiles','{}').then(x=>{try{return JSON.parse(x)||{};}catch{return {};}})]));
         if(turn!==generation || app.currentPage!=='calc')return;
         const E=escapeHtml, cash=x=>x==null?'fehlt':formatCurrency(x), brand=m=>String(m.manufacturer||'').trim();
@@ -87,6 +128,7 @@
             .map(m=>[ktmCatalogKey(m),m])).values()] : [];
         const model=candidates.find(m=>comp(m.id,S.model)) || (candidates.length===1?candidates[0]:null);
         const project=projects.find(p=>comp(p.id,S.project));
+        const projectRooms=(project?rooms.filter(r=>comp(r.projectId,project.id)):[]);
         const customer=project && customers.find(c=>comp(c.id,project.customerId));
         const key=model ? ktmCatalogKey(model) : '';
         if(key!==S.profileKey){S.choices={...(profiles[key]||{})};S.profileKey=key;}
@@ -102,6 +144,7 @@
           <div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Marke, Meter und Leistung wählen. Das passende Katalog-Set kommt danach.</p></div><button type="button" class="btn btn-outline" id="ktmLegacyCalc">Kühllast &amp; Multi-Split</button></div>
           <div class="ktm-std-inputs panel">
             <label>Projekt / Kunde<select id="ktmStdProject">${opt('','Projekt wählen …',S.project)}${projects.map(p=>{const c=customers.find(x=>comp(x.id,p.customerId));return opt(p.id,(p.title||'Projekt')+(c?' · '+customerDisplayName(c):''),S.project);}).join('')}</select></label>
+            ${projectRooms.length?`<label>Raum<select id="ktmStdRoom">${opt('','Ganzes Projekt',S.room)}${projectRooms.map(r=>opt(r.id,r.name||'Raum',S.room)).join('')}</select></label>`:''}
             <label>1. Marke<select id="ktmStdBrand">${opt('','Marke wählen …',S.brand)}${brands.map(b=>opt(b,b,S.brand)).join('')}</select></label>
             <label>2. Leitungslänge in m<input id="ktmStdLength" type="number" step="0.1" min="0.1" inputmode="decimal" value="${E(S.length)}"></label>
             <label>3. Nennleistung Kühlen<select id="ktmStdKW" ${!S.brand?'disabled':''}>${opt('','Leistung wählen …',S.capacity)}${capacities.map(n=>opt(n,n.toLocaleString('de-AT')+' kW',S.capacity)).join('')}</select></label>
@@ -117,21 +160,24 @@
              ${r.candidates.map(m=>{const p=ktmCatalogPrice(m,dd,discount,r.unit||m.unit);
              return opt(m.id,[m.name,m.articleNumber,m.size,m.bundleLength?m.bundleLength+' m/Gebinde':'',p.known?cash(p.listNet)+' netto':'Preis fehlt'].filter(Boolean).join(' · '),r.part?.id);}).join('')}</select>`}</label>
              ${r.part?`<div class="ktm-std-line"><span>${r.qty.toLocaleString('de-AT')} ${E(r.unit||'')}</span><span>Liste netto: <strong>${r.conflict?'Konflikt':cash(r.price.listNet)}</strong></span><span>Kunde brutto: <strong>${r.conflict?'Konflikt':cash(r.price.saleGross)}</strong></span><span>EK: ${r.conflict?'Konflikt':r.price.ekGross==null?'Rabatt/EK nicht bekannt':cash(r.price.ekNet)+' netto · '+cash(r.price.ekGross)+' brutto'}</span><button type="button" class="btn btn-sm btn-outline" data-std-detail="${E(String(r.part.id))}">Im Materialstamm</button></div>`:''}</div>`).join('')}
+            <div data-std-duct></div>
             ${issues.length?`<ul class="ktm-std-issues">${issues.map(x=>`<li>${E(x)}</li>`).join('')}</ul>`:`<div class="ktm-std-total">Netto nach Rabatt <strong>${cash(calc.netAfter)}</strong> · USt. <strong>${cash(calc.vatAmount)}</strong> · Kunde brutto <strong>${cash(calc.total)}</strong></div>`}
             <label class="ktm-std-confirm"><input id="ktmStdConfirm" type="checkbox" ${S.confirmed?'checked':''}> Maße, Leitungen und ausgewählte Standardartikel für dieses Projekt geprüft.</label>
             <div class="ktm-std-actions"><button type="button" class="btn btn-outline" id="ktmStdRemember">Zuordnung für dieses Set speichern</button>
-              <button type="button" class="btn btn-primary" id="ktmStdSave" ${ready&&customer&&S.confirmed&&!S.busy?'':'disabled'}>Als Angebotsentwurf übernehmen</button></div>
+              <button type="button" class="btn btn-primary" id="ktmStdAddProject" ${ready&&project&&S.confirmed&&!S.busy?'':'disabled'}>Positionen ins Projekt übernehmen</button>
+              <button type="button" class="btn btn-outline" id="ktmStdSave" ${ready&&customer&&S.confirmed&&!S.busy?'':'disabled'}>Direkt zum Angebotsentwurf</button></div>
             ${!customer?'<p>Zum Übernehmen ein bestehendes Projekt mit Kunde wählen.</p>':''}</div>`:''}</section>`;
+        if(standard&&typeof root.renderKtmDuctNeedPanel==='function')root.renderKtmDuctNeedPanel(target.querySelector('[data-std-duct]'), { materials, discounts:dd, selectedId:standard.rows.find(r=>r.key==='duct')?.part?.id, need:length });
         const q=id=>document.getElementById(id);
         const redraw=()=>{
-            for (const id of ['ktmStdSave','ktmStdConfirm']) if(q(id)) q(id).disabled=true;
+            for (const id of ['ktmStdSave','ktmStdAddProject','ktmStdConfirm']) if(q(id)) q(id).disabled=true;
             return renderKtmStandard().catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error'));
         };
         q('ktmLegacyCalc').onclick=()=>renderCalc();
         const bind=(id,field,action)=>{const el=q(id);if(el)el.onchange=()=>{S[field]=el.value;S.confirmed=false;action?.();redraw();};};
         bind('ktmStdBrand','brand',()=>{S.capacity='';S.model='';});bind('ktmStdKW','capacity',()=>S.model='');
-        bind('ktmStdLength','length');bind('ktmStdProject','project');bind('ktmStdDiscount','discount');bind('ktmStdSet','model');
-        q('ktmStdConfirm')?.addEventListener('change',e=>{S.confirmed=e.target.checked;const save=q('ktmStdSave');if(save)save.disabled=!(ready&&customer&&S.confirmed&&!S.busy);});
+        bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';});bind('ktmStdRoom','room');bind('ktmStdDiscount','discount');bind('ktmStdSet','model');
+        q('ktmStdConfirm')?.addEventListener('change',e=>{S.confirmed=e.target.checked;const save=q('ktmStdSave');if(save)save.disabled=!(ready&&customer&&S.confirmed&&!S.busy);const add=q('ktmStdAddProject');if(add)add.disabled=!(ready&&project&&S.confirmed&&!S.busy);});
         target.querySelectorAll('[data-stdpart]').forEach(x=>x.onchange=()=>{S.choices[x.dataset.stdpart]=x.value;S.confirmed=false;redraw();});
         target.querySelectorAll('[data-std-detail]').forEach(x=>x.onclick=()=>app.openMaterialDetail(parseId(x.dataset.stdDetail)));
         q('ktmStdRemember')?.addEventListener('click',async()=>{
@@ -142,6 +188,24 @@
             const raw=await getSetting('ktmStandardProfiles','{}');const prev=JSON.parse(raw)||{};
             await setSetting('ktmStandardProfiles',JSON.stringify({...prev,[key]:configured}));
             showToast('Standardzuordnung gespeichert.', 'success');redraw();
+        });
+        q('ktmStdAddProject')?.addEventListener('click',async ()=>{
+            if(!ready||!project||!S.confirmed||S.busy)return;
+            S.busy=true;
+            if(q('ktmStdAddProject'))q('ktmStdAddProject').disabled=true;
+            if(q('ktmStdSave'))q('ktmStdSave').disabled=true;
+            try{
+                const latest=await db.getAll('materials');
+                const latestD=await getDealerDiscounts();
+                const current=latest.find(m=>comp(m.id,model.id));
+                const check=ktmStandardRows(latest,current,S.choices,length,latestD,discount);
+                if(check.issues.length||JSON.stringify(ktmStandardOfferData(check.rows,discount))!==JSON.stringify(pos)) throw Error('Der Katalog hat sich geändert. Bitte Preise erneut prüfen.');
+                await saveProjectKit(project,check.rows,S.choices,discount,new Date().toISOString(),S.room?parseId(S.room):null);
+                backgroundSyncPush().catch(e=>console.warn(e));
+                showToast('Materialliste im Projekt gespeichert. Nichts wurde versendet.','success');
+                app.navigate('projects',project.id);
+            }catch(err){showToast(err.message||'Projekt konnte nicht gespeichert werden.','error');}
+            finally{S.busy=false;const add=q('ktmStdAddProject'),save=q('ktmStdSave');if(add)add.disabled=false;if(save)save.disabled=!customer;}
         });
         q('ktmStdSave')?.addEventListener('click',async e=>{
             if(!ready||!customer||!S.confirmed||S.busy)return;

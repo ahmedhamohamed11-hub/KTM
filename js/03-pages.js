@@ -1165,6 +1165,7 @@
                                             ${statusOptions(project.status).map(s => `<option value="${s}" ${project.status === s ? 'selected' : ''}>${s}</option>`).join('')}
                                         </select>
                                         <button type="button" class="btn btn-sm btn-primary" onclick="openKtmProjectCatalog(${idJS(project.id)})">Produktkatalog</button>
+                                        <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('calc', ${idJS(project.id)})">Klima kalkulieren</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.openProjectModal(${idJS(project.id)})">${icon('edit')} Bearbeiten</button>
                                         <button class="btn btn-sm btn-primary" onclick="app.createOffer(${idJS(project.id)})">${icon('file')} Angebot</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.openOrderModal(null, ${idJS(project.id)})">${icon('cart')} Bestellung</button>
