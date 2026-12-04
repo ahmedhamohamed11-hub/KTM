@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[1]
 CID='00000000-0000-4000-8000-000000000075'
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=environ.get('KTM_CHROMIUM','/usr/bin/chromium'), args=['--no-sandbox','--disable-dev-shm-usage','--no-zygote'])
- page=b.new_page(viewport={'width':390,'height':844})
+ page=b.new_page(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
  errors=[]
  page.on('pageerror',lambda e: errors.append(str(e)))
  def route(r):
@@ -21,6 +21,34 @@ with sync_playwright() as pw:
  page.goto('http://127.0.0.1:8765/')
  page.locator('.ktm-evap-hero').wait_for()
  assert page.evaluate('() => !supabaseAvailable')
+ assert page.evaluate("()=>history.state.ktmRoute.page==='dashboard'")
+ page.locator('[data-bnav=calc]').click()
+ page.get_by_label('Anlagentyp').wait_for()
+ assert page.get_by_role('button',name='Kühllast (Überschlag)',exact=True).count()==0
+ single=page.locator('.ktm-inline-heat')
+ single.locator('summary').click()
+ single.get_by_label('Fläche (m²)').fill('25')
+ single.get_by_label('Fenster (Anzahl)').fill('2')
+ single.get_by_label('Personen (Anzahl)').fill('2')
+ assert '1,42 kW' in single.locator('[data-heat-out]').inner_text()
+ before=page.evaluate("()=>history.length")
+ page.get_by_label('Anlagentyp').select_option('multi')
+ assert page.evaluate("()=>history.length")==before
+ assert page.evaluate("()=>history.state.ktmRoute.page==='calc' && history.state.ktmRoute.mode==='multi'")
+ room=page.locator('.kq-room').first
+ room.locator('.ktm-heat summary').click()
+ room.get_by_label('Fläche (m²)').fill('100')
+ room.get_by_label('Fenster (Anzahl)').fill('0')
+ room.get_by_label('Personen (Anzahl)').fill('0')
+ assert '4,20 kW' in room.locator('[data-heat-out]').inner_text()
+ assert 'unter dem Raum-Richtwert' in room.locator('[data-heat-hint]').inner_text()
+ page.locator('[data-bnav=projects]').click()
+ page.evaluate("()=>history.back()")
+ page.wait_for_function("()=>app.currentPage==='calc' && app.ktmRoute.mode==='multi'")
+ assert room.get_by_label('Fläche (m²)').input_value()=='100'
+ page.evaluate("()=>history.back()")
+ page.locator('.ktm-evap-hero').wait_for()
+ assert page.evaluate("()=>app.currentPage==='dashboard'")
  page.evaluate("""async cid=>{
     for(const t of ['projects','customers','rooms','materials','projectMaterials','offers','orders']) await db.clear(t);
     await db.addLocalOnly('customers',{id:cid,firstName:'Kunde',lastName:'Bestand'});
@@ -47,6 +75,7 @@ with sync_playwright() as pw:
  for i,value in enumerate([5,6,7,8]):
   page.locator('[data-kr=length]').nth(i).fill(str(value))
  f('mains').fill('15')
+ assert page.locator('.kq-room').first.get_by_label('Fläche (m²)').input_value()=='100'
  assert page.locator('.kq-duct').inner_text().find('Angebot: 26 m Bedarf · Bestellung: 13 Stangen à 2 m')>=0
  assert page.locator('.kq-prices form').count()==1  # four identical rooms, one missing SKU
  assert 'Vor der Übernahme fehlt:' in page.locator('.kq-blockers').inner_text()
@@ -59,6 +88,7 @@ with sync_playwright() as pw:
  pid=page.evaluate("async()=> (await db.getAll('projects'))[0].id")
  page.get_by_role('button',name='Berechnung weiterbearbeiten').click()
  assert f('mains').input_value()=='15'
+ assert page.locator('.kq-room').first.get_by_label('Fläche (m²)').input_value()=='100'
  assert page.locator('[data-kr=length]').nth(2).input_value()=='7'
  price=page.locator('.kq-prices form')
  assert price.get_by_text('Listenpreis netto (€ je Stk)').is_visible()

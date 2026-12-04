@@ -3,7 +3,7 @@
   'use strict';
   const ODU='MU4R27.U42';
   const manufacturer='https://gscs-b2c.lge.com/open/downloadFile?fileId=VzhMNL7gZhOf7QvS9rUo8A#page=16';
-  const models={'AA09SP.NS1':{class:9,label:'2,5 kW · LG AA09SP.NS1'},'AA12SP.NS1':{class:12,label:'3,5 kW · LG AA12SP.NS1'}};
+  const models={'AA09SP.NS1':{class:9,nominal:2.5,label:'2,5 kW · LG AA09SP.NS1'},'AA12SP.NS1':{class:12,nominal:3.5,label:'3,5 kW · LG AA12SP.NS1'}};
   const suggested=['Wohnzimmer','Schlafzimmer','Kinderzimmer 1','Kinderzimmer 2'];
   const partDefs=[
     ['liquid','Kupferrohr ¼″ (Flüssigkeit)','Kupfer & Rohrsysteme','m'],
@@ -22,7 +22,7 @@
   const optionalLength=(v,defaultValue)=>clean(v)===''?defaultValue:number(v);
   function fresh(){return {
     mode:'existing',customerId:'',first:'',last:'',title:'',
-    rooms:suggested.map(name=>({name,model:'AA09SP.NS1',length:'',comm:'',drain:'',duct:''})),
+    rooms:suggested.map(name=>({name,model:'AA09SP.NS1',length:'',comm:'',drain:'',duct:'',heat:root.ktmHeat?.emptyHeat()})),
     mains:'',mount:'bracket',materials:{},confirmed:false
   };}
   const normDim=v=>size(v).replace(/⁄/g,'/').replace(/,/,'.').replace(/(?:mm|zoll)$/,'');
@@ -154,7 +154,7 @@
       return Array.isArray(data)?data.filter(t=>t&&typeof t.name==='string'&&t.materials):[];
     }catch{return [];}
   }
-  function publicState(s){return {rooms:s.rooms.map(({name,model,length,comm,drain,duct})=>({name:clean(name),model,length,comm,drain,duct})),
+  function publicState(s){return {rooms:s.rooms.map(({name,model,length,comm,drain,duct,heat})=>({name:clean(name),model,length,comm,drain,duct,heat})),
     mains:s.mains,mount:s.mount,materials:{...s.materials}};}
   const planSignature=p=>JSON.stringify(p.lines.map(l=>[l.group,l.m?.id,l.qty,l.unit,l.price?.saleGross,l.price?.ekNet,l.problem]));
   async function save(s,currentId,rendered,commit){
@@ -238,15 +238,19 @@
     return pid;
   }
   const open=(currentId=null)=>app.navigate('quattro',currentId);
+  const workInProgress=new Map();
   async function render(currentId=null){
     const host=document.createElement('section');host.className='ktm-standard kq';
     contentArea.replaceChildren(host);
     host.innerHTML='<p>Projekt und Katalog werden geladen …</p>';
     let [customers,materials,dd,project,templates]=await Promise.all([db.getAll('customers'),db.getAll('materials'),getDealerDiscounts(),currentId?db.get('projects',currentId):null,loadTemplates()]);
-    if(!host.isConnected)return;
+    if(!host.isConnected||app.currentPage!=='calc'||app.ktmRoute?.mode!=='multi')return;
     const existing=project?.calcData?.quattro;
     const base=fresh();
-    const s=existing?.input?{...base,...existing.input}:base;
+    const routeKey=String(currentId??'new');
+    const s=workInProgress.get(routeKey)||(existing?.input?{...base,...existing.input}:base);
+    for(const r of s.rooms)r.heat={...root.ktmHeat.emptyHeat(),...r.heat};
+    workInProgress.set(routeKey,s);
     if(project?.customerId)s.customerId=String(project.customerId);
     if(!s.customerId&&customers.length===0)s.mode='new';
     const E=escapeHtml;
@@ -268,15 +272,17 @@
     for(const k of ['mode','customerId','first','last','title','mains','mount'])f(k).value=s[k]||'';
     if(project){f('title').value=project.title||'';f('title').readOnly=true;}
     if(project?.customerId){f('mode').disabled=true;select.disabled=true;}
-    f('newProject')?.addEventListener('click',()=>app.navigate('quattro'));
-    f('system').addEventListener('change',e=>{if(e.target.value==='single')app.navigate('calc',currentId);});
+    f('newProject')?.addEventListener('click',()=>{workInProgress.delete('new');app.navigate('calc',null,{mode:'multi'});});
+    f('system').addEventListener('change',e=>{if(e.target.value==='single')app.setCalculatorMode('single',currentId);});
     const zone=host.querySelector('.kq-rooms');
     const names=[...suggested,'Büro','Gästezimmer','Kinderzimmer 3','Zimmer 1','Zimmer 2','Zimmer 3','Zimmer 4'];
     zone.insertAdjacentHTML('beforeend','<datalist id="kqRoomNames">'+names.map(n=>'<option>'+E(n)+'</option>').join('')+'</datalist>');
+    const refreshRoomHeat=[];
     for(let i=0;i<s.rooms.length;i++){
       const card=document.createElement('fieldset');
       card.className='kq-room';
       card.innerHTML='<legend>Zimmer '+(i+1)+'</legend><label>Raumname<input list="kqRoomNames" maxlength="60" data-kr="name"></label>'+
+        root.ktmHeat.heatForm(s.rooms[i].heat,['area','windows','persons'].some(k=>s.rooms[i].heat[k]!==''))+
         '<label>Innengerät<select data-kr="model">'+Object.entries(models).map(([v,f])=>'<option value="'+v+'">'+E(f.label)+'</option>').join('')+'</select></label>'+
         '<label>Rohrstrecke ab Außengerät (m)<input type="number" min="0.01" max="25" step="any" inputmode="decimal" data-kr="length"></label>'+
         '<details><summary>Abweichende Wege je Material</summary>'+
@@ -286,6 +292,14 @@
         const k=input.dataset.kr;input.value=s.rooms[i][k]??'';
         input.addEventListener('input',()=>{s.rooms[i][k]=input.value;change();});
       }
+      root.ktmHeat.bindHeat(card,s.rooms[i].heat,(_load,hint)=>{
+        const update=()=>{
+          const load=root.ktmHeat.heatEstimate(s.rooms[i].heat),nominal=models[s.rooms[i].model]?.nominal;
+          hint.textContent=load!=null&&load>nominal?'Die gewählte Geräteklasse liegt unter dem Raum-Richtwert. Kombination und Leistung prüfen.':'';
+        };
+        refreshRoomHeat[i]=update;update();
+        if(card.isConnected)change();
+      });
       zone.append(card);
     }
     const pickHost=host.querySelector('.kq-template + .kq-materials');const pickFields={};
@@ -387,6 +401,7 @@
     });
     const committed=existing?.status==='ready';
     function draw(){
+      refreshRoomHeat.forEach(update=>update?.());
       current=evaluate(s,materials,dd);
       for(const b of host.querySelectorAll('[data-kq-section]'))b.hidden=b.dataset.kqSection!==s.mode;
       pickFields.bracket.closest('label').hidden=s.mount!=='bracket';
@@ -396,6 +411,10 @@
       f('status').textContent=committed?'Für dieses Projekt ist Quattro bereits übernommen.':[
         'Rohrstrecken gesamt: '+current.total.toLocaleString('de-AT')+' m.',
         current.compatible?.ok?'LG-Tabellenwert für diese Größenkombination: '+current.compatible.rated.toLocaleString('de-AT')+' kW gesamt. Keine Aussage zur Leistung je Raum.':'',
+        (()=>{const loads=s.rooms.map(r=>root.ktmHeat.heatEstimate(r.heat));if(loads.some(n=>n==null))return '';
+          const sum=loads.reduce((a,b)=>a+b,0);
+          return 'Summe der Raum-Richtwerte: '+sum.toLocaleString('de-AT',{maximumFractionDigits:2})+' kW.'+
+            (current.compatible?.ok&&sum>current.compatible.rated?' Die Summe liegt über dem LG-Tabellenwert. Gleichzeitige Kühllast und Auslegung prüfen.':'');})(),
         ...current.warnings
       ].filter(Boolean).join(' ');
       if(!committed){
@@ -444,6 +463,7 @@
       if(busy||pending||committed)return;busy=true;draw();
       try{
         const id=await save(structuredClone(s),currentId,current,commit);
+        workInProgress.delete(routeKey);
         showToast(commit?'Quattro-Material im Projekt gespeichert. Nichts wurde versendet.':'Quattro-Entwurf gespeichert. Kein Angebot wurde angelegt.','success');
         app.navigate('projects',id);
       }catch(e){showToast(e.message||'Projekt konnte nicht gespeichert werden.','error');}

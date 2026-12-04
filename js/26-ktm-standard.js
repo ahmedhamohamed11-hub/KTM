@@ -20,7 +20,38 @@
         {key:'mount',name:'Befestigung nach Montageart',category:'befestigung & montage',meter:false,optional:true,nameCheck:/wandkonsole|standfuß|big foot|bodenkonsole/i},
         {key:'small',name:'Kleinmaterial',category:'befestigung & montage',meter:false,optional:true,nameCheck:/kleinmaterial/i}
     ];
-    const initial = () => ({ project:'',room:'',brand:'',capacity:'',length:'5',discount:'0',model:'', choices:{}, profileKey:'', confirmed:false,busy:false });
+    const emptyHeat=()=>({area:'',windows:'',persons:'',dir:'sued',shade:'normal',building:'normal'});
+    function heatEstimate(r){
+        const number=v=>/^\d+(?:[.,]\d+)?$/.test(String(v??'').trim())?Number(String(v).trim().replace(',','.')):NaN;
+        const area=number(r?.area), windows=number(r?.windows), persons=number(r?.persons);
+        if(!Number.isFinite(area)||!(area>0)||!Number.isFinite(windows)||!Number.isFinite(persons))return null;
+        return calcRoomLoad({area,windows,persons,dir:r.dir,shade:r.shade},r.building).total;
+    }
+    const heatText=n=>n==null?'Fläche, Fenster und Personen eintragen (0 ist möglich).':n.toLocaleString('de-AT',{minimumFractionDigits:2,maximumFractionDigits:2})+' kW geschätzte Kühllast';
+    function heatForm(data,open=false){
+        const E=escapeHtml,r={...emptyHeat(),...data};
+        const field=(k,title)=>'<label>'+title+'<input data-heat="'+k+'" type="number" step="any" min="0" inputmode="decimal" value="'+E(String(r[k]))+'"></label>';
+        const select=(k,title,opts)=>'<label>'+title+'<select data-heat="'+k+'">'+opts.map(([value,name])=>'<option value="'+value+'"'+(r[k]===value?' selected':'')+'>'+name+'</option>').join('')+'</select></label>';
+        const load=heatEstimate(r);
+        return '<details class="ktm-heat"'+(open?' open':'')+'><summary>Kühllast (Überschlag)</summary><div class="ktm-heat-fields">'+field('area','Fläche (m²)')+field('windows','Fenster (Anzahl)')+field('persons','Personen (Anzahl)')+
+            select('building','Gebäude',[['neu','Neubau / sehr gut'],['normal','Saniert / normal'],['alt','Altbau / unsaniert']])+
+            select('dir','Ausrichtung',[['sued','Süd'],['west','West'],['ost','Ost'],['nord','Nord']])+
+            select('shade','Beschattung',[['keine','Keine'],['normal','Normal'],['stark','Stark']])+
+            '</div><p data-heat-out aria-live="polite">'+E(heatText(load))+'</p><p data-heat-hint aria-live="polite"></p><small>Richtwert für die Gerätewahl. Keine Auslegung nach Norm.</small></details>';
+    }
+    function bindHeat(host,data,onEstimate){
+        const details=host.querySelector('.ktm-heat');
+        const draw=()=>{
+            const load=heatEstimate(data);
+            details.querySelector('[data-heat-out]').textContent=heatText(load);
+            onEstimate?.(load,details.querySelector('[data-heat-hint]'));
+        };
+        details.addEventListener('input',e=>{const k=e.target.dataset.heat;if(k){data[k]=e.target.value;draw();}});
+        draw();
+        return details;
+    }
+    root.ktmHeat={emptyHeat,heatEstimate,heatForm,bindHeat};
+    const initial = () => ({ project:'',room:'',brand:'',capacity:'',length:'5',discount:'0',model:'', choices:{}, profileKey:'',heat:emptyHeat(),heatOpen:false,confirmed:false,busy:false });
     let S = initial(), generation=0;
     const configuredMeter = m=>root.ktmCatalogUnit(m.unit)==='m'||(['rolle','bund','stange','pack','paket','karton'].includes(root.ktmCatalogUnit(m.unit))&&Number(m.bundleLength)>0);
     function usableFor(m,c,r) {
@@ -161,7 +192,7 @@
         if(!target)return;
         const [materials,projects,customers,rooms,dd,profiles] = await Promise.all(['materials','projects','customers','rooms'].map(t=>db.getAll(t)).concat(
             [getDealerDiscounts(),getSetting('ktmStandardProfiles','{}').then(x=>{try{return JSON.parse(x)||{};}catch{return {};}})]));
-        if(turn!==generation || app.currentPage!=='calc')return;
+        if(turn!==generation || app.currentPage!=='calc' || app.ktmRoute?.mode==='multi')return;
         const E=escapeHtml, cash=x=>x==null?'fehlt':formatCurrency(x), brand=m=>String(m.manufacturer||'').trim();
         const sets=materials.filter(device);
         const brands=[...new Set(sets.map(brand))].sort((a,b)=>a.localeCompare(b,'de'));
@@ -186,11 +217,12 @@
         const calc=ready?recomputeOffer({positions:pos,vatEnabled:true,vatRate:0.20}):null;
         const opt=(value,label,current)=>`<option value="${E(String(value))}" ${comp(value,current)?'selected':''}>${E(String(label))}</option>`;
         target.innerHTML=`<section class="ktm-standard">
-          <div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Marke, Meter und Leistung wählen. Das passende Katalog-Set kommt danach.</p></div><div class="ktm-std-actions"><button type="button" class="btn btn-outline" id="ktmLegacyCalc">Kühllast (Überschlag)</button></div></div>
+          <div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Marke, Meter und Leistung wählen. Das passende Katalog-Set kommt danach.</p></div></div>
           <div class="ktm-std-inputs panel">
             <label>Anlagentyp<select id="ktmSystemType"><option value="single">Single-Split</option><option value="multi">Multi-Split</option></select></label>
             <div><label>Projekt / Kunde<select id="ktmStdProject">${opt('','Projekt wählen …',S.project)}${projects.map(p=>{const c=customers.find(x=>comp(x.id,p.customerId));return opt(p.id,(p.title||'Projekt')+(c?' · '+customerDisplayName(c):''),S.project);}).join('')}</select></label><button type="button" class="btn btn-sm btn-outline" id="ktmStdNewProject">Neues Projekt für Kunden</button></div>
             ${projectRooms.length?`<label>Raum<select id="ktmStdRoom">${opt('','Ganzes Projekt',S.room)}${projectRooms.map(r=>opt(r.id,r.name||'Raum',S.room)).join('')}</select></label>`:''}
+            <div class="ktm-inline-heat">${heatForm(S.heat,S.heatOpen)}</div>
             <label>1. Marke<select id="ktmStdBrand">${opt('','Marke wählen …',S.brand)}${brands.map(b=>opt(b,b,S.brand)).join('')}</select></label>
             <label>2. Leitungslänge in m<input id="ktmStdLength" type="number" step="0.1" min="0.1" inputmode="decimal" value="${E(S.length)}"></label>
             <label>3. Nennleistung Kühlen<select id="ktmStdKW" ${!S.brand?'disabled':''}>${opt('','Leistung wählen …',S.capacity)}${capacities.map(n=>opt(n,n.toLocaleString('de-AT')+' kW',S.capacity)).join('')}</select></label>
@@ -220,8 +252,13 @@
             return renderKtmStandard().catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error'));
         };
         q('ktmStdNewProject').onclick=()=>newCustomerProject(customers,id=>{S.project=String(id);S.room='';S.confirmed=false;redraw();});
-        q('ktmLegacyCalc').onclick=()=>renderCalc();
-        q('ktmSystemType').onchange=e=>{if(e.target.value==='multi')app.navigate('quattro',S.project?parseId(S.project):null);};
+        const heat=bindHeat(target,S.heat,(load,hint)=>{
+            if(load==null||!S.brand){hint.textContent='';return;}
+            const suggested=capacities.find(k=>k>=load);
+            hint.textContent=suggested==null?'Kein Set dieser Marke erreicht den Richtwert.':('Für '+S.brand+' im Katalog ab '+suggested.toLocaleString('de-AT')+' kW Nennleistung ansehen.');
+        });
+        heat.addEventListener('toggle',()=>{S.heatOpen=heat.open;});
+        q('ktmSystemType').onchange=e=>{if(e.target.value==='multi')app.setCalculatorMode('multi',S.project?parseId(S.project):null);};
         const bind=(id,field,action)=>{const el=q(id);if(el)el.onchange=()=>{S[field]=el.value;S.confirmed=false;action?.();redraw();};};
         bind('ktmStdBrand','brand',()=>{S.capacity='';S.model='';});bind('ktmStdKW','capacity',()=>S.model='');
         bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';});bind('ktmStdRoom','room');bind('ktmStdDiscount','discount');bind('ktmStdSet','model');

@@ -4094,11 +4094,15 @@
 
                 const anlageId = new URLSearchParams(window.location.search).get('anlage');
                 try {
-                    if (anlageId) {
+                    const restore=history.state?.ktmRoute;
+                    if (anlageId && !restore) {
+                        this.navigate('dashboard',null,{replace:true});
                         this.navigate('equipment');
                         setTimeout(() => this.openEquipment(anlageId), 200);
+                    } else if(restore?.page) {
+                        this.navigate(restore.page,restore.param,{mode:restore.mode,replace:true});
                     } else {
-                        this.navigate('dashboard');
+                        this.navigate('dashboard',null,{replace:true});
                     }
                 } catch (navErr) {
                     console.error('Seitenaufbau fehlgeschlagen:', navErr);
@@ -4160,6 +4164,21 @@
             },
 
             setupNavigation() {
+                window.addEventListener('popstate',event=>{
+                    const next=event.state?.ktmRoute;
+                    if(!next?.page){
+                        this.navigate('dashboard',null,{replace:true});
+                        return;
+                    }
+                    const visible=[...document.querySelectorAll('#modalContainer .modal-overlay')].reverse()
+                        .find(node=>node.getClientRects().length&&node.querySelector('.cancel-btn:not(:disabled)'));
+                    if(visible&&this.ktmRoute){
+                        history.pushState({ktmRoute:this.ktmRoute},'');
+                        visible.querySelector('.cancel-btn').click();
+                        return;
+                    }
+                    this.navigate(next.page,next.param,{mode:next.mode,fromPop:true});
+                });
                 document.querySelectorAll('.nav-item[data-page]').forEach(item => {
                     item.addEventListener('click', (e) => {
                         const page = item.dataset.page;
@@ -4195,7 +4214,25 @@
                 overlay?.classList.toggle('show', open);
             },
 
-            navigate(page, param = null) {
+            setCalculatorMode(mode,projectId=null){
+                this.navigate('calc',projectId,{mode,replace:true});
+            },
+
+            navigate(page, param = null, opts = {}) {
+                // Older project links can still request 'quattro', but there is only one calculator route.
+                const multiAlias=page==='quattro';
+                if(multiAlias)page='calc';
+                const mode=page==='calc' ? (multiAlias||opts.mode==='multi'||opts.mode==null&&this.currentPage==='calc'&&this.ktmRoute?.mode==='multi'?'multi':'single') : null;
+                const route={page,param,mode};
+                if(!opts.fromPop){
+                    const prev=history.state?.ktmRoute;
+                    const same=prev?.page===page&&String(prev?.param??'')===String(param??'')&&prev?.mode===mode;
+                    if(!same){
+                        const write=!prev||opts.replace?'replaceState':'pushState';
+                        history[write]({ktmRoute:route},'');
+                    }
+                }
+                this.ktmRoute=route;
                 this.currentPage = page;
                 this.currentProjectId = param;
 
@@ -4220,8 +4257,8 @@
 
                 switch (page) {
                     case 'dashboard': renderDashboard(); break;
-                    case 'quattro': ktmQuattro.render(param).catch(e=>showToast(e.message||'Quattro nicht verfügbar.','error')); break;
-                    case 'calc': renderKtmStandard(false,param).catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
+                    case 'calc': (mode==='multi'?ktmQuattro.render(param):renderKtmStandard(false,param))
+                        .catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
                     case 'produktkatalog': openKtmProjectCatalog(); break;
                     case 'customers': renderCustomers(); break;
                     case 'projects': renderProjects(param); break;

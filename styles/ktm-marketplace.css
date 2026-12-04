@@ -88,3 +88,10 @@
 
 .pc .pc-docpages:empty{display:none}
 .pc .pc-docpages .katalog-frame{width:100%;height:min(75vh,760px);border:0}
+
+.ktm-std-inputs .ktm-inline-heat{grid-column:1/-1}
+.ktm-heat{padding:.75rem;border:1px solid var(--border);border-radius:.5rem;margin:.5rem 0}
+.ktm-heat summary{cursor:pointer;font-weight:650}
+.ktm-heat-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:.5rem;margin-top:.6rem}
+.ktm-heat [data-heat-out]{margin:.55rem 0}
+.ktm-heat [data-heat-hint]:empty{display:none}

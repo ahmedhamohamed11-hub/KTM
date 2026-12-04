@@ -288,8 +288,8 @@
                      kupferpreis, kommupreis, kondpreis, montageBase, montagePerDevice, montagePerMeter };
         }
 
-        function calcRoomLoad(r) {
-            const bldFactor = { neu: 0.03, normal: 0.04, alt: 0.055 }[CALC_STATE.building] || 0.04;
+        function calcRoomLoad(r, building=CALC_STATE.building) {
+            const bldFactor = { neu: 0.03, normal: 0.04, alt: 0.055 }[building] || 0.04;
             let base = (Number(r.area) || 0) * bldFactor;                 // Grundlast Gebäude (kW/m²)
             const dirF = { sued: 0.20, west: 0.16, ost: 0.12, nord: 0.05 }[r.dir] ?? 0.12;
             const shadeF = { keine: 1.0, normal: 0.6, stark: 0.35 }[r.shade] ?? 0.6;
