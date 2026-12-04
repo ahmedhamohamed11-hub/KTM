@@ -213,9 +213,9 @@
     let pending=[],generation=0;
     const modal=showModal('Produktfoto-Paket lokal laden',`
       <div data-kmp-pack>
-        <p>Ein eigenes JSON-Bildpaket wählen. Die Zuordnung prüft Hersteller und vollständige Artikelnummer.
+        <p>Das Foto-Paket aus deinen Downloads wählen (JSON oder als TXT heruntergeladen). Die Zuordnung prüft Hersteller und vollständige Artikelnummer.
           Doppelte und nicht eindeutige Treffer werden übersprungen; vorhandene lokale Fotos bleiben erhalten.</p>
-        <input aria-label="JSON-Bildpaket auswählen" type="file" accept=".json,application/json" data-kmp-json>
+        <input aria-label="JSON-Bildpaket auswählen" type="file" accept=".json,.txt,application/json,text/plain" data-kmp-json>
         <p data-kmp-pack-status aria-live="polite"></p><ul data-kmp-preview></ul>
         <label><input type="checkbox" data-kmp-pack-confirm> Ich habe die Zuordnung geprüft und darf diese Bilder verwenden.</label>
       </div>`, async overlay=>{
@@ -250,7 +250,9 @@
       if(!selected)return;
       try{
         if(selected.size>25*MiB)throw Error('Bildpaket ist größer als 25 MB.');
-        const pack=JSON.parse(await selected.text());
+        const contents=await selected.text();
+        let pack;
+        try{pack=JSON.parse(contents);}catch{throw Error('Das ist kein KTM-Foto-Paket. Bitte wähle das heruntergeladene KTM-Foto-Paket aus.');}
         if(pack?.version!==1||!Array.isArray(pack.items)||pack.items.length>250)
           throw Error('Ungültiges Bildpaket: Version 1, maximal 250 Bilder.');
         const matched=exactMatches(pack.items,await db.getAll('materials'));

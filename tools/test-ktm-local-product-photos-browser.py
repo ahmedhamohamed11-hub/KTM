@@ -76,8 +76,13 @@ with sync_playwright() as pw:
         {'manufacturer':'Andere Marke','articleNumber':'S-1.0','dataUrl':photo}, # brand mismatch
         {'manufacturer':'Muster','articleNumber':'D-4','materialId':'00000000-0000-4000-8000-000000000424','dataUrl':'https://example.test/no.png'},
     ]
-    pack.locator('input[type=file]').set_input_files({
-        'name':'test.json','mimeType':'application/json','buffer':json.dumps({'version':1,'items':entries}).encode()
+    picker = pack.locator('input[type=file]')
+    assert {'text/plain','.txt','application/json','.json'} <= set(picker.get_attribute('accept').split(','))
+    picker.set_input_files({'name':'not-a-pack.txt','mimeType':'text/plain','buffer':b'plain text'})
+    pack.get_by_text('Das ist kein KTM-Foto-Paket.',exact=False).wait_for()
+    assert page.locator('.modal-overlay').filter(has=pack).get_by_role('button',name='Speichern').is_disabled()
+    picker.set_input_files({
+        'name':'KTM-Foto-Paket.json.txt','mimeType':'text/plain','buffer':json.dumps({'version':1,'items':entries}).encode()
     })
     pack.get_by_text('1 eindeutige Zuordnung(en), 5 übersprungen.',exact=True).wait_for()
     pack.get_by_text('Muster · S-1.0 · Bildtest Ergänzung Süd',exact=True).wait_for()
