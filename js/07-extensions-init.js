@@ -84,7 +84,7 @@
                     const currentLines = currentText.split('\n').map(l => l.trim()).filter(Boolean);
                     const isEditing = !!order || currentLines.length > 0;
                     const rows = lineList.map((p, idx) => {
-                        const checked = isEditing ? currentLines.some(cl => cl === p.full || cl === p.line) : true;
+                        const checked = isEditing ? currentLines.some(cl => cl === p.full || cl === p.line) : p.selected !== false;
                         const roomInfo = p.full.slice(p.line.length);
                         return `<label class="ord-mat-row">
                             <input type="checkbox" class="ord-mat-cb" ${checked ? 'checked' : ''} data-idx="${idx}">
@@ -214,7 +214,7 @@
             },
 
             // ---------- Projekt-Material ----------
-            async openProjectMaterialModal(id = null, projectId = null, presetRoomId = null) {
+            async openProjectMaterialModal(id = null, projectId = null, presetRoomId = null, preselectedId = null) {
                 const pm = id ? await db.get('projectMaterials', id) : null;
                 const pid = pm?.projectId ?? projectId;
                 const materials = (await db.getAll('materials')).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -222,7 +222,7 @@
 
                 if (materials.length === 0) {
                     showToast('Bitte lege zuerst Materialien in der Materialdatenbank an.', 'info');
-                    this.openMaterialModal();
+                    this.openMaterialModal(null, {skipNavigate:true, onSaved:newId => this.openProjectMaterialModal(id, pid, presetRoomId, newId)});
                     return;
                 }
 
@@ -230,8 +230,13 @@
                     id ? 'Material bearbeiten' : 'Material zum Projekt hinzufügen',
                     `
                         <div class="form-group"><label>Material auswählen *</label>
-                            <div id="pmStepPicker" class="step-picker"></div>
-                            <input type="hidden" id="pmMaterial" value="${pm?.materialId != null ? escapeHtml(String(pm.materialId)) : ''}">
+                            <div class="form-row">
+                                <div class="form-group"><label for="pmSearch">Im Materialstamm suchen</label><input id="pmSearch" type="search" placeholder="z. B. 80x60, 109 546 oder MU4R27"></div>
+                                <div class="form-group"><label for="pmCategory">Kategorie (optional)</label><select id="pmCategory"><option value="">Alle Kategorien</option>${[...new Set(materials.map(m=>m.category || 'Ohne Kategorie'))].sort((a,b)=>a.localeCompare(b,'de')).map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}</select></div>
+                            </div>
+                            <div id="pmSelection" class="pm-ek-info" aria-live="polite"></div>
+                            <div id="pmStepPicker" class="sp-models" style="max-height:270px;overflow:auto;"></div>
+                            <input type="hidden" id="pmMaterial" value="${escapeHtml(String(preselectedId ?? pm?.materialId ?? ''))}">
                             <div style="font-size:12px;color:var(--text-muted);margin-top:5px;">Fehlt etwas? <a href="#" id="pmNewMat" style="color:var(--accent);font-weight:600;">Neues Material anlegen</a></div>
                         </div>
                         <div class="form-row-3">
@@ -240,7 +245,7 @@
                             <div class="form-group"><label>Größe (überschreiben)</label><input type="text" id="pmSize" value="${escapeHtml(pm?.size || '')}" placeholder="Standard aus Material"></div>
                         </div>
                         <div class="form-row">
-                            <div class="form-group"><label>Preis je Einheit (€)</label><input type="number" inputmode="decimal" step="any" min="0" id="pmPrice" value="${pm?.price ?? ''}" placeholder="Standard aus Katalog"></div>
+                            <div class="form-group"><label>Preis je Einheit (inkl. USt., nur im Projekt)</label><input type="number" inputmode="decimal" step="any" min="0" id="pmPrice" value="${pm?.price ?? ''}" placeholder="Standard aus Katalog"></div>
                             <div class="form-group"><label>Bemerkung</label><input type="text" id="pmNote" value="${escapeHtml(pm?.note || '')}"></div>
                         </div>
                         <div id="pmEkInfo" class="pm-ek-info"></div>
@@ -260,26 +265,25 @@
                         const matId = overlay.querySelector('#pmMaterial').value;
                         const qty = parseFloat(String(overlay.querySelector('#pmQty').value).replace(',', '.'));
                         if (!matId || isNaN(qty) || qty <= 0) { showToast('Material und Menge sind Pflichtfelder.', 'error'); return; }
-                        const data = {
-                            ...(pm || {}),
-                            projectId: pid,
-                            materialId: parseId(matId),
-                            quantity: qty,
-                            unit: overlay.querySelector('#pmUnit').value,
-                            size: overlay.querySelector('#pmSize').value.trim(),
-                            note: overlay.querySelector('#pmNote').value.trim()
-                        };
-                        const mat = materials.find(m => String(m.id) === String(matId));
-                        const priceRaw = overlay.querySelector('#pmPrice')?.value;
-                        const priceIn = priceRaw === '' || priceRaw === undefined ? null : parseFloat(String(priceRaw).replace(',', '.'));
-                        data.price = (priceIn !== null && !isNaN(priceIn) && priceIn >= 0) ? priceIn : matUnitPrice(mat, data.unit);
-
-                        // Preisänderung im Katalog merken (gleiche Einheit)
-                        if (mat && priceIn !== null && !isNaN(priceIn) && priceIn > 0
-                            && (mat.unit || 'Stk') === data.unit && Number(mat.sellingPrice) !== priceIn) {
-                            const fresh = await db.get('materials', mat.id);
-                            if (fresh) { fresh.sellingPrice = priceIn; if (!(Number(fresh.purchasePrice) > 0)) fresh.purchasePrice = priceIn; await db.put('materials', fresh); }
+                        const mat = await db.get('materials', parseId(matId));
+                        if (!mat) { showToast('Artikel ist im Materialstamm nicht mehr vorhanden. Bitte neu auswählen.', 'error'); return; }
+                        const unit = overlay.querySelector('#pmUnit').value;
+                        if (!catalogUnitOptions(mat).includes(unit) && !(pm && String(pm.materialId)===String(mat.id) && pm.unit===unit)) {
+                            showToast('Für diesen Artikel ist die ausgewählte Einheit nicht hinterlegt.', 'error'); return;
                         }
+                        const priceRaw = overlay.querySelector('#pmPrice').value;
+                        const price = priceRaw === '' ? matUnitPrice(mat, unit) : Number(priceRaw);
+                        if (!(price > 0) || !Number.isFinite(price)) {
+                            showToast('Kein Preis hinterlegt. Bitte bestätigten Projektpreis eingeben oder den Artikel im Materialstamm pflegen.', 'error'); return;
+                        }
+                        const data = {
+                            ...(pm || {}), projectId: pid, materialId: mat.id, quantity: qty, unit,
+                            size: overlay.querySelector('#pmSize').value.trim(),
+                            note: overlay.querySelector('#pmNote').value.trim(),
+                            price,
+                            ...(pm && String(pm.materialId)===String(mat.id) && pm.unit===unit && pm.price===price
+                                ? {} : {priceIncludesVat:true})
+                        };
 
                         if (id) {
                             data.roomId = overlay.querySelector('#pmRoom').value ? parseId(overlay.querySelector('#pmRoom').value) : null;
@@ -295,10 +299,12 @@
                             for (const rid of targets) {
                                 const dup = existing.find(x => String(x.materialId) === String(data.materialId)
                                     && (x.unit || 'Stk') === data.unit
+                                    && Math.abs(Number(x.price) - data.price) < 0.005
+                                    && catalogText(x.size) === catalogText(data.size)
+                                    && catalogText(x.note) === catalogText(data.note)
                                     && String(x.roomId ?? '') === String(rid ?? ''));
                                 if (dup) {
                                     dup.quantity = (Number(dup.quantity) || 0) + qty;
-                                    dup.price = data.price;
                                     await db.put('projectMaterials', dup);
                                     merged++;
                                 } else {
@@ -317,101 +323,61 @@
                 // Einheit + Preis aus Material vorbelegen
                 const sel = modal.querySelector('#pmMaterial');
 
-                // ===== Mehrstufige Materialauswahl (Kategorie → Marke → Serie → Modell) =====
                 const stepBox = modal.querySelector('#pmStepPicker');
-                if (stepBox) {
-                    // GLEICHE Sortierung wie in der Materialliste: erste Ebene ist die
-                    // KATEGORIE (oberster Ordner), alphabetisch. Vorher gruppierte dieser
-                    // Picker nach BAUART mit einer eigenen festen Reihenfolge - dadurch
-                    // sah die Auswahl im Projekt voellig anders aus als die Materialliste.
-                    const state = { cat: null, brand: null, series: null };
-
-                    const catOf = m => String(m.category || 'Ohne Kategorie').split('/')[0];
-                    const cats = [...new Set(materials.map(catOf))].sort((a, b) => a.localeCompare(b, 'de'));
-
-                    const render = () => {
-                        // aktueller Pfad als Chips + jeweilige Optionen
-                        let html = '';
-                        // Breadcrumb
-                        const crumbs = [];
-                        if (state.cat) crumbs.push(`<button type="button" class="sp-crumb" data-lvl="cat">${escapeHtml(state.cat)} ✕</button>`);
-                        if (state.brand) crumbs.push(`<button type="button" class="sp-crumb" data-lvl="brand">${escapeHtml(state.brand)} ✕</button>`);
-                        if (state.series) crumbs.push(`<button type="button" class="sp-crumb" data-lvl="series">${escapeHtml(state.series)} ✕</button>`);
-                        if (crumbs.length) html += `<div class="sp-crumbs">${crumbs.join('')}</div>`;
-
-                        if (!state.cat) {
-                            html += `<div class="sp-label">1. Kategorie wählen</div><div class="sp-grid">`;
-                            html += cats.map(c => `<button type="button" class="sp-btn" data-cat="${escapeHtml(c)}">${typeof matCatIcon === 'function' ? matCatIcon(c) : '•'} ${escapeHtml(c)}</button>`).join('');
-                            html += `</div>`;
-                        } else if (!state.brand) {
-                            const brands = [...new Set(materials.filter(m => catOf(m) === state.cat).map(m => m.manufacturer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
-                            html += `<div class="sp-label">2. Marke wählen</div><div class="sp-grid">`;
-                            html += brands.map(b => `<button type="button" class="sp-btn" data-brand="${escapeHtml(b)}">${escapeHtml(b)}</button>`).join('');
-                            if (brands.length === 0) html += `<div class="sp-empty">Keine Marken in dieser Kategorie.</div>`;
-                            html += `</div>`;
-                        } else {
-                            const inBrand = materials.filter(m => catOf(m) === state.cat && m.manufacturer === state.brand);
-                            const seriesList = [...new Set(inBrand.map(m => m.series).filter(Boolean))].sort();
-                            if (seriesList.length > 1 && !state.series) {
-                                html += `<div class="sp-label">3. Serie wählen</div><div class="sp-grid">`;
-                                html += seriesList.map(s => `<button type="button" class="sp-btn" data-series="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('');
-                                html += `</div>`;
-                            } else {
-                                // Sortierung wie in der Materialliste: erst Leistung, dann Name
-                                const models = inBrand.filter(m => !state.series || m.series === state.series)
-                                    .sort((a, b) => (parseFloat(String(a.size).replace(',', '.')) || 0) - (parseFloat(String(b.size).replace(',', '.')) || 0)
-                                        || (a.name || '').localeCompare(b.name || ''));
-                                html += `<div class="sp-label">${seriesList.length > 1 ? '4.' : '3.'} Modell wählen</div><div class="sp-models">`;
-                                html += models.map(m => {
-                                    const ek = Number(m.purchasePrice) > 0 ? ` · EK ${formatCurrency(m.purchasePrice)}` : '';
-                                    const on = String(sel.value) === String(m.id);
-                                    return `<button type="button" class="sp-model ${on ? 'on' : ''}" data-model="${escapeHtml(String(m.id))}">
-                                        <span class="sp-model-name">${escapeHtml(m.name)}${m.size ? ' – ' + escapeHtml(m.size) : ''}</span>
-                                        <span class="sp-model-meta">${escapeHtml(m.bauart || '')}${ek}</span>
-                                    </button>`;
-                                }).join('');
-                                html += `</div>`;
-                            }
-                        }
-                        stepBox.innerHTML = html;
-                    };
-
-                    stepBox.addEventListener('click', (e) => {
-                        const b = e.target.closest('button'); if (!b) return;
-                        e.preventDefault();
-                        if (b.dataset.cat) { state.cat = b.dataset.cat; state.brand = null; state.series = null; render(); }
-                        else if (b.dataset.brand) { state.brand = b.dataset.brand; state.series = null; render(); }
-                        else if (b.dataset.series) { state.series = b.dataset.series; render(); }
-                        else if (b.dataset.model) {
-                            sel.value = b.dataset.model;
-                            sel.dispatchEvent(new Event('change'));
-                            render();
-                        } else if (b.dataset.lvl) {
-                            // Breadcrumb: eine Ebene zurück
-                            if (b.dataset.lvl === 'cat') { state.cat = null; state.brand = null; state.series = null; }
-                            else if (b.dataset.lvl === 'brand') { state.brand = null; state.series = null; }
-                            else if (b.dataset.lvl === 'series') { state.series = null; }
-                            render();
-                        }
-                    });
-
-                    // Bei Bearbeiten: Pfad aus dem gewählten Material vorbelegen
-                    if (pm?.materialId) {
-                        const m = materials.find(x => String(x.id) === String(pm.materialId));
-                        if (m) { state.cat = catOf(m); state.brand = m.manufacturer || null; state.series = m.series || null; }
-                    }
-                    render();
-                }
-
-                const applyUnit = () => {
-                    if (pm) return;
-                    const m = materials.find(x => String(x.id) === String(sel.value));
-                    const unit = m?.unit || 'Stk';
-                    modal.querySelector('#pmUnit').value = unit;
-                    const pf = modal.querySelector('#pmPrice');
-                    if (pf && m) pf.value = matUnitPrice(m, unit) || '';
-                    updateEkInfo();
+                const search = modal.querySelector('#pmSearch');
+                const category = modal.querySelector('#pmCategory');
+                const pickerGroups = catalogGroups(materials);
+                const picked = () => materials.find(x => String(x.id) === String(sel.value));
+                const render = () => {
+                    const q = search.value, cat = category.value;
+                    const rows = pickerGroups.filter(g => g.rows.some(m =>
+                        (!cat || (m.category || 'Ohne Kategorie')===cat) && catalogMatches(m,q)));
+                    const el = modal.querySelector('#pmSelection');
+                    const m = picked();
+                    el.textContent = m ? 'Ausgewählt: ' + catalogDescription(m) : 'Bitte einen Artikel auswählen.';
+                    stepBox.innerHTML = rows.slice(0,100).map(g => {
+                        const options = g.conflict ? g.rows : [g.rows.find(m => String(m.id) === sel.value) || g.main];
+                        const markup = options.map(m => {
+                            const unit = m.unit || 'Stk', vk = matUnitPrice(m,unit);
+                            return `<button type="button" class="sp-model ${String(m.id)===sel.value?'on':''}" data-model="${escapeHtml(String(m.id))}">
+                                <span class="sp-model-name ktm-picker-model">${materialPhotoMarkup(m)}<span>${escapeHtml(catalogDescription(m))}</span></span>
+                                <span class="sp-model-meta">${escapeHtml(unit)} · ${vk > 0 ? formatCurrency(vk) + ' inkl. USt.' : 'Preis fehlt'}${catalogPackLength(m) > 0 ? ' · ' + catalogPackLength(m) + ' m je Gebinde' : ''}</span>
+                            </button>`;
+                        }).join('');
+                        return g.conflict ? '<div class="calc-note">Preisvarianten zum selben Artikel. Bitte bewusst auswählen.</div>' + markup : markup;
+                    }).join('') || '<div class="sp-empty">Kein passender Artikel im Materialstamm.</div>';
+                    if (rows.length > 100) stepBox.insertAdjacentHTML('beforeend', '<div class="sp-empty">Erste 100 Treffer. Suche oder Kategorie weiter eingrenzen.</div>');
                 };
+                function syncPrice(m, unit) {
+                    const pf = modal.querySelector('#pmPrice');
+                    pf.value = matUnitPrice(m, unit) || '';
+                }
+                function applyUnit(keep) {
+                    const m = picked();
+                    if (!m) return;
+                    const unitSelect = modal.querySelector('#pmUnit');
+                    const allowed = [...new Set([...catalogUnitOptions(m), ...(keep && pm?.unit ? [pm.unit] : [])])];
+                    unitSelect.innerHTML = allowed.map(u=>`<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
+                    if (keep && pm?.unit) unitSelect.value=pm.unit;
+                    if (!keep) {
+                        syncPrice(m,unitSelect.value);
+                        modal.querySelector('#pmSize').value = m.size || '';
+                    }
+                }
+                stepBox.addEventListener('click', e => {
+                    const b = e.target.closest('[data-model]');
+                    if (!b) return;
+                    const changed = sel.value !== b.dataset.model;
+                    sel.value = b.dataset.model;
+                    if (changed) applyUnit(false);
+                    updateEkInfo();
+                    render();
+                });
+                search.addEventListener('input',render);
+                category.addEventListener('change',render);
+                applyUnit(!!pm && preselectedId==null);
+                render();
+
                 const updateEkInfo = () => {
                     const box = modal.querySelector('#pmEkInfo');
                     if (!box) return;
@@ -423,12 +389,13 @@
                     // wurde hier bei Rollenware der EK der GANZEN Rolle mit der Meter-Menge
                     // multipliziert, was einen stark negativen "Gewinn" vortäuschte.
                     const ekInfo = window.ekPerSalesUnit ? window.ekPerSalesUnit(m) : { ek: Number(m?.purchasePrice) || 0, known: (Number(m?.purchasePrice) || 0) > 0 };
-                    const ek = ekInfo.known ? ekInfo.ek : 0;
+                    const unit = modal.querySelector('#pmUnit')?.value;
+                    const ek = ekInfo.known ? ekInfo.ek * (unit && unit !== 'm' ? catalogPackLength(m)||1 : 1) : 0;
                     if (ek > 0) {
                         // Das Preisfeld zeigt den ENDPREIS (inkl. 20 %), ekPerSalesUnit
                         // liefert NETTO. Fuer den Gewinn muessen beide netto sein - sonst
                         // enthaelt der "Gewinn" die Umsatzsteuer und ist deutlich zu hoch.
-                        const vkNetto = (typeof matNetto === 'function') ? matNetto({ sellingPrice: vk }) : vk / 1.2;
+                        const vkNetto = (typeof matNetto === 'function') ? matNetto({ sellingPrice: vk, priceIncludesVat:true }) : vk / 1.2;
                         const profit = (vkNetto - ek) * qty;
                         const marge = vkNetto > 0 ? (profit / (vkNetto * qty)) * 100 : 0;
                         box.innerHTML = `<div class="pm-ek-in">
@@ -439,14 +406,10 @@
                         box.innerHTML = `<div class="pm-ek-in"><span style="color:var(--text-muted);">Kein Einkaufspreis hinterlegt – trag ihn beim Material ein (Händlerrabatt), dann siehst du hier deinen Gewinn.</span></div>`;
                     }
                 };
-                sel.addEventListener('change', applyUnit);
                 modal.querySelector('#pmUnit')?.addEventListener('change', () => {
-                    if (pm) return;
-                    const m = materials.find(x => String(x.id) === String(sel.value));
-                    const pf = modal.querySelector('#pmPrice');
-                    if (pf && m) pf.value = matUnitPrice(m, modal.querySelector('#pmUnit').value) || '';
+                    syncPrice(picked(),modal.querySelector('#pmUnit').value);
+                    updateEkInfo();
                 });
-                if (!pm) applyUnit();
                 modal.querySelector('#pmPrice')?.addEventListener('input', updateEkInfo);
                 modal.querySelector('#pmQty')?.addEventListener('input', updateEkInfo);
                 updateEkInfo();
@@ -470,7 +433,7 @@
                 modal.querySelector('#pmNewMat')?.addEventListener('click', (e) => {
                     e.preventDefault();
                     modal.closest('.modal-overlay')?.remove();
-                    this.openMaterialModal();
+                    this.openMaterialModal(null, {skipNavigate:true, onSaved:newId => this.openProjectMaterialModal(id, pid, presetRoomId, newId)});
                 });
             },
 
@@ -479,7 +442,9 @@
                 if (!pm) return;
                 if (field === 'quantity' || field === 'price') {
                     const v = parseFloat(String(value).replace(',', '.'));
-                    pm[field] = isNaN(v) || v < 0 ? 0 : v;
+                    if (!Number.isFinite(v) || v < 0) { showToast('Bitte eine gültige Zahl eingeben.', 'error'); return; }
+                    pm[field] = v;
+                    if (field==='price') pm.priceIncludesVat=true;
                 } else if (field === 'roomId') {
                     pm.roomId = value ? parseId(value) : null;
                 } else {
@@ -487,28 +452,8 @@
                 }
                 await db.put('projectMaterials', pm);
 
-                // PREIS-ÜBERNAHME: gleicher Preis für alle Positionen desselben Materials
-                // (gleiche Einheit) im Projekt + Katalog-VK aktualisieren, wenn Einheit passt
-                if (field === 'price') {
-                    const siblings = ((await db.getByIndex('projectMaterials', 'projectId', pm.projectId)) || [])
-                        .filter(x => String(x.id) !== String(pm.id)
-                            && String(x.materialId) === String(pm.materialId)
-                            && (x.unit || 'Stk') === (pm.unit || 'Stk'));
-                    for (const s of siblings) { s.price = pm.price; await db.put('projectMaterials', s); }
-                    const mat = await db.get('materials', pm.materialId);
-                    if (mat && (mat.unit || 'Stk') === (pm.unit || 'Stk')) {
-                        // Positionspreise sind Endpreise inkl. 20 %, sellingPrice ist der
-                        // Netto-Listenpreis. Ohne Ruecknahme der USt wuerde der Artikel bei
-                        // jeder Preiskorrektur um 20 % teurer werden.
-                        const netto = (typeof matNetto === 'function')
-                            ? matNetto({ sellingPrice: pm.price }) : (Number(pm.price) || 0) / 1.2;
-                        if (Math.abs(Number(mat.sellingPrice) - netto) > 0.005) {
-                            mat.sellingPrice = Math.round(netto * 100) / 100;
-                            await db.put('materials', mat);
-                        }
-                    }
-                    if (siblings.length) showToast(`Preis für ${siblings.length + 1} Position(en) übernommen.`, 'success');
-                }
+                // Projektpositionspreise sind Snapshots. Nur der Materialstamm
+                // darf Stammpreise ändern; andere Räume bleiben unverändert.
 
                 // Neu rendern OHNE nach oben zu springen
                 if (field === 'quantity' || field === 'price' || field === 'roomId') {
@@ -535,18 +480,25 @@
                 if (!offer) { showToast('Angebot nicht gefunden.', 'error'); return; }
                 const positions = offer.positions || [];
                 if (positions.length === 0) { showToast('Dieses Angebot hat keine Positionen.', 'info'); return; }
-                const fmtQty = q => (Math.round((Number(q) || 0) * 100) / 100).toString().replace('.', ',');
-                // Nur echte Material-Positionen (Arbeit/Leistung überspringen wir für die Bestellung nicht zwingend – wir nehmen alle)
+                const materials = await db.getAll('materials');
                 const lines = positions.map(p => {
-                    const qty = fmtQty(p.quantity);
-                    const unit = p.unit || 'Stk';
-                    const name = p.name || 'Position';
-                    const size = p.size ? ' ' + p.size : '';
-                    const line = `${qty} ${unit} ${name}${size}`.trim();
-                    return { line, full: line };
-                });
+                    const m = materials.find(x => String(x.id) === String(p.materialId));
+                    const qty = Number(p.quantity) || 0;
+                    const unit = p.unit || m?.unit || 'Stk';
+                    const name = p.name || m?.name || 'Position';
+                    const size = p.size || m?.size;
+                    const sku = m?.articleNumber || p.articleNumber || '';
+                    const bundle = Number(m?.bundleLength);
+                    const byLength = ['m','lfm'].includes(unit.toLowerCase());
+                    const service = isLaborPos({...p, category: p.category || m?.category}) || /^(std\.?|h|stunde[n]?)$/i.test(unit) ||
+                        /montagestund|montagearbeit/i.test(name);
+                    const pack = byLength && bundle > 0 ? ` · Bedarf; Liefergebinde ${bundle} m (vor Bestellung prüfen)` : '';
+                    const line = `${qty} ${unit} ${name}${size ? ' ' + size : ''}${sku ? ' [Art.-Nr. ' + sku + ']' : ''}`;
+                    return { line, full: line + pack + (service ? ' · Leistung (optional)' : ''), selected: !service };
+                }).filter((_, i) => Number(positions[i].quantity) > 0);
+                if (!lines.length) { showToast('Keine Position mit positiver Bestellmenge.', 'info'); return; }
                 const projId = offer.projectId || null;
-                this.openOrderModal(null, projId, '', lines);
+                return this.openOrderModal(null, projId, '', lines);
             },
 
             async createOrderFromProject(projectId) {
@@ -651,15 +603,16 @@
 
                 // 1) Je Raum: fehlende Positionen aus dessen Leitungsdaten ergänzen
                 let addedRooms = 0;
+                const issues=[];
                 for (const r of rooms) {
-                    addedRooms += await this._applyRoomAutoMaterials(projectId, r.id, r.name || 'Raum', r.tech || {}, new Set());
+                    addedRooms += await this._applyRoomAutoMaterials(projectId, r.id, r.name || 'Raum', r.tech || {}, new Set(), issues);
                 }
 
                 // 2) Projektweite Positionen aus den Summen aller Räume
                 const totals = rooms.reduce((t, r) => {
                     const x = r.tech || {};
                     t.pipe += num(x.pipeLength);
-                    t.duct += num(x.cableDuct) || num(x.pipeLength);
+                    t.duct += num(x.cableDuct);
                     t.drills += num(x.coreDrills);
                     if (x.outdoorMounting === 'Big Foot' || x.bigFoot === true) t.bigFoot = true;
                     if (x.outdoorMounting === 'Wandkonsole' || x.wallBracket === true) t.bracket = true;
@@ -669,7 +622,7 @@
                 const existing = (await db.getByIndex('projectMaterials', 'projectId', projectId)) || [];
                 const hasByName = (n) => existing.some(x => {
                     const m = materials.find(mm => String(mm.id) === String(x.materialId));
-                    return (m?.name || '').toLowerCase().includes(n.toLowerCase());
+                    return catalogText(m?.name).includes(catalogText(n)) || (n==='Außengerät' && /^Außengerät /.test(matBauart(m)));
                 });
 
                 const wanted = [];
@@ -682,7 +635,7 @@
                     if (!hasByName('Rohrschellen')) wanted.push({ name: 'Rohrschellen', size: '', qty: Math.ceil(totals.pipe / 1.5), unit: 'Stk', category: 'Befestigung', note: 'alle 1,5 m' });
                     if (!hasByName('Dübel')) wanted.push({ name: 'Dübel', size: '', qty: Math.ceil(totals.duct * 1.5), unit: 'Stk', category: 'Befestigung', note: '1,5 Stk je Meter Kanal' });
                     if (!hasByName('Schrauben')) wanted.push({ name: 'Schrauben', size: '', qty: Math.ceil(totals.duct * 1.5), unit: 'Stk', category: 'Befestigung', note: '1,5 Stk je Meter Kanal' });
-                    if (!hasByName('Kabelkanalbogen')) wanted.push({ name: 'Kabelkanalbogen', size: '', qty: Math.max(2, Math.ceil(totals.duct / 4)), unit: 'Stk', category: 'Elektromaterial', note: 'ca. 1 je 4 m' });
+                    if (totals.duct > 0 && !hasByName('Kabelkanalbogen')) wanted.push({ name: 'Kabelkanalbogen', size: '', qty: Math.max(2, Math.ceil(totals.duct / 4)), unit: 'Stk', category: 'Elektromaterial', note: 'ca. 1 je 4 m' });
                     if (!hasByName('UV-Band')) wanted.push({ name: 'UV-Band', size: '', qty: 1, unit: 'Rolle', category: 'Isolierung', note: 'Außenbereich' });
                 }
                 if (totals.drills > 0 && !hasByName('Kernbohrung')) {
@@ -696,15 +649,18 @@
 
                 let added = 0;
                 for (const w of wanted) {
-                    const mat = await this._ensureCatalogMaterial(w.name, w.size, w.category, w.unit);
+                    if (!(w.qty>0)) continue;
+                    const mat = await this._ensureCatalogMaterial(w.name, w.size, w.category, w.unit, materials);
+                    if (!mat) { issues.push([w.name,w.size].filter(Boolean).join(' · ')); continue; }
                     await db.add('projectMaterials', { projectId, materialId: mat.id, roomId: null, quantity: w.qty, unit: w.unit, size: w.size || '', price: matUnitPrice(mat, w.unit), priceIncludesVat: true, note: w.note || 'Automatisch berechnet' });
                     added++;
                 }
 
                 const total = addedRooms + added;
-                if (total === 0) showToast('Materialliste ist bereits vollständig.', 'info');
+                if (total === 0) showToast(issues.length ? 'Keine eindeutigen Vorschläge übernommen.' : 'Keine weiteren Positionen ergänzt.', 'info');
                 else showToast(`${total} Materialposition(en) automatisch berechnet (${addedRooms} raumbezogen, ${added} projektweit).`, 'success');
                 app.reloadProject(projectId);
+                this._showProjectCatalogGaps(projectId,issues);
             },
 
             // ---------- Angebots-Variante: gleiche Positionen, andere Klimamarke ----------
@@ -1647,45 +1603,37 @@
             async calcDirectToOffer(igId, agId, rowId) {
                 const ig = await db.get('materials', igId);
                 const ag = await db.get('materials', agId);
-                if (!ig || !ag) { showToast('Gerät nicht gefunden.', 'error'); return; }
+                if (!ig || !ag || !calcClimateBrand(ig) || calcBrandKey(ig.manufacturer) !== calcBrandKey(ag.manufacturer) || matNetto(ig) <= 0 || matNetto(ag) <= 0) { showToast('Geräteauswahl oder Preis fehlt. Bitte neu auswählen.', 'error'); return; }
                 const D = await calcDirectCompute();
+                if (!D.validLength) { showToast('Bitte eine gültige Leitungslänge eingeben.', 'error'); return; }
                 const mats = await db.getAll('materials');
-                const norm = s => String(s||'').toLowerCase();
-                // Zubehör-Materialien aus DB suchen
-                const findM = (kws) => mats.find(m => kws.some(k => norm(m.name).includes(k) || norm(m.category).includes(k)) && Number(m.sellingPrice) > 0);
-                const kupfer = findM(['kupferrohr']);
-                const kommu  = findM(['kommunikationskabel','kommunikation']);
-                const kond   = findM(['kondensatschlauch','kondensat']);
-                const montM  = findM(['montage','arbeitsleistung']);
-
                 // Kein Kundendatensatz auf Verdacht: das Projekt laeuft ohne Kunde und
                 // heisst 'Direktanfrage'. Ein Kunde entsteht erst, wenn echte Daten
                 // eingetragen werden (Projekt -> Bearbeiten -> Kunde).
                 const desc = `${ig.manufacturer||''} ${ig.size||''} kW Single-Split · ${D.len} m Leitung`;
-                const pId = await db.add('projects', { title: desc, customerId: null,
-                    source: 'Direktanfrage', createdAt: new Date().toISOString() });
-
+                const P = CALC_STATE.directPrices?.[rowId];
+                const pct = Math.max(0, Math.min(100, Number(CALC_STATE.directDiscount?.[rowId]?.pct) || 0));
                 const mkPos = (m, qty, unit, name, price) => ({
                     materialId: m?.id || null, name: name || m?.name || '',
                     manufacturer: m?.manufacturer || '', articleNumber: m?.articleNumber || '',
                     category: m?.category || '', unit: unit, quantity: qty,
                     // Endpreis inkl. 20 %: matBrutto rechnet den Netto-Listenpreis hoch,
                     // priceIncludesVat verhindert einen zweiten Aufschlag im Angebot.
-                    price: price || ((typeof matBrutto === 'function') ? matBrutto(m) : (Number(m?.sellingPrice) || 0) * 1.2),
+                    price: price ?? matUnitPrice(m, unit),
                     priceIncludesVat: true, discount: 0,
-                    bauart: m?.bauart || ''
+                    notes: m?.id ? '' : 'Richtwert – kein bestätigter Katalogartikel',
+                    listenpreisGeschuetzt: m === ig || m === ag,
+                    bauart: matBauart(m)
+                });
+                const devicePos = (m, netto) => ({
+                    ...mkPos(m, 1, 'Stk', null, Math.round(matBrutto({ sellingPrice: netto ?? matNetto(m) }) * 100) / 100),
+                    discount: pct
                 });
 
-                // Stromkabel, Kabelkanal, Konsole und Kleinmaterial fehlten hier bisher –
-                // dieselbe Systematik wie in der Materialliste des Kuehllast-Rechners.
-                const strom  = findM(['stromkabel','netzkabel','nym','zuleitung']);
-                const kanal  = findM(['kabelkanal','brüstungskanal']);
-                const konsol = findM(['konsole','wandhalter','standfuß','halterung']);
-                const klein  = findM(['kleinmaterial','dübel','schellen','montagematerial']);
-
+                const previewMat = (name, category, unit) => this._calcPreviewMaterial(mats, name, category, unit);
                 const positions = [
-                    mkPos(ig, 1, 'Stk'),
-                    mkPos(ag, 1, 'Stk'),
+                    devicePos(ig, P?.igVK),
+                    devicePos(ag, P?.agVK),
                     ...(await (async () => {
                         // Zwei Leitungen je Geraet: Fluessig + Gas, Dimension nach Leistung
                         const kw = parseFloat(String(ig.size || '').replace(',', '.')) || 0;
@@ -1695,33 +1643,29 @@
                             && normS(m.size) === dim && Number(m.sellingPrice) > 0);
                         const out = [];
                         for (const dim of [d.fluessig, d.gas]) {
-                            const m = rohr(dim) || await this.ensureCatalogMaterial({
-                                name: `Kupferrohr isoliert ${dim}"`, category: 'Kupfer & Rohrsysteme', unit: 'm',
-                                price: dim === '1/4' ? 7.1 : dim === '3/8' ? 8.6 : 11.5
-                            });
+                            const m = rohr(dim) || previewMat(`Kupferrohr isoliert ${dim}"`, 'Kupfer & Rohrsysteme', 'm');
                             out.push(mkPos(m, D.len, 'm'));
                         }
                         return out;
                     })()),
-                    mkPos(kommu  || await this.ensureCatalogMaterial({ name: 'Kommunikationskabel', category: 'Elektroinstallation', unit: 'm', price: D.kommupreis || 2.2 }), D.len, 'm'),
-                    mkPos(strom  || await this.ensureCatalogMaterial({ name: 'Stromzuleitung',       category: 'Elektroinstallation', unit: 'm', price: 2.5 }), D.len, 'm'),
-                    mkPos(kond   || await this.ensureCatalogMaterial({ name: 'Kondensatschlauch',     category: 'Kondensat',          unit: 'm', price: D.kondpreis || 1.8 }), D.len, 'm'),
-                    mkPos(kanal  || await this.ensureCatalogMaterial({ name: 'Kabelkanal',            category: 'Kabelkanäle',        unit: 'm', price: 9 }), D.len, 'm'),
-                    mkPos(konsol || await this.ensureCatalogMaterial({ name: 'Wandkonsole / Standfuß Außengerät', category: 'Befestigung & Montage', unit: 'Set', price: 38 }), 1, 'Set'),
-                    mkPos(klein  || await this.ensureCatalogMaterial({ name: 'Kleinmaterial (Dübel, Schellen, Dichtband)', category: 'Befestigung & Montage', unit: 'Psch', price: 45 }), 1, 'Psch'),
+                    mkPos(previewMat('Kommunikationskabel', 'Elektroinstallation', 'm'), D.len, 'm'),
+                    mkPos(previewMat('Stromzuleitung', 'Elektroinstallation', 'm'), D.len, 'm'),
+                    mkPos(previewMat('Kondensatschlauch', 'Kondensat', 'm'), D.len, 'm'),
+                    mkPos(previewMat('Kabelkanal', 'Kabelkanäle', 'm'), D.len, 'm'),
+                    mkPos(previewMat('Wandkonsole / Standfuß Außengerät', 'Befestigung & Montage', 'Set'), 1, 'Set'),
+                    mkPos(previewMat('Kleinmaterial (Dübel, Schellen, Dichtband)', 'Befestigung & Montage', 'Psch'), 1, 'Psch'),
                 ].filter(p => Number(p.quantity) > 0);
                 positions.push(...await this._montagePositionen(1, D.len));
 
                 const r = await this.openStuecklisteVorschau(positions, {
                     modalTitel: 'Positionen prüfen',
-                    titel: `${ig.manufacturer || ''} ${ig.size || ''} kW Single-Split · ${D.len} m Leitung`
+                    titel: `${ig.manufacturer || ''} ${ig.size || ''} kW Single-Split · ${D.len} m Leitung`,
+                    requireCompatibility: true
                 });
-                if (!r) {
-                    // Abgebrochen: angelegten Kunden/Projekt-Rumpf wieder entfernen,
-                    // damit keine Leichen in der Projektliste stehen.
-                    await db.delete('projects', pId).catch(() => {});
-                    return;
-                }
+                if (!r) return;
+                if (await this.saveCalculationToOpenProject(r)) return;
+                const pId = await db.add('projects', { title: desc, customerId: null,
+                    source: 'Direktanfrage', createdAt: new Date().toISOString() });
                 // Raum mit den Leitungslaengen anlegen: die Live-Zusammenfassung im Projekt
                 // liest Rohr-/Kabel-/Kondensatlaenge aus room.tech, nicht aus den Positionen.
                 const rId = await db.add('rooms', {
@@ -1752,12 +1696,13 @@
             },
             async calcCopy() {
                 const res = await calcCompute();
+                if (!res.complete) { showToast('Kein vollständiger Geräte-Vorschlag.', 'info'); return; }
                 const lines = [
                     res.showVat
                         ? `Richtpreis: ${formatCurrency(res.brutto)} inkl. MwSt. (ca. ${formatCurrency(res.low)}–${formatCurrency(res.high)})`
                         : `Richtpreis: ${formatCurrency(res.net)} netto (zzgl. MwSt.)`,
                     `Empfehlung: ${res.multi ? 'Multi-Split' : 'Single-Split'}, Gesamtlast ${res.sumLoad.toFixed(1).replace('.', ',')} kW`,
-                    ...res.rooms.map((x, i) => `Raum ${i + 1}: ${x.load.total.toFixed(1).replace('.', ',')} kW${x.dev ? ' → ' + x.dev.name + ' (' + formatCurrency(x.dev.sellingPrice) + ')' : ''}`),
+                    ...res.rooms.map((x, i) => `Raum ${i + 1}: ${x.load.total.toFixed(1).replace('.', ',')} kW${x.dev ? ' → ' + x.dev.name + ' (' + formatCurrency(matNetto(x.dev)) + ' netto)' : ''}`),
                     res.showVat
                         ? `Netto ${formatCurrency(res.net)} + USt ${formatCurrency(res.vat)} = ${formatCurrency(res.brutto)}`
                         : `Netto ${formatCurrency(res.net)} (zzgl. MwSt.)`
@@ -1767,6 +1712,15 @@
             },
             async calcToOffer() {
                 const res = await calcCompute();
+                if (this.currentPage === 'calc' && this.currentProjectId != null) {
+                    if (!res.complete) { showToast('Zuerst die Geräteauswahl vervollständigen.', 'info'); return; }
+                    const list = await this.calcAiMaterials();
+                    const positions = await this._stuecklisteZuPositionen(list.geraete, list.positions);
+                    positions.push(...await this._montagePositionen(res.rooms.length, Math.max(0, Number(CALC_STATE.distance) || 0) * res.rooms.length));
+                    const draft = await this.openStuecklisteVorschau(positions, {modalTitel:'Positionen fürs Projekt prüfen', requireCompatibility:true});
+                    if (draft) await this.saveCalculationToOpenProject(draft);
+                    return;
+                }
                 const modal = showModal('Als Projekt übernehmen', `
                     <div style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;">Es wird ein <strong>Kunde</strong> und ein <strong>Projekt</strong> (Status „Besichtigung offen") mit den Rechner-Daten und Räumen angelegt. Nach der Besichtigung ergänzt du vor Ort die genauen Maße, Größen und Fotos – und erstellst dann daraus das Angebot.</div>
                     <div class="form-row">
@@ -1776,15 +1730,15 @@
                     <div class="form-group"><label>Telefon</label><input type="text" id="calcPhone"></div>
                     <div class="form-group"><label>Adresse / Baustelle</label><input type="text" id="calcAddr"></div>
                     <label style="display:flex;gap:9px;align-items:flex-start;font-size:13px;margin-top:6px;">
-                        <input type="checkbox" id="calcWithList" checked style="margin-top:3px;">
-                        <span>Angebot mit kompletter Stückliste anlegen<br>
+                        <input type="checkbox" id="calcWithList" ${res.complete ? '' : 'disabled'} style="margin-top:3px;">
+                        <span>Stückliste zur Prüfung öffnen<br>
                             <span style="color:var(--text-muted);font-size:12px;">Geräte, Kältemittelleitung, Kommunikations- und Stromkabel, Kondensat, Kabelkanal, Konsole, Kleinmaterial und Montage – als einzelne Positionen. Mengen aus Leitungslänge und Raumanzahl.</span>
                         </span>
                     </label>
                 `, async (overlay) => {
                     const last = overlay.querySelector('#calcLast').value.trim();
                     if (!last) { showToast('Bitte mindestens den Nachnamen angeben.', 'error'); return; }
-                    const withList = !!overlay.querySelector('#calcWithList')?.checked;
+                    const withList = res.complete && !!overlay.querySelector('#calcWithList')?.checked;
                     // Kunde anlegen
                     const custId = await db.add('customers', {
                         firstName: overlay.querySelector('#calcFirst').value.trim(),
@@ -1837,16 +1791,16 @@
                     overlay.remove();
                     let msg = 'Kunde & Projekt angelegt – jetzt besichtigen, dann Angebot erstellen.';
                     if (withList) {
-                        await this.calcAiMaterials().catch(() => {});
-                        const L = this._lastMaterialList;
+                        const L = await this.calcAiMaterials().catch(() => null);
                         if (L && (L.positions?.length || L.geraete?.length)) {
                             const positions = await this._stuecklisteZuPositionen(L.geraete, L.positions);
                             const anzGeraete = res.rooms.length || 1;
-                            const meter = (Number(CALC_STATE.distance) || 5) * anzGeraete;
+                            const meter = Math.max(0, Number(CALC_STATE.distance) || 0) * anzGeraete;
                             positions.push(...await this._montagePositionen(anzGeraete, meter));
                             const r = await this.openStuecklisteVorschau(positions, {
                                 modalTitel: 'Positionen prüfen',
-                                titel: `${anzGeraete} Gerät${anzGeraete > 1 ? 'e' : ''} · ${meter} m Leitung gesamt`
+                                titel: `${anzGeraete} Gerät${anzGeraete > 1 ? 'e' : ''} · ${meter} m Leitung gesamt`,
+                                requireCompatibility: true
                             });
                             if (r) msg = await this._positionenAnlegen(projId, r);
                         } else {
@@ -2051,12 +2005,13 @@
             async duplicateMaterial(id) {
                 const m = await db.get('materials', id);
                 if (!m) return;
-                const copy = { ...m };
-                delete copy.id; delete copy._synced; delete copy.createdAt; delete copy.updatedAt;
-                copy.name = (m.name || '') + ' (Kopie)';
-                const newId = await db.add('materials', copy);
-                showToast('Material dupliziert.', 'success');
-                app.openMaterialModal(newId);
+                // Start with an editable draft. Canceling doesn't create a stock item.
+                const {id: _id, _synced, createdAt, updatedAt, ...prefill} = m;
+                prefill.name = (m.name || '') + ' (Variante)';
+                prefill.articleNumber = '';
+                prefill.stock = 0;
+                prefill.openMeters = 0;
+                app.openMaterialModal(null,{prefill,focusField:'matArticleNumber'});
             },
 
             // ---------- Produktdetailseite ----------
@@ -2181,7 +2136,7 @@
                     escapeHtml(m.name || 'Material'),
                     `
                         <div class="mat-detail">
-                            <div class="mat-detail-img">${(() => { const imgs = Array.isArray(m.images) && m.images.length ? m.images : (m.image ? [m.image] : []); return imgs.length ? `<img src="${imgs[0]}" onclick="app.viewImage('${imgs[0]}')">` : `<span>${matCatIcon(m.category)}</span>`; })()}</div>
+                            <div><div class="mat-detail-img">${materialPhotoMarkup(m, { zoom: true, fallback: matCatIcon(m.category) })}</div>${materialPhotoCredit(m)}</div>
                             <div class="mat-detail-info">
                                 <div class="survey-summary">
                                     ${m.manufacturer ? `<div class="survey-chip"><span>Hersteller</span><strong>${escapeHtml(m.manufacturer)}</strong></div>` : ''}
@@ -2208,7 +2163,7 @@
                                     <div class="survey-chip"><span>Lagerbestand</span><strong class="${st.cls === 'st-low' ? 'text-danger' : ''}">${m.stock ?? 0} ${escapeHtml(m.unit || 'Stk')}${m.minStock > 0 ? ' (min. ' + m.minStock + ')' : ''}</strong></div>
                                 </div>
                                 ${m.notes ? `<div style="margin-top:12px;font-size:13px;color:var(--text-secondary);"><strong>Technische Daten:</strong><br>${escapeHtml(m.notes)}</div>` : ''}
-                                ${(() => { const imgs = Array.isArray(m.images) && m.images.length ? m.images : (m.image ? [m.image] : []); return imgs.length > 1 ? `<div class="mat-img-gallery" style="margin-top:12px;">${imgs.map(src => `<div class="mat-img-thumb"><img src="${src}" onclick="app.viewImage('${src}')"></div>`).join('')}</div>` : ''; })()}
+                                ${materialPhotoInfo(m).length > 1 ? `<div class="mat-img-gallery" style="margin-top:12px;">${materialPhotoInfo(m).map(photo => `<div class="mat-img-thumb">${materialPhotoMarkup(m, { photo, zoom: true })}</div>`).join('')}</div>` : ''}
                             </div>
                             <div class="mat-detail-side">
                                 ${qrHtml}
@@ -2598,7 +2553,11 @@
                 const materials = (await db.getAll('materials')).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
                 const existingPm = roomId ? ((await db.getByIndex('projectMaterials', 'projectId', projectId)) || []).filter(x => String(x.roomId) === String(roomId)) : [];
 
-                const matOptions = (sel) => materials.map(m => `<option value="${escapeHtml(String(m.id))}" data-unit="${escapeHtml(m.unit || 'Stk')}" ${String(sel) === String(m.id) ? 'selected' : ''}>${escapeHtml(m.name)}${m.size ? ' – ' + escapeHtml(m.size) : ''}</option>`).join('');
+                const roomGroups = catalogGroups(materials);
+                const matOptions = (sel,q='') => '<option value="">Material wählen</option>' + roomGroups
+                    .filter(g=>g.rows.some(m=>String(m.id)===String(sel) || catalogMatches(m,q)))
+                    .flatMap(g => g.conflict ? g.rows : [g.rows.find(m => String(m.id) === String(sel)) || g.main])
+                    .map(m => `<option value="${escapeHtml(String(m.id))}" data-unit="${escapeHtml(m.unit || 'Stk')}" ${String(sel) === String(m.id) ? 'selected' : ''}>${escapeHtml(catalogDescription(m))} (${escapeHtml(m.unit || 'Stk')}) · ${matNetto(m)>0 ? formatCurrency(matBrutto(m)) : 'Preis fehlt'}</option>`).join('');
                 const pmPrice = (x) => {
                     if (x && x.price !== undefined && x.price !== null) return Number(x.price);
                     const m = materials.find(mm => String(mm.id) === String(x?.materialId));
@@ -2609,7 +2568,7 @@
                         <select class="pmr-mat">${matOptions(x?.materialId)}</select>
                         <input type="number" class="pmr-qty" inputmode="decimal" step="any" min="0" value="${x?.quantity ?? 1}" title="Menge">
                         <select class="pmr-unit">${UNITS.map(u => `<option value="${u}" ${(x?.unit || 'Stk') === u ? 'selected' : ''}>${u}</option>`).join('')}</select>
-                        <input type="number" class="pmr-price" inputmode="decimal" step="any" min="0" value="${x ? pmPrice(x) : ''}" title="Preis je Einheit – Änderung wird im Katalog gemerkt" placeholder="€">
+                        <input type="number" class="pmr-price" inputmode="decimal" step="any" min="0" value="${x ? pmPrice(x) : ''}" title="Preis je Einheit inkl. USt. – nur in diesem Projekt" placeholder="€">
                         <button type="button" class="btn btn-sm btn-danger pmr-del">${icon('trash')}</button>
                     </div>`;
 
@@ -2646,6 +2605,7 @@
                         <div class="form-card">
                             <div class="form-card-title">📦 Material für diesen Raum</div>
                             <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px;">Auswahl aus der Materialdatenbank – Menge und Einheit direkt eingeben.</div>
+                            <label for="roomCatalogSearch">Im Materialstamm suchen</label><input id="roomCatalogSearch" type="search" placeholder="z. B. Kabelkanal 80x60 oder Artikelnummer">
                             <div id="pmRows">${existingPm.map(x => pmRow(x)).join('')}</div>
                             <button type="button" class="btn btn-sm btn-outline" id="pmAddRow" style="margin-top:8px;">${icon('plus')} Material-Zeile</button>
                             ${materials.length === 0 ? '<div style="font-size:12px;color:var(--warning);margin-top:8px;">Materialdatenbank ist leer – beim Speichern werden vorgeschlagene Materialien automatisch angelegt.</div>' : ''}
@@ -2657,6 +2617,22 @@
                         const width = parseFloat(String(overlay.querySelector('#roomWidth').value).replace(',', '.')) || 0;
                         const height = parseFloat(String(overlay.querySelector('#roomHeight').value).replace(',', '.')) || 2.5;
                         if (length <= 0 || width <= 0) { showToast('Länge und Breite müssen größer als 0 sein.', 'error'); return; }
+
+                        const manualRows = [...overlay.querySelectorAll('.pm-row')];
+                        for (const row of manualRows) {
+                            const matId = row.querySelector('.pmr-mat').value;
+                            if (!matId) continue;
+                            const mat = await db.get('materials', parseId(matId));
+                            const unit = row.querySelector('.pmr-unit').value;
+                            const old = existingPm.find(x=>String(x.id)===row.dataset.pmid);
+                            const raw = row.querySelector('.pmr-price').value;
+                            const price = raw === '' ? matUnitPrice(mat,unit) : Number(raw);
+                            const sameSnapshot = old?.unit===unit && String(old.materialId)===matId && Number(old.price||0)===price;
+                            if (!mat || (!catalogUnitOptions(mat).includes(unit) && !sameSnapshot) || (!(price>0) && !sameSnapshot)) {
+                                showToast('Bitte Einheit und Preis der gewählten Materialposition prüfen.', 'error');
+                                return;
+                            }
+                        }
 
                         // Technische Daten einsammeln
                         const techData = { ...(room?.tech || {}) };
@@ -2678,11 +2654,10 @@
                         const rows = [...overlay.querySelectorAll('.pm-row')];
                         const keptIds = new Set();
                         const manualMatIds = new Set();
-                        const priceLearned = [];
                         for (const r of rows) {
                             const matId = r.querySelector('.pmr-mat').value;
                             const qty = parseFloat(String(r.querySelector('.pmr-qty').value).replace(',', '.'));
-                            if (!matId || isNaN(qty) || qty <= 0) continue;
+                            if (!matId || isNaN(qty) || qty <= 0) { if(r.dataset.pmid) keptIds.add(String(r.dataset.pmid)); continue; }
                             manualMatIds.add(String(matId));
                             const unit = r.querySelector('.pmr-unit').value;
                             // Material IMMER frisch aus der DB (Modal-Scope kann veraltet sein)
@@ -2691,21 +2666,12 @@
                             const priceIn = priceRaw === '' || priceRaw === undefined ? null : parseFloat(String(priceRaw).replace(',', '.'));
                             const price = (priceIn !== null && !isNaN(priceIn) && priceIn >= 0) ? priceIn : matUnitPrice(mat, unit);
 
-                            // PREIS MERKEN: geänderter Preis wandert direkt in den Katalog (gleiche Einheit)
-                            if (mat && priceIn !== null && !isNaN(priceIn) && priceIn > 0
-                                && (mat.unit || 'Stk') === unit && Number(mat.sellingPrice) !== priceIn) {
-                                mat.sellingPrice = priceIn;
-                                if (!(Number(mat.purchasePrice) > 0)) mat.purchasePrice = priceIn;
-                                await db.put('materials', mat);
-                                priceLearned.push(mat.name);
-                            }
-
                             const pmid = r.dataset.pmid;
                             if (pmid) {
                                 const rec = await db.get('projectMaterials', pmid);
-                                if (rec) { rec.materialId = parseId(matId); rec.quantity = qty; rec.unit = unit; rec.price = price; await db.put('projectMaterials', rec); keptIds.add(String(pmid)); }
+                                if (rec) { if (rec.price !== price || String(rec.materialId) !== matId || rec.unit!==unit) rec.priceIncludesVat = true; rec.materialId = parseId(matId); rec.quantity = qty; rec.unit = unit; rec.price = price; await db.put('projectMaterials', rec); keptIds.add(String(pmid)); }
                             } else {
-                                const newId = await db.add('projectMaterials', { projectId, materialId: parseId(matId), roomId: rid, quantity: qty, unit, size: mat?.size || '', price, note: name });
+                                const newId = await db.add('projectMaterials', { projectId, materialId: parseId(matId), roomId: rid, quantity: qty, unit, size: mat?.size || '', price, priceIncludesVat: true, note: name });
                                 keptIds.add(String(newId));
                             }
                         }
@@ -2716,14 +2682,13 @@
                         }
 
                         // AUTOMATISCHE VORSCHLÄGE aus den Leitungsdaten dieses Raums
-                        const auto = await app._applyRoomAutoMaterials(projectId, rid, name, techData, manualMatIds);
+                        const issues=[];
+                        const auto = await app._applyRoomAutoMaterials(projectId, rid, name, techData, manualMatIds, issues);
 
                         overlay.remove();
                         showToast(`${room ? 'Raum aktualisiert' : 'Raum angelegt'}${auto > 0 ? ` – ${auto} Materialposition(en) automatisch ergänzt` : ''}.`, 'success');
-                        if (priceLearned.length) {
-                            showToast(`Neuer Preis im Katalog gemerkt: ${[...new Set(priceLearned)].join(', ')}`, 'success');
-                        }
                         app.reloadProject(projectId);
+                        app._showProjectCatalogGaps(projectId, issues);
                     },
                     null,
                     { wide: true }
@@ -2746,13 +2711,28 @@
                 ['#roomLength', '#roomWidth', '#roomHeight'].forEach(s => modal.querySelector(s).addEventListener('input', updCalc));
                 updCalc();
 
-                // Material-Zeilen
+                // Material-Zeilen: Einheiten und Preis aktualisieren sich nur
+                // beim ausdrücklichen Wechsel des Artikels/der Einheit.
+                const roomSearch = modal.querySelector('#roomCatalogSearch');
                 const bindRow = (r) => {
+                    const select = r.querySelector('.pmr-mat'), unit = r.querySelector('.pmr-unit');
+                    const price = r.querySelector('.pmr-price');
+                    const refreshUnits = keep => {
+                        const m=materials.find(x=>String(x.id)===select.value);
+                        const old=unit.value;
+                        const allowed=[...new Set([...catalogUnitOptions(m), ...(keep&&old?[old]:[])])];
+                        unit.innerHTML=allowed.map(u=>`<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
+                        if(keep && old)unit.value=old;
+                        if(!keep)price.value=matUnitPrice(m,unit.value)||'';
+                    };
                     r.querySelector('.pmr-del').addEventListener('click', () => r.remove());
-                    r.querySelector('.pmr-mat').addEventListener('change', (e) => {
-                        r.querySelector('.pmr-unit').value = e.target.selectedOptions[0]?.dataset.unit || 'Stk';
-                    });
+                    select.addEventListener('change', () => refreshUnits(false));
+                    unit.addEventListener('change', () => {price.value=matUnitPrice(materials.find(x=>String(x.id)===select.value),unit.value)||'';});
+                    refreshUnits(true);
                 };
+                roomSearch?.addEventListener('input', () => {
+                    for(const select of modal.querySelectorAll('.pmr-mat')) select.innerHTML=matOptions(select.value,roomSearch.value);
+                });
                 modal.querySelectorAll('.pm-row').forEach(bindRow);
                 // ---------- Live-Automatik im Formular ----------
                 // Rohrlänge tippen -> Kommkabel/Kondensat/Kabelkanal/Stromkabel sofort
@@ -2790,7 +2770,7 @@
                         const kat = app._findKupferrohr(mats, opt.value);
                         if (kat) {
                             const pm = matUnitPrice(kat, 'm');
-                            opt.textContent = `${opt.value}  ✓ Lager${pm ? ' · ' + formatCurrency(pm) + '/m' : ''}`;
+                            opt.textContent = `${opt.value}  ✓ Materialstamm${pm ? ' · ' + formatCurrency(pm) + '/m' : ''}`;
                         }
                     });
                 }).catch(() => {});
@@ -2802,76 +2782,69 @@
                     div.innerHTML = pmRow();
                     const r = div.firstElementChild;
                     wrap.appendChild(r);
+                    r.querySelector('.pmr-mat').innerHTML=matOptions('',roomSearch?.value||'');
                     bindRow(r);
-                    r.querySelector('.pmr-unit').value = r.querySelector('.pmr-mat').selectedOptions[0]?.dataset.unit || 'Stk';
                 });
             },
 
-            // Material im Katalog sicherstellen (legt fehlende automatisch an)
-            // Sucht IMMER zuerst im eigenen Katalog (Stichwörter + Kategorie + Größe).
-            // Nur wenn wirklich nichts passt, wird ein Platzhalter angelegt.
+            // Match only the owned material list. Suggestions cannot create a
+            // placeholder, cross units, pick another size, or silently rank conflicts.
             async _ensureCatalogMaterial(name, size, category, unit, allMats = null) {
                 const all = allMats || await db.getAll('materials');
-                const norm = s => String(s || '').toLowerCase().replace(/[\s.,×x*"']/g, '');
-                const n = norm(name), sz = norm(size);
-
-                // Stichwörter je Materialtyp -> findet auch abweichende Schreibweisen
-                const KEYS = [
-                    { k: ['kommunikationskabel', 'kommkabel', 'steuerkabel', 'busleitung'], cat: ['Kabel', 'Elektromaterial'] },
-                    { k: ['stromkabel', 'zuleitung', 'nym', 'speisekabel'], cat: ['Kabel', 'Elektromaterial'] },
-                    { k: ['kondensatschlauch', 'kondensatleitung', 'ablaufschlauch'], cat: ['Kondensat', 'Kondensattechnik'] },
-                    { k: ['kondensatpumpe', 'hebepumpe'], cat: ['Kondensat', 'Kondensattechnik'] },
-                    { k: ['kabelkanalbogen', 'kanalbogen'], cat: ['Elektromaterial', 'Montagematerial'] },
-                    { k: ['kabelkanal', 'installationskanal', 'leitungskanal'], cat: ['Elektromaterial', 'Montagematerial'], not: ['bogen'] },
-                    { k: ['kupferrohr', 'curohr'], cat: ['Kupferrohr', 'Kupferrohre'] },
-                    { k: ['arbeitsleistung', 'montage', 'arbeitszeit'], cat: ['Arbeitszeit'] },
-                    { k: ['bigfoot', 'bodenkonsole'], cat: ['Befestigung', 'Montagematerial'] },
-                    { k: ['wandkonsole', 'wandhalter'], cat: ['Befestigung', 'Montagematerial'] },
-                    { k: ['schwingungsdämpfer', 'schwingungsdampfer', 'gummipuffer'], cat: ['Befestigung', 'Montagematerial'] }
-                ];
-                const entry = KEYS.find(e => e.k.some(k => n.includes(norm(k))));
-                const score = (m) => {
-                    const mn = norm(m.name), mc = m.category || '';
-                    let s = 0;
-                    if (entry) {
-                        if (!entry.k.some(k => mn.includes(norm(k)))) return -1;             // falscher Typ
-                        if (entry.not && entry.not.some(x => mn.includes(norm(x)))) return -1; // Ausschluss (z.B. Bogen)
-                        if (entry.cat.includes(mc) || mc === category) s += 3;
-                    } else {
-                        if (mn === n) s += 5; else if (mn.includes(n) || n.includes(mn)) s += 2; else return -1;
-                        if (mc === category) s += 2;
-                    }
-                    if (sz && norm(m.size) === sz) s += 4;                                    // exakte Größe (4x1,5)
-                    else if (sz && norm(m.size).includes(sz)) s += 2;
-                    if (Number(m.sellingPrice) > 0) s += 2;                                   // gepflegter Preis bevorzugt
-                    if (Number(m.stock) > 0) s += 1;                                          // auf Lager bevorzugt
-                    return s;
-                };
-                const ranked = all.map(m => ({ m, s: score(m) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s);
-                if (ranked.length) return ranked[0].m;
-
-                // Nichts Passendes im Katalog -> Platzhalter (klar gekennzeichnet)
-                const id = await db.add('materials', { name, size: size || '', category, unit, manufacturer: '', articleNumber: '', purchasePrice: 0, sellingPrice: 0, stock: 0, notes: 'Automatisch angelegt – Preis bitte ergänzen' });
-                return await db.get('materials', id);
-            },
-
-            // Automatische Raum-Materialvorschläge aus den Leitungsdaten (Rohrlänge 6 m ->
-            // 6 m Kupferrohr, 6 m Isolierung, 6 m Kondensatschlauch, 7 m Strom-/Komm.-Kabel, 6 m Kanal)
-            // Katalog-Kupferrohr zur Dimension finden (nutzt echte Artikel mit Bund-Meterpreis)
-            _findKupferrohr(allMats, dim) {
-                const d = String(dim).replace(/[^0-9/]/g, '');
-                if (!d) return null;
-                const cands = allMats.filter(m =>
-                    `${m.category || ''} ${m.name || ''}`.toLowerCase().includes('kupferrohr') &&
-                    `${m.size || ''} ${m.name || ''}`.includes(d));
-                cands.sort((a, b) => {
-                    const w = (m) => (`${m.size} ${m.name}`.includes('0.8') || `${m.size} ${m.name}`.includes('0,8') ? 2 : 0) + (Number(m.bundleLength) > 0 ? 1 : 0);
-                    return w(b) - w(a);
+                const n = catalogText(name), sizeKey = v => catalogText(v).replace(/\s/g,'').replace(/\./g,',');
+                const sz = sizeKey(size);
+                const kind = [
+                    [/^(?:kommunikationskabel|kommkabel|steuerkabel|busleitung)/, ['elektroinstallation','kabel','elektromaterial']],
+                    [/^(?:stromkabel|zuleitung|stromzuleitung|nym|speisekabel)/, ['elektroinstallation','kabel','elektromaterial']],
+                    [/^(?:kabelkanal|leitungskanal|installationskanal)(?!.*(?:bogen|formteil|endstück|winkel|ecke))/, ['kabelkanäle','elektromaterial']],
+                    [/^(?:kabelkanalbogen|kanalbogen)/, ['kabelkanäle','elektromaterial']],
+                    [/^(?:kondensatschlauch|pvc kondensatschlauch|kondensatleitung|ablaufschlauch)/, ['kondensat','kondensattechnik']]
+                ].find(([re]) => re.test(n));
+                // No generic channel / accessory suggestion without dimensions.
+                if (/^(kabelkanal|leitungskanal|installationskanal|kabelkanalbogen)$/.test(n) && !sz) return null;
+                if (/^(innen|außen)gerät/.test(n)) return null; // model must be explicitly specified or selected
+                const ownCategory = catalogText(category).split('/')[0];
+                const pool = all.filter(m => {
+                    const actualCategory = catalogText(m.category).split('/')[0];
+                    const mn = catalogText(m.name);
+                    if (!catalogUnitOptions(m).includes(unit) || !(matUnitPrice(m,unit)>0)) return false;
+                    if (!(actualCategory === ownCategory || kind?.[1].includes(actualCategory))) return false;
+                    if (!sz) return mn === n;
+                    const sizeInName = sizeKey(mn.match(/\d+\s*x\s*\d+(?:[.,]\d+)?|\b\d+\s*\/\s*\d+\b/)?.[0]);
+                    if (sizeKey(m.size)!==sz && sizeInName!==sz) return false;
+                    return kind ? kind[0].test(mn) : mn===n;
                 });
-                return cands[0] || null;
+                const groups = catalogGroups(pool);
+                return groups.length === 1 && !groups[0].conflict ? groups[0].main : null;
             },
 
-            async _applyRoomAutoMaterials(projectId, roomId, roomName, tech, manualMatIds = new Set()) {
+            _findKupferrohr(allMats, dim) {
+                const d = String(dim || '').match(/\d+\s*\/\s*\d+/)?.[0].replace(/\s/g,'');
+                if (!d) return null;
+                const cands = allMats.filter(m => {
+                    const n = catalogText(m.name);
+                    const dims = (catalogText(m.size)+' '+n).match(/\d+\s*\/\s*\d+/g) || [];
+                    return /^kupferrohr isoliert/.test(n) && catalogUnitOptions(m).includes('m') &&
+                        dims.some(x=>x.replace(/\s/g,'')===d) && matUnitPrice(m,'m')>0;
+                });
+                const groups = catalogGroups(cands);
+                return groups.length === 1 && !groups[0].conflict ? groups[0].main : null;
+            },
+
+            _showProjectCatalogGaps(projectId, issues) {
+                if (!issues.length) return;
+                const items = [...new Set(issues)];
+                const modal = showModal('Material manuell auswählen', `
+                    <p>Für diese Positionen gibt es keinen eindeutig passenden, bepreisten Artikel im Materialstamm. Es wurde kein Ersatzartikel angelegt:</p>
+                    <ul>${items.map(n=>`<li>${escapeHtml(n)}</li>`).join('')}</ul>
+                    <button class="btn btn-primary" type="button" id="catalogGapPick">Im Materialstamm suchen</button>`, null, null);
+                modal?.querySelector('#catalogGapPick')?.addEventListener('click', () => {
+                    modal.remove();
+                    this.openProjectMaterialModal(null,projectId);
+                });
+            },
+
+            async _applyRoomAutoMaterials(projectId, roomId, roomName, tech, manualMatIds = new Set(), issues = []) {
                 const num = v => (typeof v === 'number' && v > 0 ? v : 0);
                 const L = num(tech.pipeLength);
                 const allMats = await db.getAll('materials');
@@ -2895,20 +2868,19 @@
                     wanted.push({ name: 'Kondensatschlauch', size: '', qty: num(tech.condensateLine) || L, unit: 'm', category: 'Kondensat' });
                     wanted.push({ name: 'Stromkabel', size: tech.powerCable || '3x1,5', qty: num(tech.powerCableLength) || L, unit: 'm', category: 'Kabel' });
                     wanted.push({ name: 'Kommunikationskabel', size: tech.commCable || '4x1,5', qty: num(tech.commCableLength) || L, unit: 'm', category: 'Kabel' });
-                    wanted.push({ name: 'Kabelkanal', size: '', qty: num(tech.cableDuct) || L, unit: 'm', category: 'Elektromaterial' });
+                    wanted.push({ name: 'Kabelkanal', size: tech.cableDuctSize || '', qty: num(tech.cableDuct), unit: 'm', category: 'Kabelkanäle' });
                     wanted.push({ name: 'Arbeitsleistung Montage', size: '', qty: 1, unit: 'Stk', category: 'Arbeitszeit' });
                 }
                 if (tech.condensatePump === true) wanted.push({ name: 'Kondensatpumpe', size: '', qty: 1, unit: 'Stk', category: 'Kondensat' });
                 if (tech.devManufacturer) {
-                    // Innengerät: zuerst echtes Katalog-Gerät suchen (Modell/Hersteller), sonst generisch
-                    const model = String(tech.devModel || '').trim();
-                    const dev = allMats.find(m => model && `${m.name || ''}`.toLowerCase().includes(model.toLowerCase()))
-                        || allMats.find(m => (m.category === 'Innengeräte' || m.category === 'Klimageräte' || m.category === 'Klimaanlagen')
-                            && (m.manufacturer || '').toLowerCase() === String(tech.devManufacturer).toLowerCase()
-                            && num(tech.devCapacity) && parseFloat(String(m.size).replace(',', '.')) === num(tech.devCapacity));
+                    const model = catalogArticle(tech.devModel);
+                    const choices = catalogGroups(allMats.filter(m => model && catalogArticle(m.articleNumber)===model
+                        && catalogText(m.manufacturer)===catalogText(tech.devManufacturer)
+                        && /^Innengerät /.test(matBauart(m)) && catalogUnitOptions(m).includes('Stk')));
+                    const dev = choices.length===1 && !choices[0].conflict ? choices[0].main : null;
                     wanted.push(dev
-                        ? { mat: dev, qty: 1, unit: 'Stk' }
-                        : { name: `Innengerät ${tech.devManufacturer}`, size: model || (num(tech.devCapacity) ? `${tech.devCapacity} kW` : ''), qty: 1, unit: 'Stk', category: 'Klimaanlagen' });
+                        ? { mat:dev, qty:1, unit:'Stk', name:dev.name }
+                        : { name:`Innengerät ${tech.devManufacturer}`, size:tech.devModel || '', qty:1, unit:'Stk', category:'Klimageräte' });
                 }
                 if (tech.bigFoot === true) wanted.push({ name: 'Big Foot Konsole', size: '', qty: 1, unit: 'Set', category: 'Befestigung' });
                 if (tech.wallBracket === true) wanted.push({ name: 'Wandkonsole Außengerät', size: '', qty: 1, unit: 'Stk', category: 'Befestigung' });
@@ -2918,7 +2890,9 @@
                 const existing = ((await db.getByIndex('projectMaterials', 'projectId', projectId)) || []).filter(x => String(x.roomId) === String(roomId));
                 let added = 0, updated = 0;
                 for (const w of wanted) {
+                    if (!(w.qty>0)) continue;
                     const mat = w.mat || await this._ensureCatalogMaterial(w.name, w.size, w.category, w.unit, allMats);
+                    if (!mat || !(matUnitPrice(mat,w.unit)>0)) { issues.push([w.name,w.size].filter(Boolean).join(' · ')); continue; }
                     if (manualMatIds.has(String(mat.id))) continue;   // manuell erfasst -> nicht anfassen
                     const dup = existing.find(x => String(x.materialId) === String(mat.id) && (x.unit || 'Stk') === w.unit);
                     if (dup) {
@@ -3117,6 +3091,13 @@
             openFieldSettings() { app.navigate('fields'); },
 
             // ---------- Angebots-Flow ----------
+            async saveOfferDraft(draft) {
+                const r = recomputeOffer(draft);
+                return db.add('offers', { ...draft, subtotal:r.net, netAfterDiscount:r.netAfter,
+                    discountAmount:r.globalDiscount, vatAmount:r.vatAmount, totalPrice:r.total,
+                    status:draft.status || 'Angebot offen' });
+            },
+
             async createOfferFlow() {
                 const projects = await db.getAll('projects');
                 if (projects.length === 0) {
@@ -4100,13 +4081,13 @@
                         this.navigate('equipment');
                         setTimeout(() => this.openEquipment(anlageId), 200);
                     } else {
-                        this.navigate('dashboard');
+                        this.navigateFromAddress(true);
                     }
                 } catch (navErr) {
                     console.error('Seitenaufbau fehlgeschlagen:', navErr);
                 }
 
-                try { await repairLegacyIds(); } catch (e) { console.warn('ID-Reparatur fehlgeschlagen:', e); }
+                try { if (!KTM_SANDBOX) await repairLegacyIds(); } catch (e) { console.warn('ID-Reparatur fehlgeschlagen:', e); }
                 try { await loadCustomization(); } catch (e) { console.warn('Anpassungen konnten nicht geladen werden:', e); }
                 try {
                     const mats = await db.getAll('materials');
@@ -4172,10 +4153,20 @@
                     });
                 });
 
+                history.scrollRestoration = 'manual';
+                window.addEventListener('popstate', () => this.navigateFromAddress(true));
+                document.getElementById('ktmSearchToggle')?.addEventListener('click', () => {
+                    const topbar = document.getElementById('topbar');
+                    const showing = topbar.classList.toggle('ktm-search-open');
+                    document.getElementById('ktmSearchToggle').setAttribute('aria-expanded', String(showing));
+                    if (showing) document.getElementById('globalSearch').focus();
+                });
+                if (KTM_SANDBOX) document.getElementById('ktmTestBanner').hidden = false;
+
                 // Menü-Gruppen auf-/zuklappen
                 document.querySelectorAll('.nav-group-head').forEach(head => {
                     head.addEventListener('click', () => {
-                        head.closest('.nav-group')?.classList.toggle('open');
+                        head.setAttribute('aria-expanded', String(head.closest('.nav-group')?.classList.toggle('open')));
                     });
                 });
 
@@ -4203,29 +4194,106 @@
                 overlay?.classList.toggle('show', open);
             },
 
-            navigate(page, param = null) {
+            routeURL(page, param = null) {
+                const url = new URL(location.href);
+                url.searchParams.delete('anlage');
+                url.hash = '';
+                url.searchParams.set('seite', page);
+                if (param != null) url.searchParams.set('eintrag', String(param));
+                else url.searchParams.delete('eintrag');
+                return url;
+            },
+            navigateFromAddress(restore) {
+                const q = new URLSearchParams(location.search);
+                const page = Object.hasOwn(PAGE_TITLES, q.get('seite')) ? q.get('seite') : 'dashboard';
+                this.navigate(page, parseId(q.get('eintrag')), { history: false, restore });
+            },
+            async copyProjectLink(id) {
+                const url = this.routeURL('projects', id).href;
+                try { await navigator.clipboard.writeText(url); showToast('Projektlink kopiert. Öffnet sich nur mit Zugriff auf das Projekt.', 'success'); }
+                catch { window.prompt('Projektlink kopieren', url); }
+            },
+            openProjectDocuments(page, id) {
+                if (listFilters[page]) Object.keys(listFilters[page]).forEach(k => listFilters[page][k] = '');
+                this.navigate(page, id);
+            },
+            openDashboardTask(page, filter) {
+                if (page === 'offers') Object.assign(listFilters.offers, { q:'', status: filter === 'followup' ? 'followup' : '' });
+                if (page === 'invoices') Object.assign(listFilters.invoices, { q:'', status: filter === 'overdue' ? 'Überfällig' : '' });
+                this.navigate(page);
+            },
+            async markOfferSent(id) {
+                const offer = await db.get('offers', id);
+                if (!offer || ![undefined, null, '', 'Angebot offen', 'Angebot gesendet'].includes(offer.status)) return;
+                const modal = showModal('Versand erfassen', `<p>Nur einen tatsächlich erfolgten Versand erfassen. Es wird nichts verschickt.</p><label>Versanddatum <input id="ktmSentDate" type="date" value="${toLocalDateString(new Date())}"></label>`, async overlay => {
+                    const date = overlay.querySelector('#ktmSentDate').value;
+                    if (!date || date > toLocalDateString(new Date())) { showToast('Bitte ein gültiges Datum eingeben.', 'error'); return; }
+                    await db.put('offers', { ...offer, status: 'Angebot gesendet', sentAt: new Date(date + 'T12:00:00').toISOString() });
+                    overlay.remove();
+                    this.navigate('offers', this.currentProjectId);
+                });
+                return modal;
+            },
+            catalogTabs(active) {
+                const tabs = { materials:'Material und Bilder', katalogpreisCheck:'Listenpreise', preiskontrolle:'Rabatte', ekUebersicht:'Einkauf', katalogDuplikate:'Dubletten', katalogReferenz:'Blätterkatalog', katalogUpload:'Eigene Seiten' };
+                return `<nav class="ktm-catalog-tabs" aria-label="Katalogpflege">${Object.entries(tabs).map(([k,v]) => `<button class="btn btn-sm ${active === k ? 'btn-primary' : 'btn-outline'}" ${active === k ? 'aria-current="page"' : ''} onclick="app.navigate('${k}')">${v}</button>`).join('')}</nav>`;
+            },
+            navigate(page, param = null, opts = {}) {
+                const before = this._routeKey;
+                this._routeScroll ||= new Map();
+                const routeKey = JSON.stringify([page, param]);
+                if (before && before !== routeKey && contentArea) this._routeScroll.set(before, contentArea.scrollTop);
+                if (opts.history !== false && (!before || before !== routeKey)) history.pushState(null, '', this.routeURL(page, param));
+                this._routeKey = routeKey;
+                const seq = this._routeSeq = (this._routeSeq || 0) + 1;
+                this._pageObserver?.disconnect();
+                if (contentArea) contentArea.scrollTop = 0;
                 this.currentPage = page;
                 this.currentProjectId = param;
 
                 document.querySelectorAll('.nav-item[data-page]').forEach(item => {
                     item.classList.remove('active');
+                    item.removeAttribute('aria-current');
                     if (item.dataset.page === page) {
                         item.classList.add('active');
+                        item.setAttribute('aria-current', 'page');
                         // Falls die aktive Seite in einer Gruppe liegt, Gruppe aufklappen
                         const grp = item.closest('.nav-group');
-                        if (grp) grp.classList.add('open');
+                        if (grp) { grp.classList.add('open'); grp.querySelector('.nav-group-head')?.setAttribute('aria-expanded', 'true'); }
                     }
                 });
 
                 document.getElementById('sidebar')?.classList.remove('open');
                 document.getElementById('sidebarOverlay')?.classList.remove('show');
                 setPageTitle(page);
+                document.getElementById('topbar')?.classList.remove('ktm-search-open');
+                document.getElementById('ktmSearchToggle')?.setAttribute('aria-expanded', 'false');
+                const search = document.getElementById('globalSearch');
+                if (search) search.value = '';
                 updateBottomNav(page);
 
                 // Kurzer Lade-Platzhalter (Skeleton), damit keine leere Fläche blinkt
                 const skeletonKind = { dashboard: 'cards', customers: 'list', projects: 'list', materials: 'list', offers: 'list', invoices: 'list', orders: 'list', finanzuebersicht: 'cards', schnellangebot: 'list', katalogDuplikate: 'list', preiskontrolle: 'list', katalogpreisCheck: 'list', angebotDuplikate: 'list', ekUebersicht: 'list', equipment: 'cards', maintenance: 'list', kaelte: 'list' }[page];
                 if (skeletonKind && typeof showLoadingSkeleton === 'function') showLoadingSkeleton(skeletonKind);
 
+                const cat = ['katalog','katalogpflege','materials','katalogDuplikate','preiskontrolle','katalogpreisCheck','ekUebersicht','katalogReferenz','katalogUpload'].includes(page);
+                const backToProject = ['offers','invoices','orders'].includes(page) && param != null;
+                const calcForProject = page === 'calc' && param != null;
+                if (cat || backToProject || calcForProject || opts.restore) {
+                    const decorate = () => {
+                        if (this._routeSeq !== seq) return;
+                        if (cat && !contentArea.querySelector('.ktm-catalog-tabs')) contentArea.insertAdjacentHTML('afterbegin', this.catalogTabs(page === 'katalog' || page === 'katalogpflege' ? 'materials' : page));
+                        if (backToProject && !contentArea.querySelector('.ktm-docs-back')) contentArea.insertAdjacentHTML('afterbegin', `<p class="ktm-docs-back"><button class="btn btn-sm btn-outline" onclick="app.navigate('projects', ${idJS(param)})">Zum Projekt</button> <button class="btn btn-sm btn-outline" onclick="app.navigate('${page}')">Alle anzeigen</button></p>`);
+                        if (calcForProject && !contentArea.querySelector('.ktm-docs-back')) contentArea.insertAdjacentHTML('afterbegin', `<p class="ktm-docs-back">Berechnung für das gewählte Projekt <button class="btn btn-sm btn-outline" onclick="app.navigate('projects', ${idJS(param)})">Zum Projekt</button></p>`);
+                        if (opts.restore && this._routeScroll.has(routeKey)) {
+                            const top = this._routeScroll.get(routeKey);
+                            contentArea.scrollTop = top;
+                            if (page === 'projects' && param != null) window.__ktmKeepScroll = top;
+                        }
+                    };
+                    this._pageObserver = new MutationObserver(records => { if (records.some(r => r.target === contentArea && r.removedNodes.length)) decorate(); });
+                    this._pageObserver.observe(contentArea, { childList: true });
+                }
                 switch (page) {
                     case 'dashboard': renderDashboard(); break;
                     case 'calc': renderCalc(); break;
@@ -4237,7 +4305,10 @@
                     case 'orders': renderOrders(); break;
                     case 'equipment': renderEquipment(this.currentProjectId); break;
                     case 'maintenance': renderMaintenance(); break;
-                    case 'katalog': this.renderKatalog(param); break;
+                    case 'katalog':
+                    case 'katalogpflege': renderMaterials(); break;
+                    case 'katalogReferenz': this.renderKatalog(param); break;
+                    case 'katalogUpload': this.renderKatalogUpload(param); break;
                     case 'kaelte': renderKaelte(param); break;
                     case 'invoices': renderInvoices(); break;
                     case 'finanzuebersicht': renderFinanceOverview(); break;
@@ -4708,6 +4779,16 @@
             },
 
             // Legt je nach Wahl Projektmaterial + Angebot an, oder nur das Projektmaterial.
+            async saveCalculationToOpenProject(result) {
+                if (this.currentPage !== 'calc' || this.currentProjectId == null) return false;
+                const p = await db.get('projects', this.currentProjectId);
+                if (!p) { showToast('Das Zielprojekt ist nicht mehr verfügbar.', 'error'); return true; }
+                if (!await showConfirm(`Ausgewählte Positionen zu „${escapeHtml(p.title || 'Projekt')}“ hinzufügen? Vorhandene Räume und Materialien werden nicht überschrieben.`, {title:'Bestehendes Projekt',okText:'Hinzufügen'})) return true;
+                showToast(await this._positionenAnlegen(p.id, result), 'success');
+                this.navigate('projects', p.id);
+                return true;
+            },
+
             async _positionenAnlegen(projId, r, roomId = null) {
                 const total = r.positions.reduce((a, p) => a + p.price * p.quantity, 0);
                 const teile = [];
@@ -4716,16 +4797,16 @@
                     teile.push(`${n} Materialpositionen im Projekt`);
                 }
                 if (r.toOffer) {
-                    const offerNum = `A-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+                    const offerNum = await getNextAutoNumber();
+                    const project = await db.get('projects', projId);
                     const gd = Number(r.globalDisc) || 0;
                     const offer = {
-                        offerNumber: offerNum, projectId: projId, status: 'Angebot offen',
+                        offerNumber: offerNum, projectId: projId, customerId: project?.customerId ?? null, status: 'Angebot offen',
                         positions: r.positions, totalPrice: total, vatEnabled: true, vatRate: 0.20,
                         discountEnabled: gd > 0, discountRate: gd / 100, createdAt: new Date().toISOString()
                     };
                     // Summen zentral rechnen lassen (Positionsrabatt, Gesamtrabatt, MwSt je Kategorie)
-                    if (typeof recomputeOffer === 'function') Object.assign(offer, recomputeOffer(offer));
-                    await db.add('offers', offer);
+                    await this.saveOfferDraft(offer);
                     teile.push(`Angebot ${offerNum}${gd > 0 ? ` (−${gd} %)` : ''}`);
                 }
                 return `Angelegt: ${teile.join(' · ')}.`;
@@ -4792,6 +4873,16 @@
                 return neu;
             },
 
+            _calcPreviewMaterial(mats, name, category, unit) {
+                const exact = mats.filter(m => normalizeArtName(m.name) === normalizeArtName(name) &&
+                    (!category || m.category === category) && matNetto(m) > 0 &&
+                    (m.unit === unit || (unit === 'm' && ['Rolle','Bund','Stange'].includes(m.unit) && Number(m.bundleLength) > 0)));
+                if (exact.length === 1) return exact[0];
+                // Kein willkürlicher Ersatz, kein geschätzter Lieferantenpreis und
+                // keine Änderung der Materialdaten nur durch Öffnen der Vorschau.
+                return { name, category: category || 'Zubehör', unit, sellingPrice: 0 };
+            },
+
             // Vorschau der Stueckliste: jede Position einzeln, Preis aenderbar.
             // Geaenderte Preise werden als neuer Standard gemerkt - bei Katalog-
             // artikeln direkt am Material, sonst als gespeicherter Richtwert.
@@ -4801,7 +4892,7 @@
                         <input type="checkbox" class="sl-take" data-take="${i}" checked title="Position übernehmen">
                         <div class="sl-name">
                             <div class="sl-title">${escapeHtml(p.name)}</div>
-                            <div class="sl-meta">${p.notes ? escapeHtml(p.notes) + '<br>' : ''}${
+                            <div class="sl-meta">${p.articleNumber ? 'Art.-Nr. ' + escapeHtml(p.articleNumber) + ' · ' : ''}${p.notes ? escapeHtml(p.notes) + '<br>' : ''}${
                                 p.listenpreisGeschuetzt ? '🔒 Listenpreis'
                                 : (typeof isLaborPos === 'function' && isLaborPos(p)) ? '<span style="color:var(--warning);">⏱️ Arbeitsleistung – ohne USt-Aufschlag und ohne Rabatt</span>'
                                 : p.rates ? '<span style="color:var(--success);">rechnet immer mit</span>'
@@ -4853,10 +4944,11 @@
                         <span><input type="number" id="slGlobalDisc" value="0" step="1" min="0" max="100"> %</span></label></div>
                     <div class="sl-total sl-total--final"><span>Summe inkl. USt.</span><strong id="slTotal">–</strong></div>
                     <label style="display:flex;gap:9px;align-items:flex-start;font-size:13px;margin-top:12px;">
-                        <input type="checkbox" id="slRemember" checked style="margin-top:3px;">
+                        <input type="checkbox" id="slRemember" style="margin-top:3px;">
                         <span>Geänderte Preise als Standard merken<br>
                         <span style="color:var(--text-muted);font-size:12px;">Gilt für Material, Richtwerte und Arbeitszeit – Meter- und Gerätepreise der Montage werden dabei direkt neu gesetzt. <strong>Klimageräte sind ausgenommen:</strong> deren Listenpreis bleibt unverändert, deine Änderung gilt nur für dieses Angebot.</span></span>
                     </label>
+                    ${meta.requireCompatibility ? '<label class="ae-check"><input type="checkbox" id="slCompatibility"> Gerätekombination und Leitungslängen anhand der Herstellerdaten geprüft.</label>' : ''}
                     <div class="form-group" style="margin-top:12px;">
                         <label>Was soll angelegt werden?</label>
                         <label style="display:flex;gap:9px;align-items:flex-start;font-size:13px;margin-top:4px;">
@@ -4883,6 +4975,19 @@
                             discount: parseFloat(ov.querySelector(`[data-disc="${i}"]`)?.value) || 0,
                             _take: ov.querySelector(`[data-take="${i}"]`)?.checked !== false
                         }));
+                        if (meta.requireCompatibility && !ov.querySelector('#slCompatibility')?.checked) {
+                            showToast('Bitte Gerätekombination und Leitungslängen zuerst anhand der Herstellerdaten prüfen.', 'error');
+                            return;
+                        }
+                        const selected = out.filter(p => p._take && p.quantity > 0);
+                        if (!selected.length || (!ov.querySelector('#slToProject')?.checked && !ov.querySelector('#slToOffer')?.checked)) {
+                            showToast('Bitte Positionen und ein Ziel zur Übernahme auswählen.', 'error');
+                            return;
+                        }
+                        if (selected.some(p => !(p.price > 0))) {
+                            showToast('Mindestens eine gewählte Position hat keinen Preis. Bitte Preis ergänzen oder die Position abwählen.', 'error');
+                            return;
+                        }
                         // Montagesaetze immer sichern - dann rechnet die Pauschale beim
                         // naechsten Angebot mit den neuen Saetzen weiter.
                         for (let i = 0; i < positions.length; i++) {
@@ -4891,14 +4996,14 @@
                             if (!row) continue;
                             for (const [k, key] of [['base','montageBase'],['perDev','montagePerDevice'],['perM','montagePerMeter']]) {
                                 const v = parseFloat(row.querySelector(`[data-rate="${k}"]`)?.value);
-                                if (v >= 0 && v !== positions[i].rates[k]) await setSetting(key, String(v));
+                                if (ov.querySelector('#slRemember')?.checked && out[i]._take && v >= 0 && v !== positions[i].rates[k]) await setSetting(key, String(v));
                             }
                             delete out[i].rates;
                         }
                         if (ov.querySelector('#slRemember')?.checked) {
                             let n = 0, geschuetzt = 0;
                             for (let i = 0; i < out.length; i++) {
-                                if (Math.abs(out[i].price - positions[i].price) < 0.005) continue;
+                                if (!out[i]._take || Math.abs(out[i].price - positions[i].price) < 0.005) continue;
                                 // Klimageraete: geaenderter Preis gilt nur fuer dieses Angebot.
                                 // Der Listenpreis kommt aus der Herstellerpreisliste und wird
                                 // ueber den Haendlerrabatt gerechnet - den darf ein einzelnes
@@ -4912,10 +5017,10 @@
                                     // out[i].price ist ein Endpreis inkl. 20 % -> zurueck auf netto
                                     if (m) {
                                         let neu = Number(out[i].price) || 0;
-                                        neu = (typeof matNetto === 'function') ? matNetto({ sellingPrice: neu }) : neu / 1.2;
+                                        neu = (typeof matNetto === 'function') ? matNetto({ sellingPrice: neu, priceIncludesVat: true }) : neu / 1.2;
                                         const bl = Number(m.bundleLength) || 0;
-                                        if (['Rolle','Bund','Stange'].includes(m.unit || '') && bl > 0) neu = neu * bl;
-                                        await db.put('materials', { ...m, sellingPrice: Math.round(neu * 100) / 100 }); n++;
+                                        if (out[i].unit === 'm' && ['Rolle','Bund','Stange'].includes(m.unit || '') && bl > 0) neu *= bl;
+                                        await db.put('materials', { ...m, sellingPrice: Math.round(neu * 100) / 100, priceIncludesVat: false }); n++;
                                     }
                                 } else {
                                     await setSetting(this._posKey(out[i].name), String(out[i].price)); n++;
@@ -5060,49 +5165,20 @@
             // ===== Regelbasierte Materialliste im Schnellrechner (ohne KI, offline) =====
             async calcAiMaterials() {
                 const box = document.getElementById('calcAiBox');
-                if (!box) return;
-                box.innerHTML = '<div class="calc-ai-loading">Stelle Materialliste zusammen…</div>';
+                this._lastMaterialList = null;
+                if (box) box.innerHTML = '<div class="calc-ai-loading">Stelle Materialliste zusammen…</div>';
 
                 try {
                     const res = await calcCompute();
                     const mats = await db.getAll('materials');
 
-                    // Katalog-Suche: findet den günstigsten passenden Artikel per Stichwörtern
-                    const kwOf = v => parseFloat(String(v || '').replace(',', '.')) || 0;
-                    const findCat = (keywords, category, dim) => {
-                        const kws = keywords.map(k => k.toLowerCase());
-                        let pool = mats.filter(m => {
-                            if (Number(m.sellingPrice) <= 0) return false;
-                            const hay = ((m.name || '') + ' ' + (m.category || '') + ' ' + (m.notes || '')).toLowerCase();
-                            if (category && m.category !== category) {
-                                // Kategorie ist optional – wenn gesetzt, bevorzugen wir sie, erlauben aber Stichwort-Treffer
-                            }
-                            return kws.some(k => hay.includes(k));
-                        });
-                        if (category) {
-                            const inCat = pool.filter(m => m.category === category);
-                            if (inCat.length) pool = inCat;
-                        }
-                        // Bei Rohren zaehlt die Dimension: 1/4 und 3/8 duerfen nicht
-                        // gegeneinander getauscht werden. Zoll-Zeichen normalisieren.
-                        if (dim) {
-                            const norm = v => String(v || '').replace(/[\u2033"']/g, '').trim();
-                            const exact = pool.filter(m => norm(m.size) === norm(dim));
-                            if (!exact.length) return null;
-                            pool = exact;
-                        }
-                        if (!pool.length) return null;
-                        // günstigsten nehmen (gepflegte Preise)
-                        return pool.sort((a, b) => Number(a.sellingPrice) - Number(b.sellingPrice))[0];
-                    };
-
+                    if (!res.complete) return null;
                     const rooms = res.rooms.length || 1;
-                    const dist = Number(CALC_STATE.distance) || 5;      // Leitungslänge je Raum (m)
+                    const dist = Math.max(0, Number(CALC_STATE.distance) || 0);
                     const totalPipe = dist * rooms;
-                    const duct = Number(CALC_STATE.ductLength) || 0;    // Kabelkanal (m)
-                    const breaks = Number(CALC_STATE.breakthrough) || rooms; // Wanddurchbrüche
+                    const duct = Math.max(0, Number(CALC_STATE.ductLength) || 0);
 
-                    // Standard-Stückliste einer Split-Montage (Richtwerte, wenn Katalog-Preis fehlt)
+                    // Standard-Stückliste; ohne Katalogtreffer bleibt der Preis offen
                     // Jedes Split-Geraet braucht ZWEI Leitungen: Fluessig und Gas, mit
                     // unterschiedlichem Durchmesser. Die Zuordnung folgt den
                     // Rohrleitungsanschluessen aus den Herstellerkatalogen.
@@ -5117,42 +5193,35 @@
                             else dims.push({ dim, qty: dist });
                         }
                     }
-                    if (!dims.length) { dims.push({ dim: '1/4', qty: totalPipe }, { dim: '3/8', qty: totalPipe }); }
 
                     const spec = [
                         ...dims.map(d => ({
-                            key: ['kupferrohr ' + d.dim, 'kupferrohr'], cat: 'Kupfer & Rohrsysteme',
+                            cat: 'Kupfer & Rohrsysteme',
                             dim: d.dim, label: `Kupferrohr isoliert ${d.dim}"`,
-                            qty: d.qty, unit: 'm', fallback: d.dim === '1/4' ? 7.1 : d.dim === '3/8' ? 8.6 : 11.5
+                            qty: d.qty, unit: 'm'
                         })),
-                        { key: ['kommunikationskabel', 'steuerkabel', 'kommkabel', 'ölflex', '4x0,75', '4x1,5'], cat: null, label: 'Kommunikationskabel', qty: totalPipe, unit: 'm', fallback: 2.2 },
-                        { key: ['kondensat', 'ablaufschlauch', 'kondensatschlauch'], cat: null, label: 'Kondensatschlauch', qty: totalPipe, unit: 'm', fallback: 1.8 },
-                        { key: ['stromkabel', 'netzkabel', 'nym', '3x1,5', '3x2,5'], cat: null, label: 'Stromzuleitung', qty: dist, unit: 'm', fallback: 2.5 },
-                        { key: ['kabelkanal', 'brüstungskanal'], cat: null, label: 'Kabelkanal', qty: duct || totalPipe, unit: 'm', fallback: 9 },
-                        { key: ['konsole', 'wandkonsole', 'wandhalter', 'halterung'], cat: null, label: 'Wandkonsole Außengerät', qty: res.outdoor ? 1 : 0, unit: 'Set', fallback: 38 },
-                        { key: ['dübel', 'schellen', 'kleinmaterial', 'montagematerial'], cat: null, label: 'Kleinmaterial (Dübel, Schellen, Dichtband)', qty: 1, unit: 'Pauschal', fallback: 45 }
+                        { cat: 'Elektroinstallation', label: 'Kommunikationskabel', qty: totalPipe, unit: 'm'},
+                        { cat: 'Kondensat', label: 'Kondensatschlauch', qty: totalPipe, unit: 'm'},
+                        { cat: 'Elektroinstallation', label: 'Stromzuleitung', qty: dist, unit: 'm'},
+                        { cat: 'Kabelkanäle', label: 'Kabelkanal', qty: duct, unit: 'm'},
+                        { cat: 'Befestigung & Montage', label: CALC_STATE.outdoor === 'wand' ? 'Wandkonsole Außengerät' : 'Halterung Außengerät prüfen', qty: 1, unit: 'Set'},
+                        { cat: 'Befestigung & Montage', label: 'Kleinmaterial (Dübel, Schellen, Dichtband)', qty: 1, unit: 'Pauschal'}
                     ];
 
                     const positions = [];
                     for (const s of spec) {
                         if (s.qty <= 0) continue;
-                        let hit = findCat(s.key, s.cat, s.dim);
-                        if (!hit) {
-                            // Gemerkter Richtwert schlaegt den fest verdrahteten Fallback -
-                            // beides landet als STARTPREIS in ensureCatalogMaterial, danach
-                            // zaehlt nur noch der am Material gepflegte Preis.
-                            const saved = Number(await getSetting(this._posKey(s.label), ''));
-                            hit = await this.ensureCatalogMaterial({
-                                name: s.label, category: s.cat, unit: s.unit,
-                                price: saved > 0 ? saved : s.fallback
-                            });
-                        }
+                        const norm = x => String(x || '').replace(/[″"']/g, '').trim();
+                        const pipes = s.dim ? mats.filter(m => m.category === s.cat && norm(m.size) === s.dim &&
+                            /kupferrohr/i.test(m.name || '') && matNetto(m) > 0 &&
+                            (m.unit === 'm' || (['Rolle','Bund','Stange'].includes(m.unit) && Number(m.bundleLength) > 0))) : [];
+                        const hit = pipes.length === 1 ? pipes[0] : this._calcPreviewMaterial(mats, s.label, s.cat, s.unit);
                         positions.push({
                             name: hit.name,
                             menge: Math.round(s.qty * 10) / 10,
-                            einheit: hit.unit || s.unit,
+                            einheit: s.unit,
                             preis: matUnitPrice(hit, s.unit),
-                            ausKatalog: true,
+                            ausKatalog: hit.id != null,
                             materialId: hit.id,
                             manufacturer: hit.manufacturer || '',
                             articleNumber: hit.articleNumber || '',
@@ -5169,28 +5238,29 @@
                             ...(res.outdoor ? [res.outdoor] : [])
                         ]
                     };
-                    box.innerHTML = `
+                    if (box) box.innerHTML = `
                         <div class="calc-ai-head">🧰 Materialliste (circa)</div>
                         <div class="calc-lines">
                             ${positions.map(p => `<div class="calc-line">
-                                <span class="calc-line-label">${escapeHtml(p.name)} · ${p.menge} ${escapeHtml(p.einheit)}${p.ausKatalog ? '' : ' <span class="calc-ai-est">Richtwert</span>'}</span>
-                                <span class="calc-line-price">${formatCurrency(p.preis * p.menge)}</span>
+                                <span class="calc-line-label">${escapeHtml(p.name)} · ${p.menge} ${escapeHtml(p.einheit)}${p.ausKatalog ? '' : ' <span class="calc-ai-est">Preis fehlt</span>'}</span>
+                                <span class="calc-line-price">${p.preis > 0 ? formatCurrency(p.preis * p.menge) : 'Preis fehlt'}</span>
                             </div>`).join('')}
-                            <div class="calc-line calc-line-sum"><span class="calc-line-label">Material gesamt (circa)</span><span class="calc-line-price">${formatCurrency(sum)}</span></div>
+                            <div class="calc-line calc-line-sum"><span class="calc-line-label">Summe bepreister Materialpositionen</span><span class="calc-line-price">${formatCurrency(sum)}</span></div>
                         </div>
                         <button class="btn btn-outline btn-sm" style="margin-top:10px;" onclick="app.copyMaterialList()">📋 Materialliste kopieren</button>
-                        <div class="calc-ai-note">Positionen mit „Richtwert" sind (noch) nicht in deinem Katalog – lege sie dort an, dann wird automatisch dein echter Preis verwendet. Mengen aus Leitungslänge (${dist} m) × ${rooms} Raum${rooms !== 1 ? '(e)' : ''}.</div>
+                        <div class="calc-ai-note">Positionen ohne eindeutigen Katalogpreis bleiben offen. Bitte Artikel und Preise vor der Übernahme prüfen. Mengen aus Leitungslänge (${dist} m) × ${rooms} Raum${rooms !== 1 ? '(e)' : ''}.</div>
                     `;
+                    return this._lastMaterialList;
                 } catch (e) {
-                    box.innerHTML = `<div class="calc-ai-err">⚠️ Materialliste konnte nicht erstellt werden (${escapeHtml(String(e.message || e))}).</div>`;
+                    if (box) box.innerHTML = `<div class="calc-ai-err">⚠️ Materialliste konnte nicht erstellt werden (${escapeHtml(String(e.message || e))}).</div>`;
                 }
             },
 
             copyMaterialList() {
                 const data = this._lastMaterialList;
                 if (!data || !data.positions.length) { showToast('Keine Materialliste vorhanden.', 'error'); return; }
-                const lines = data.positions.map(p => `${p.name} · ${p.menge} ${p.einheit} · ${formatCurrency(p.preis * p.menge)}`);
-                lines.push(`Material gesamt (circa): ${formatCurrency(data.sum)}`);
+                const lines = data.positions.map(p => `${p.name} · ${p.menge} ${p.einheit} · ${p.preis > 0 ? formatCurrency(p.preis * p.menge) : 'Preis fehlt'}`);
+                lines.push(`Summe bepreister Materialpositionen: ${formatCurrency(data.sum)}`);
                 const text = 'Materialliste:\n' + lines.join('\n');
                 const done = () => showToast('Materialliste kopiert – zum Einfügen ins Angebot bereit.', 'success');
                 if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -5448,7 +5518,7 @@
                 }
                 e.target.value = '';
                 showToast('Katalogseiten hinzugefügt.', 'success');
-                this.renderKatalog();
+                this.renderKatalogUpload();
             },
 
             _katalogAskBrand() {
@@ -5533,7 +5603,7 @@
                 if (!ok) return;
                 await db.deleteLocalOnly('catalogPages', parseId(pageId));
                 showToast('Seite gelöscht.', 'info');
-                this.renderKatalog();
+                this.renderKatalogUpload();
             },
 
             async katalogExportPdf() {
@@ -5590,9 +5660,8 @@
                     && normS(m.size) === dim && Number(m.sellingPrice) > 0);
 
                 const pos = [];
-                // Endpreis inkl. 20% aus dem Material - materialId ist jetzt IMMER gesetzt
-                // (ensureCatalogMaterial legt bei Bedarf ein neues Material an statt eine
-                // Position ohne Katalog-Referenz zu erzeugen - siehe Problem 2).
+                // Vorschau ohne Katalog-Schreibzugriff. Nicht belegte Positionen
+                // sind offen; der Preis muss bestätigt oder die Position abgewählt werden.
                 const dd0 = (typeof getDealerDiscounts === 'function') ? await getDealerDiscounts() : {};
                 const mk = (m, qty, unit) => {
                     // EK-SNAPSHOT: aktuellen Einkaufspreis aus dem Materialstamm mitnehmen.
@@ -5600,11 +5669,13 @@
                     // bleibt dort fest, auch wenn der Materialstamm spaeter geaendert wird.
                     const r = (typeof ekPerSalesUnit === 'function') ? ekPerSalesUnit(m, dd0) : { known: false };
                     return {
-                        materialId: m.id, name: m.name,
+                        materialId: m.id ?? null, name: m.name,
                         manufacturer: m.manufacturer || '', articleNumber: m.articleNumber || '',
                         category: m.category || '', bauart: matBauart(m) || '',
                         unit, quantity: Math.round(qty * 10) / 10,
                         price: matUnitPrice(m, unit),
+                        notes: m.id ? '' : 'Richtwert – kein bestätigter Katalogartikel',
+                        listenpreisGeschuetzt: /^(?:Innen|Außen)gerät/.test(matBauart(m)),
                         priceIncludesVat: true, discount: 0,
                         ...(r.known ? { purchasePriceNet: Math.round(r.ek * 100) / 100 } : {})
                     };
@@ -5623,10 +5694,7 @@
                     [d.fluessig, d.gas].forEach(dim => { dims[dim] = (dims[dim] || 0) + (Number(r.len) || 0); });
                 });
                 for (const [dim, meter] of Object.entries(dims)) {
-                    const m = rohrMat(dim) || await this.ensureCatalogMaterial({
-                        name: `Kupferrohr isoliert ${dim}"`, category: 'Kupfer & Rohrsysteme', unit: 'm',
-                        price: dim === '1/4' ? 8.52 : dim === '3/8' ? 10.32 : 13.8
-                    });
+                    const m = rohrMat(dim) || this._calcPreviewMaterial(mats, `Kupferrohr isoliert ${dim}"`, 'Kupfer & Rohrsysteme', 'm');
                     pos.push(mk(m, meter, 'm'));
                 }
 
@@ -5635,27 +5703,29 @@
                 // (['kommunikationskabel','steuerleitung']) konnte faelschlich ein ganz
                 // anderes Kabelprodukt treffen und dessen Marke/Artikelnummer anzeigen.
                 const L = M.totalLen;
-                const zeile = async (name, category, fallback) => {
-                    const m = await this.ensureCatalogMaterial({ name, category, unit: 'm', price: fallback });
+                const zeile = (name, category) => {
+                    const m = this._calcPreviewMaterial(mats, name, category, 'm');
                     pos.push(mk(m, L, 'm'));
                 };
-                await zeile('Kommunikationskabel', 'Elektroinstallation', 2.82);
-                await zeile('Stromzuleitung', 'Elektroinstallation', 3.48);
-                await zeile('Kondensatschlauch', 'Kondensat', 3.24);
-                await zeile('Kabelkanal', 'Kabelkanäle', 12);
-                const kons = await this.ensureCatalogMaterial({ name: 'Wandkonsole / Standfuß Außengerät', category: 'Befestigung & Montage', unit: 'Set', price: 51.6 });
+                zeile('Kommunikationskabel', 'Elektroinstallation');
+                zeile('Stromzuleitung', 'Elektroinstallation');
+                zeile('Kondensatschlauch', 'Kondensat');
+                zeile('Kabelkanal', 'Kabelkanäle');
+                const kons = this._calcPreviewMaterial(mats, 'Wandkonsole / Standfuß Außengerät', 'Befestigung & Montage', 'Set');
                 pos.push(mk(kons, 1, 'Set'));
-                const klein = await this.ensureCatalogMaterial({ name: 'Kleinmaterial', category: 'Befestigung & Montage', unit: 'Psch', price: 54 });
+                const klein = this._calcPreviewMaterial(mats, 'Kleinmaterial', 'Befestigung & Montage', 'Psch');
                 pos.push(mk(klein, 1, 'Psch'));
 
                 pos.push(...await this._montagePositionen(M.units, L));
 
                 const r = await this.openStuecklisteVorschau(pos.filter(p => p.quantity > 0), {
                     modalTitel: 'Positionen prüfen',
-                    titel: `${M.units}-fach Multi-Split · ${M.sumKw} kW · ${L} m Leitung gesamt`
+                    titel: `${M.units}-fach Multi-Split · ${M.sumKw} kW · ${L} m Leitung gesamt`,
+                    requireCompatibility: true
                 });
                 if (!r) return;
 
+                if (await this.saveCalculationToOpenProject(r)) return;
                 const pId = await db.add('projects', {
                     // 'title' ist Pflichtfeld in Supabase - mit 'name' schlaegt die Sync fehl
                     title: `Multi-Split ${M.units}-fach · ${M.sumKw} kW`,
@@ -5696,7 +5766,7 @@
                         const v = parseFloat(ov.querySelector('#qpPrice').value);
                         if (!(v >= 0)) { showToast('Bitte einen gültigen Preis eingeben.', 'error'); return; }
                         const ekRaw = ov.querySelector('#qpEk').value.trim();
-                        await db.put('materials', { ...m, sellingPrice: Math.round(v * 100) / 100,
+                        await db.put('materials', { ...m, sellingPrice: Math.round(v * 100) / 100, priceIncludesVat: false,
                             purchasePrice: ekRaw === '' ? 0 : (parseFloat(ekRaw) || 0) });
                         ov.remove();
                         showToast(`Preis für „${m.name}" gespeichert.`, 'success');
@@ -5706,7 +5776,7 @@
                 const info = overlay.querySelector('#qpInfo');
                 const upd = () => {
                     const v = parseFloat(inp.value) || 0;
-                    const brutto = m.priceIncludesVat ? v : v * (1 + MAT_VAT);
+                    const brutto = matBrutto({ sellingPrice: v });
                     info.innerHTML = `Endpreis für den Kunden: <strong>${formatCurrency(brutto)}</strong>`
                         + (isPack ? ` · <strong>${formatCurrency(brutto / bl)}</strong> je Meter` : '');
                 };
@@ -5890,8 +5960,11 @@
                 const t = (window.__preisCheckTreffer || [])[idx];
                 if (!t) return;
                 const mat = await db.get('materials', t.m.id);
-                if (!mat) return;
-                await db.put('materials', { ...mat, sellingPrice: t.soll });
+                if (!mat || Math.abs(matNetto(mat) - t.ist) > 0.005) {
+                    showToast('Der Preis wurde inzwischen geändert. Bitte neu prüfen.', 'info');
+                    return app.navigate('katalogpreisCheck');
+                }
+                await db.put('materials', { ...mat, sellingPrice: t.soll, priceIncludesVat: false });
                 showToast(`„${mat.name}“: ${formatCurrency(t.ist)} → ${formatCurrency(t.soll)} korrigiert.`, 'success');
                 app.navigate('katalogpreisCheck');
             },
@@ -5901,29 +5974,19 @@
             // entsprechen (dort greift sonst nie ein Haendlerrabatt).
             async repairAllCatalogPrices() {
                 const preise = window.__preisCheckTreffer || [];
-                const eks = window.__ekCheckTreffer || [];
-                if (!preise.length && !eks.length) { showToast('Nichts zu reparieren.', 'info'); return; }
+                if (!preise.length) { showToast('Keine Listenpreise zu korrigieren.', 'info'); return; }
                 const ok = await showConfirm(
-                    `<strong>${preise.length}</strong> Listenpreis(e) auf den Herstellerkatalog zurücksetzen und ` +
-                    `<strong>${eks.length}</strong> fest eingetragene Einkaufspreis(e) entfernen?<br><br>` +
-                    `Danach gilt überall der Katalogpreis und dein hinterlegter Händlerrabatt.`,
-                    { title: 'Alles reparieren', okText: 'Jetzt reparieren' });
+                    `<strong>${preise.length}</strong> Listenpreis(e) auf die hinterlegte Katalogreferenz setzen? Einkaufspreise und Angebote bleiben unverändert.`,
+                    { title: 'Listenpreise korrigieren', okText: 'Jetzt korrigieren' });
                 if (!ok) return;
-
-                let nP = 0, nE = 0;
+                let count = 0;
                 for (const t of preise) {
                     const mat = await db.get('materials', t.m.id);
-                    if (!mat) continue;
-                    await db.put('materials', { ...mat, sellingPrice: t.soll });
-                    nP++;
+                    if (!mat || Math.abs(matNetto(mat) - t.ist) > 0.005) continue;
+                    await db.put('materials', { ...mat, sellingPrice: t.soll, priceIncludesVat: false });
+                    count++;
                 }
-                for (const m of eks) {
-                    const mat = await db.get('materials', m.id);
-                    if (!mat) continue;
-                    await db.put('materials', { ...mat, purchasePrice: 0 });
-                    nE++;
-                }
-                showToast(`Repariert: ${nP} Listenpreis(e), ${nE} Einkaufspreis(e) entfernt.`, 'success');
+                showToast(`${count} Listenpreis(e) korrigiert.`, 'success');
                 app.navigate('katalogpreisCheck');
             },
 
@@ -6320,8 +6383,11 @@
                     }
                 }
 
-                let customerId = S.customerId || null;
-                let kundenName = S.kundeFrei.trim();
+                const targetId = app.currentPage === 'schnellangebot' ? app.currentProjectId : null;
+                const target = targetId != null ? await db.get('projects', targetId) : null;
+                if (targetId != null && !target?.customerId) { showToast('Zuerst einen Kunden im Zielprojekt zuordnen.', 'info'); return; }
+                let customerId = target?.customerId || parseId(S.customerId);
+                let kundenName = target ? '' : S.kundeFrei.trim();
                 if (!customerId && kundenName) {
                     const teile = kundenName.split(' ');
                     customerId = await db.add('customers', {
@@ -6333,7 +6399,7 @@
                 if (!customerId) { showToast('Bitte einen Kunden wählen oder einen Namen eintippen.', 'error'); return; }
 
                 const cust = await db.get('customers', customerId);
-                const projektId = await db.add('projects', {
+                const projektId = target?.id ?? await db.add('projects', {
                     title: S.titel || 'Angebot',
                     customerId, status: 'Angebot offen', source: 'Schnell-Angebot',
                     createdAt: new Date().toISOString()
@@ -6370,11 +6436,12 @@
                     subtotal: R.net, netAfterDiscount: R.netAfter,
                     discountAmount: R.globalDiscount, vatAmount: R.vatAmount, totalPrice: R.total
                 });
-                const offerId = await db.add('offers', entwurf);
+                const offerId = await this.saveOfferDraft(entwurf);
 
                 showToast(`Angebot ${entwurf.offerNumber} für ${cust ? `${cust.firstName || ''} ${cust.lastName || ''}`.trim() : 'Kunde'} erstellt – ${formatCurrency(R.total)}.`, 'success');
-                await saEntwurfVerwerfen();   // Entwurf ist verbraucht
-                app.navigate('offers');
+                await saEntwurfVerwerfen();
+                app.navigate('offers', target?.id ?? null);
+                await app.openOfferEdit(offerId);
             },
 
             // ===== Bauart bei vorhandenen Materialien nachtragen =====
@@ -6788,7 +6855,7 @@
                             </select>
                         </div>
                         <div class="form-row">
-                            <div class="form-group"><label>Listenpreis / Verkaufspreis (€)</label><input type="number" id="matSellingPrice" step="0.01" value="${mat?.sellingPrice || 0}"><div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">Der Preis, den der Kunde zahlt. Der Einkaufspreis wird daraus per Rabatt berechnet.</div></div>
+                            <div class="form-group"><label>Listenpreis / Verkaufspreis (€)</label><input type="number" id="matSellingPrice" step="0.01" value="${mat?.sellingPrice || 0}"><div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">Standard: Nettolistenpreis. Der Kundenpreis inkl. USt. wird angezeigt; den Händler-EK getrennt pflegen.</div></div>
                             <div class="form-group"><label>Händlerrabatt (%) – Rabatt auf den Listenpreis, nicht der EK-Anteil</label><input type="number" id="matDiscount" step="1" min="0" max="100" value="${mat?.dealerDiscount != null ? mat.dealerDiscount : ''}" placeholder="auto"></div>
                         </div>
                         <label class="mat-vat-toggle">
@@ -6836,6 +6903,22 @@
                             image: images[0] || '',
                         };
                         if (!data.name) { showToast('Artikelname ist erforderlich.', 'error'); return; }
+                        if (!id && data.articleNumber) {
+                            const existing = (await db.getAll('materials')).find(m =>
+                                catalogText(m.manufacturer)===catalogText(data.manufacturer) &&
+                                catalogArticle(m.articleNumber)===catalogArticle(data.articleNumber) &&
+                                catalogText(m.unit||'Stk')===catalogText(data.unit||'Stk') &&
+                                catalogPackLength(m)===catalogPackLength(data) &&
+                                catalogText(matBauart(m))===catalogText(matBauart(data)));
+                            if (existing) {
+                                const go = await showConfirm(
+                                    `Diesen Artikel gibt es bereits: <strong>${escapeHtml(catalogDescription(existing))}</strong>. Es wurde kein zweiter Eintrag angelegt.`,
+                                    {title:'Artikel bereits vorhanden',okText:'Bestehenden öffnen',cancelText:'Weiter bearbeiten',danger:false});
+                                if (go) { overlay.remove(); await this.openMaterialModal(existing.id,opts.skipNavigate ? {skipNavigate:true,onSaved:opts.onSaved} : {}); }
+                                return;
+                            }
+                        }
+
 
                         // Sicherung gegen doppelte USt: Katalogpreise sind IMMER
                         // Listenpreis netto (ausser priceIncludesVat ist bewusst gesetzt).
@@ -6855,38 +6938,14 @@
                             }
                         }
                         let savedId = id;
-                        // WICHTIG: offer.positions[].category ist eine SNAPSHOT-Kopie vom
-                        // Moment des Hinzufuegens - nicht live mit dem Material verknuepft.
-                        // Aendert man hier die Kategorie (z.B. von 'Arbeitsleistung' auf
-                        // 'Zubehör'), bleibt jede bereits erstellte Angebotsposition sonst
-                        // fuer immer auf der alten Kategorie stehen: 'Einkaufspreis fehlt'
-                        // verschwindet dann nie, egal was man am Material aendert.
-                        // Deshalb bei Kategoriewechsel alle bestehenden Positionen nachziehen.
-                        const kategorieAlt = mat?.category || '';
-                        const kategorieNeu = data.category;
+                        // Ordnerwechsel betrifft nur den Materialstamm.
+                        // Alte Angebotspositionen behalten ihre Kategorie und Steuerbasis.
                         if (id) {
                             data.id = id;
                             data.createdAt = mat.createdAt;
                             await db.put('materials', data);
                         } else {
                             savedId = await db.add('materials', data);
-                        }
-                        if (id && kategorieNeu !== kategorieAlt) {
-                            const alleAngebote = await db.getAll('offers');
-                            let betroffeneAngebote = 0, betroffenePositionen = 0;
-                            for (const o of alleAngebote) {
-                                let geaendert = false;
-                                for (const p of (o.positions || [])) {
-                                    if (String(p.materialId) === String(id) && p.category !== kategorieNeu) {
-                                        p.category = kategorieNeu;
-                                        geaendert = true; betroffenePositionen++;
-                                    }
-                                }
-                                if (geaendert) { await db.put('offers', o); betroffeneAngebote++; }
-                            }
-                            if (betroffenePositionen > 0) {
-                                showToast(`Kategorie aktualisiert – ${betroffenePositionen} Position${betroffenePositionen > 1 ? 'en' : ''} in ${betroffeneAngebote} Angebot${betroffeneAngebote > 1 ? 'en' : ''} angepasst.`, 'success');
-                            }
                         }
                         overlay.remove();
                         showToast(id ? 'Material aktualisiert.' : 'Material angelegt.', 'success');
@@ -7368,7 +7427,7 @@
                 createdAt: new Date().toISOString(),
             };
 
-            await db.add('offers', offerData);
+            await this.saveOfferDraft(offerData);
             project.status = 'Angebot offen';
             await db.put('projects', project);
 
@@ -7579,7 +7638,7 @@
                 if (!pos.materialId) return;   // freie Position ohne Material – nichts zu speichern
                 const m = materials.find(mm => String(mm.id) === String(pos.materialId));
                 if (!m) return;
-                const oldPrice = Number(m.sellingPrice) || 0;   // gespeichert ist immer netto
+                const oldPrice = matNetto(m);
                 // WICHTIG: materials.sellingPrice ist IMMER netto. Das Eingabefeld zeigt aber
                 // den Endpreis (brutto, priceIncludesVat) - ohne diese Umrechnung wurde der
                 // Bruttowert direkt ins Netto-Feld geschrieben und bei jeder erneuten
@@ -7602,7 +7661,7 @@
                 const choice = await showPriceSaveDialog(m.name, oldPrice, newPriceBrutto);
                 if (choice === 'permanent') {
                     m.sellingPrice = newPrice;
-                    await db.put('materials', { ...m, sellingPrice: newPrice });
+                    await db.put('materials', { ...m, sellingPrice: newPrice, priceIncludesVat: false });
                     showToast(`Preis für „${m.name}" dauerhaft gespeichert (netto ${formatCurrency(newPrice)}).`, 'success');
                 }
                 // bei 'once' bleibt der Preis nur in diesem Angebot (schon in selected gesetzt)
@@ -7926,9 +7985,9 @@
             async exportMaterialsExcel() {
                 if (typeof XLSX === 'undefined') { showToast('Excel-Bibliothek nicht verfügbar.', 'error'); return; }
                 const materials = await db.getAll('materials');
-                const wsData = [['Artikelname', 'Hersteller', 'Artikelnummer', 'Kategorie', 'Einheit', 'Einkaufspreis', 'Verkaufspreis', 'Notizen']];
+                const wsData = [['Artikelname', 'Hersteller', 'Artikelnummer', 'Kategorie', 'Einheit', 'Einkaufspreis', 'Verkaufspreis', 'Notizen', 'VK enthält USt.', 'Gebindelänge (m)', 'Größe']];
                 for (const m of materials) {
-                    wsData.push([m.name, m.manufacturer, m.articleNumber, m.category, m.unit, m.purchasePrice, m.sellingPrice, m.notes]);
+                    wsData.push([m.name, m.manufacturer, m.articleNumber, m.category, m.unit, m.purchasePrice, m.sellingPrice, m.notes, m.priceIncludesVat === true, m.bundleLength || null, m.size || '']);
                 }
                 const ws = XLSX.utils.aoa_to_sheet(wsData);
                 const wb = XLSX.utils.book_new();
@@ -7938,44 +7997,30 @@
             },
 
             async importMaterialsExcel() {
+                if (typeof XLSX === 'undefined') { showToast('Excel-Bibliothek nicht verfügbar.', 'error'); return; }
                 const input = document.createElement('input');
                 input.type = 'file';
                 input.accept = '.xlsx,.xls';
                 input.onchange = async (e) => {
                     const file = e.target.files[0];
                     if (!file) return;
-                    const data = await file.arrayBuffer();
-                    const wb = XLSX.read(data);
-                    const sheetName = wb.SheetNames.find(n => /material/i.test(n)) || wb.SheetNames[0];
-                    const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1 });
-
-                    const existing = await db.getAll('materials');
-                    const existingNames = new Set(existing.map(m => m.name));
-                    let imported = 0, skipped = 0;
-
-                    for (let i = 1; i < rows.length; i++) {
-                        let name, manufacturer, articleNumber, category, unit, purchasePrice, sellingPrice, notes;
-                        name = rows[i][0]; manufacturer = rows[i][1]; articleNumber = rows[i][2]; category = rows[i][3]; unit = rows[i][4]; purchasePrice = rows[i][5]; sellingPrice = rows[i][6]; notes = rows[i][7];
-
-                        if (name) {
-                            if (existingNames.has(name.toString())) { skipped++; continue; }
-                            await db.add('materials', {
-                                name: String(name),
-                                manufacturer: String(manufacturer || ''),
-                                articleNumber: String(articleNumber || ''),
-                                category: String(category || ''),
-                                unit: String(unit || 'Stk'),
-                                purchasePrice: parseFloat(purchasePrice) || 0,
-                                sellingPrice: parseFloat(sellingPrice) || 0,
-                                notes: String(notes || ''),
-                                createdAt: new Date().toISOString(),
-                            });
-                            existingNames.add(String(name));
-                            imported++;
-                        }
-                    }
-                    showToast(`${imported} Artikel importiert${skipped ? `, ${skipped} übersprungen` : ''}`, 'success');
-                    this.navigate('materials');
+                    try {
+                        const wb = XLSX.read(await file.arrayBuffer());
+                        const sheet = wb.Sheets[wb.SheetNames.find(n => /material/i.test(n)) || wb.SheetNames[0]];
+                        const rows = XLSX.utils.sheet_to_json(sheet, {header: 1});
+                        const preview = previewMaterialImport(rows, await db.getAll('materials'));
+                        const body = `<p>${preview.add.length} neue Artikel, ${preview.same} bereits vorhanden. Bestehende Artikel und Preise werden nicht geändert.</p>
+                            ${preview.issues.length ? `<p><strong>${preview.issues.length} Zeilen werden übersprungen:</strong></p><ul>${preview.issues.slice(0,20).map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>` : ''}
+                            ${preview.add.length ? `<p>Vorschau: ${preview.add.slice(0,8).map(m => escapeHtml(`${m.name} (${m.unit})`)).join(' · ')}</p>` : ''}`;
+                        showModal('Materialimport prüfen', body, preview.add.length ? async overlay => {
+                            const current = previewMaterialImport(rows, await db.getAll('materials'));
+                            if (JSON.stringify(preview.add) !== JSON.stringify(current.add)) { showToast('Katalog hat sich geändert. Bitte Import neu öffnen.', 'info'); return; }
+                            await db.addMaterialsBatch(current.add);
+                            overlay.remove();
+                            showToast(`${current.add.length} Artikel importiert.`, 'success');
+                            this.navigate('materials');
+                        } : null, null, { okText: preview.add.length ? 'Neue Artikel importieren' : null });
+                    } catch (err) { showToast(err.message || 'Excel konnte nicht eingelesen werden.', 'error'); }
                 };
                 input.click();
             },
@@ -8017,11 +8062,11 @@
             },
 
             async importAllExcel() {
+                if (!['localhost','127.0.0.1'].includes(location.hostname)) { showToast('Komplett-Import nur in der Testkopie verfügbar.', 'info'); return; }
                 const input = document.createElement('input');
                 input.type = 'file';
                 input.accept = '.xlsx,.xls';
                 input.onchange = async (e) => {
-                    if (!confirm('Achtung: Alle vorhandenen Daten werden überschrieben! Fortfahren?')) return;
                     const file = e.target.files[0];
                     if (!file) return;
                     const data = await file.arrayBuffer();
@@ -8042,10 +8087,13 @@
                             importData.materials.push({ name, manufacturer, articleNumber, category, unit, purchasePrice: parseFloat(purchasePrice)||0, sellingPrice: parseFloat(sellingPrice)||0, createdAt: new Date().toISOString() });
                         }
                     }
-                    await db.clear('customers');
-                    await db.clear('materials');
-                    for (const c of importData.customers) await db.add('customers', c);
-                    for (const m of importData.materials) await db.add('materials', m);
+                    if (!wb.SheetNames.includes('Kunden') || !wb.SheetNames.includes('Materialien')) {
+                        showToast('Die Excel-Datei muss Kunden und Materialien enthalten.', 'error'); return;
+                    }
+                    if (!await showConfirm(`Nur Testkopie: ${importData.customers.length} Kunden und ${importData.materials.length} Materialien ersetzen?`)) return;
+                    await this.createBackup();
+                    for (const rows of Object.values(importData)) for (const row of rows) row.id = generateUUID();
+                    await db.importAllData(importData);
                     showToast('Daten importiert.', 'success');
                     this.navigate('dashboard');
                 };
@@ -8065,22 +8113,31 @@
             },
 
             async restoreBackup() {
+                if (!['localhost', '127.0.0.1'].includes(location.hostname)) {
+                    showModal('Backup getrennt wiederherstellen',
+                        '<p>Öffne dafür die lokal gestartete Testversion. So kann weder die Live-Datenbank noch die Cloud überschrieben werden.</p>', null, null, {okText:null});
+                    return;
+                }
                 const input = document.createElement('input');
                 input.type = 'file';
                 input.accept = '.json';
                 input.onchange = async (e) => {
-                    if (!confirm('Achtung: Alle vorhandenen Daten werden überschrieben! Fortfahren?')) return;
                     const file = e.target.files[0];
                     if (!file) return;
                     try {
                         const text = await file.text();
                         const data = JSON.parse(text);
+                        const counts = db.inspectBackup(data);
+                        const labels = {customers:'Kunden', projects:'Projekte', rooms:'Räume', images:'Bilder', materials:'Material', offers:'Angebote', orders:'Bestellungen', projectMaterials:'Projektmaterial', invoices:'Rechnungen', settings:'Einstellungen', events:'Termine', equipment:'Anlagen', refrigerantLog:'Kältemittelbuch', maintenance:'Wartung', catalogPages:'Katalogseiten'};
+                        const changes = Object.entries(counts).map(([k,v]) => `${labels[k]}: ${v}`).join(', ');
+                        if (!await showConfirm(`Diese Bereiche werden in der Testkopie ersetzt: ${escapeHtml(changes)}. Fehlende Bereiche bleiben unverändert. Vorher wird eine Sicherung heruntergeladen.`, {title:'Backup-Vorschau', okText:'Testkopie wiederherstellen'})) return;
+                        await this.createBackup();
                         await db.importAllData(data);
                         showToast('Backup wiederhergestellt.', 'success');
                         this.navigate('dashboard');
                     } catch (err) {
                         console.error('Backup-Wiederherstellung fehlgeschlagen:', err);
-                        showToast('Ungültige Backup-Datei.', 'error');
+                        showToast(err.message || 'Wiederherstellung fehlgeschlagen.', 'error');
                     }
                 };
                 input.click();
@@ -8229,6 +8286,7 @@
             },
 
             async resetAllData() {
+                if (!KTM_SANDBOX) { showToast('Gesamtlöschung nur in der isolierten Testkopie verfügbar.', 'info'); return; }
                 if (!confirm('ALLE DATEN UNWIDERRUFLICH LÖSCHEN? Dies kann nicht rückgängig gemacht werden!')) return;
                 if (!confirm('Wirklich ALLES löschen?')) return;
                 const stores = ['customers', 'projects', 'rooms', 'images', 'materials', 'offers', 'orders', 'projectMaterials', 'invoices', 'events', 'settings'];
@@ -8288,7 +8346,7 @@
             if (typeof showToast === 'function') showToast(`Fehler: ${String(e.error.message || e.error).slice(0, 140)}`, 'error');
         });
 
-        if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+        if (!KTM_SANDBOX && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
             window.addEventListener('load', () => {
                 navigator.serviceWorker.register('sw.js').catch((err) => {
                     console.warn('Service Worker konnte nicht registriert werden:', err);

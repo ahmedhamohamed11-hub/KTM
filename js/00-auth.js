@@ -16,7 +16,7 @@
     // Eigener Auth-Client (die App nutzt später denselben, siehe window.__ktmAuth)
     let authClient = null;
     try {
-        if (window.supabase && typeof window.supabase.createClient === 'function') {
+        if (false) { // Disable authentication for this isolated preview branch.
             authClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
                 auth: { persistSession: true, autoRefreshToken: true, storageKey: 'ktm-auth' }
             });

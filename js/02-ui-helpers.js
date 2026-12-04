@@ -2,7 +2,7 @@
 
         const PAGE_TITLES = {
             dashboard: 'Dashboard', customers: 'Kunden', projects: 'Projekte',
-            calendar: 'Kalender', materials: 'Materialien', offers: 'Angebote',
+            calendar: 'Kalender', materials: 'Materialkatalog', katalogpflege: 'Katalogpflege', katalogReferenz: 'Katalogreferenz', katalogUpload: 'Eigene Katalogseiten', offers: 'Angebote',
             orders: 'Bestellungen', invoices: 'Rechnungen', finanzuebersicht: 'Finanzen – Übersicht', schnellangebot: 'Schnell-Angebot', katalogDuplikate: 'Katalog-Dubletten', preiskontrolle: 'Preis-/Rabattkontrolle', katalogpreisCheck: 'Katalogpreise prüfen', angebotDuplikate: 'Doppelte Angebote', ekUebersicht: 'EK-Übersicht', settings: 'Einstellungen', backup: 'Backup', fields: 'Felder & Kategorien',
             calc: 'Schnellrechner', equipment: 'Anlagen', maintenance: 'Wartung', katalog: 'Katalog', kaelte: 'Kälteanlagen-Auslegung'
         };
@@ -48,6 +48,7 @@
         // Lokale Filterzustände der Listenseiten
         const listFilters = {
             customers: { q: '' },
+            projects: { q: '', stage: '' },
             materials: { q: '' },
             offers: { q: '', status: '', ek: '' },
             orders: { q: '', status: '' },
@@ -106,6 +107,11 @@
                     .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))
                     .slice(0, 10);
 
+                const monthDates = Object.keys(eventsByDate).filter(d => d.startsWith(`${year}-${String(month + 1).padStart(2, '0')}-`)).sort();
+                const agenda = `<div class="ktm-calendar-agenda" aria-label="Termine als Tagesliste">
+                    ${monthDates.map(date => `<section><h3>${formatDate(date)}</h3>
+                    ${eventsByDate[date].map(ev => `<button class="btn btn-outline" onclick="app.openEventModal(${idJS(ev.id)})">${escapeHtml(ev.time || 'Ganztags')} · ${escapeHtml(ev.title)}</button>`).join('')}</section>`).join('') || '<p>Keine Termine in diesem Monat.</p>'}
+                </div>`;
                 const upcomingHtml = upcoming.length === 0
                     ? '<div class="cal-side-empty">Keine Termine geplant.</div>'
                     : upcoming.map(ev => {
@@ -137,6 +143,7 @@
                         <div class="toolbar-spacer"></div>
                         <button class="btn btn-primary" onclick="app.openEventModal()">${icon('plus')} Termin</button>
                     </div>
+                    ${agenda}
                     <div class="cal-layout">
                         <div class="calendar-grid">
                             ${weekdays.map(w => `<div class="calendar-weekday">${w}</div>`).join('')}

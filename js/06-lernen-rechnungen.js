@@ -46,29 +46,56 @@
         // ============================================================
         const INVOICE_STATUSES = ['Offen', 'Teilbezahlt', 'Bezahlt', 'Überfällig', 'Storniert'];
 
-        function invoicePaid(inv) { return (inv.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0); }
-        function invoiceOpen(inv) { return Math.max(0, (Number(inv.totalPrice) || 0) - invoicePaid(inv)); }
+        const invoiceMoney = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+        function invoicePaid(inv) { return invoiceMoney((inv.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0)); }
+        function invoiceOpen(inv) { return Math.max(0, invoiceMoney((Number(inv.totalPrice) || 0) - invoicePaid(inv))); }
+        function invoiceIsOverdue(inv, today = toLocalDateString(new Date())) {
+            return inv.status !== 'Storniert' && invoiceOpen(inv) > 0 && !!inv.dueDate && inv.dueDate < today;
+        }
         function invoiceStatus(inv) {
             if (inv.status === 'Storniert') return 'Storniert';
-            const paid = invoicePaid(inv);
-            const total = Number(inv.totalPrice) || 0;
-            if (total > 0 && paid >= total - 0.005) return 'Bezahlt';
-            if (paid > 0) return 'Teilbezahlt';
-            if (inv.dueDate && inv.dueDate < toLocalDateString(new Date())) return 'Überfällig';
-            return 'Offen';
+            if (invoiceOpen(inv) === 0) return 'Bezahlt';
+            if (invoicePaid(inv) > 0) return 'Teilbezahlt';
+            return invoiceIsOverdue(inv) ? 'Überfällig' : 'Offen';
         }
         function invoiceStatusClass(s) {
             return { 'Offen': 'status-offen', 'Teilbezahlt': 'status-aktiv', 'Bezahlt': 'status-fertig', 'Überfällig': 'status-danger', 'Storniert': 'status-danger' }[s] || 'status-offen';
         }
-        async function nextInvoiceNumber() {
-            const year = new Date().getFullYear();
-            const invoices = await db.getAll('invoices');
-            let max = 0;
-            for (const inv of invoices) {
-                const m = String(inv.invoiceNumber || '').match(new RegExp(`^R-${year}-(\\d+)$`));
-                if (m) max = Math.max(max, parseInt(m[1], 10));
-            }
-            return `R-${year}-${String(max + 1).padStart(4, '0')}`;
+        async function updateProjectInvoiceStatus(projectId) {
+            if (!projectId) return;
+            const p = await db.get('projects', projectId);
+            if (!p || ['Archiviert', 'Archiv'].includes(p.status)) return;
+            const rows = (await db.getAll('invoices')).filter(i => String(i.projectId) === String(projectId) && i.status !== 'Storniert');
+            if (!rows.length) return;
+            const status = rows.every(i => invoiceOpen(i) === 0) ? 'Bezahlt' : 'Rechnung erstellt';
+            if (p.status !== status) await db.put('projects', { ...p, status });
+        }
+        function makeInvoiceSnapshot(offer, project, customer, company) {
+            const r = recomputeOffer(offer);
+            const agreed = offer.agreedPrice != null && offer.agreedPrice !== '';
+            const grossWanted = agreed ? invoiceMoney(offer.agreedPrice) : invoiceMoney(r.total);
+            if (!r.positions.length || !Number.isFinite(grossWanted) || grossWanted < 0 || (grossWanted > 0 && r.total <= 0))
+                throw new Error('Das Angebot braucht Positionen und einen gültigen Rechnungsbetrag.');
+            const scale = r.total > 0 ? grossWanted / r.total : 1;
+            const lines = r.positions.map(p => {
+                const rate = posVatRate(p, offer), quantity = Number(p.quantity);
+                const isDevice = ['Klimaanlagen','Klimageräte','Klimageraete','Innengeräte','Innengeraete','Außengeräte','Aussengeraete','Multisplit-Systeme'].includes((p.category || '').trim());
+                const eligible = r.discountScope === 'alles' || (!isLaborPos(p) && (r.discountScope !== 'geraete' || isDevice));
+                const originalUnit = Number(p.price) / (p.priceIncludesVat ? 1 + rate : 1);
+                const unitPrice = originalUnit * (1 - (Number(p.discount) || 0) / 100) * (r.discountEnabled && eligible ? 1 - r.rate : 1) * scale;
+                if (!Number.isFinite(unitPrice) || !Number.isFinite(quantity) || quantity <= 0) throw new Error('Position mit ungültiger Menge oder ungültigem Preis.');
+                return { name: p.name || p.description || 'Position', unit: p.unit || 'Stk', quantity, rate, unitPrice, net: invoiceMoney(unitPrice * quantity) };
+            });
+            const subtotal = invoiceMoney(lines.reduce((sum, p) => sum + p.net, 0));
+            const bands = [...new Set(lines.map(p => p.rate))].map(rate => {
+                const net = invoiceMoney(lines.filter(p => p.rate === rate).reduce((sum, p) => sum + p.net, 0));
+                return { rate, net, vat: invoiceMoney(net * rate) };
+            });
+            const vatAmount = invoiceMoney(bands.reduce((sum, band) => sum + band.vat, 0));
+            const rounding = invoiceMoney(grossWanted - subtotal - vatAmount);
+            const contact = customer ? Object.fromEntries(['firstName','lastName','company','street','houseNumber','zip','city'].map(k => [k, customer[k] || ''])) : null;
+            return { version: 1, lines, bands, subtotal, vatAmount, totalPrice: grossWanted, rounding, customer: contact,
+                company: { ...company }, projectTitle: project?.title || '', offerNumber: offer.offerNumber || '' };
         }
         // IBAN aus den Bank-Einstellungen ziehen (für EPC-QR)
         function extractIban(bankText) {
@@ -284,8 +311,8 @@
                 const preisFalsch = [], ekFalsch = [];
                 for (const m of materials) {
                     const ref = findRef(m);
-                    if (ref && Math.abs(Number(ref.sellingPrice) - (Number(m.sellingPrice) || 0)) > 0.5) {
-                        preisFalsch.push({ m, soll: Number(ref.sellingPrice), ist: Number(m.sellingPrice) || 0 });
+                    if (ref && Math.abs(matNetto(ref) - matNetto(m)) > 0.005) {
+                        preisFalsch.push({ m, soll: matNetto(ref), ist: matNetto(m) });
                     }
                     // Fest eingetragener EK in Hoehe des Listenpreises = 0 % Rabatt.
                     // Das entstand durch einen alten Bug, der das EK-Feld automatisch
@@ -294,7 +321,7 @@
                     // EK = Preis voellig normal und darf nicht als Fehler gemeldet werden.
                     const istArbeit = (typeof isLaborPos === 'function') ? isLaborPos(m) : /arbeit|montage|lohn|stunde/i.test(m.category || '');
                     const ek = Number(m.purchasePrice) || 0;
-                    const lp = Number(m.sellingPrice) || 0;
+                    const lp = matNetto(m);
                     if (!istArbeit && ek > 0 && lp > 0 && Math.abs(ek - lp) < 0.5) ekFalsch.push(m);
                 }
                 window.__preisCheckTreffer = preisFalsch;
@@ -305,27 +332,26 @@
                     <div class="fo-wrap">
                         ${gesamt ? `
                         <div class="dup-group" style="border-color:var(--accent);">
-                            <div class="dup-group-name">Alles auf einmal reparieren</div>
+                            <div class="dup-group-name">Listenpreise mit Referenz abgleichen</div>
                             <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px;line-height:1.5;">
-                                Setzt alle abweichenden Listenpreise auf den Herstellerkatalog zurück
-                                und entfernt fest eingetragene Einkaufspreise, die genau dem Listenpreis
-                                entsprechen (dort greift sonst kein Händlerrabatt).
+                                Abgleich mit der in der App hinterlegten Referenz, nicht mit einer live abgefragten Lieferantenliste.
+                                Feste Einkaufspreise werden nur zur Prüfung angezeigt und nicht automatisch gelöscht.
                             </div>
-                            <button type="button" class="btn btn-primary" style="width:100%;" onclick="app.repairAllCatalogPrices()">
-                                ${preisFalsch.length} Preis${preisFalsch.length === 1 ? '' : 'e'} und ${ekFalsch.length} Einkaufspreis${ekFalsch.length === 1 ? '' : 'e'} korrigieren
+                            <button type="button" class="btn btn-primary" style="width:100%;" ${preisFalsch.length ? '' : 'disabled'} onclick="app.repairAllCatalogPrices()">
+                                ${preisFalsch.length} Listenpreis${preisFalsch.length === 1 ? '' : 'e'} korrigieren
                             </button>
                         </div>` : '<div class="fo-hint"><strong>Alles in Ordnung – keine Abweichungen gefunden.</strong></div>'}
 
                         ${preisFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Listenpreise, die vom Herstellerkatalog abweichen:</strong></div>` : ''}
                         ${preisFalsch.map((t, i) => {
                             const f = t.soll > 0 ? t.ist / t.soll : 0;
-                            const hinweis = Math.abs(f - 1.2) < 0.01 ? ' · einmal verdoppelt (× 1,20)'
-                                : Math.abs(f - 1.44) < 0.01 ? ' · zweimal verdoppelt (× 1,44)'
-                                : Math.abs(f - 1.728) < 0.01 ? ' · dreimal verdoppelt (× 1,73)' : '';
+                            const hinweis = Math.abs(f - 1.2) < 0.01 ? ' · 20 % höher (× 1,20)'
+                                : Math.abs(f - 1.44) < 0.01 ? ' · 44 % höher (× 1,44)'
+                                : Math.abs(f - 1.728) < 0.01 ? ' · rund 73 % höher (× 1,73)' : '';
                             return `<div class="dup-group">
                                 <div class="dup-group-name">${escapeHtml(t.m.name)}</div>
                                 <div class="dup-item"><label><span>Gespeichert${hinweis}</span></label><strong style="color:var(--danger);">${formatCurrency(t.ist)}</strong></div>
-                                <div class="dup-item"><label><span>Katalog (korrekt)</span></label><strong style="color:var(--success);">${formatCurrency(t.soll)}</strong></div>
+                                <div class="dup-item"><label><span>Hinterlegte Katalogreferenz (netto)</span></label><strong style="color:var(--success);">${formatCurrency(t.soll)}</strong></div>
                                 <div class="dup-actions"><button type="button" class="btn btn-sm" onclick="app.fixMaterialPriceFromCatalog(${i})">Nur diesen korrigieren</button></div>
                             </div>`;
                         }).join('')}
@@ -625,6 +651,7 @@
             (async () => {
                 await saEntwurfLaden();
                 const customers = await db.getAll('customers');
+                const project = app.currentProjectId != null ? await db.get('projects', app.currentProjectId) : null;
                 if (!SA_STATE.zeilen.length) SA_STATE.zeilen = [saLeereZeile()];
                 const S = saSummen();
                 const brutto = SA_STATE.bruttoAnzeige;
@@ -638,15 +665,16 @@
                             Entwurf von ${formatDate(SA_STATE.gespeichertAm)} wiederhergestellt.
                             <button type="button" id="saVerwerfen">verwerfen</button>
                         </div>` : ''}
+                        ${project ? `<p>Für bestehendes Projekt: <strong>${escapeHtml(project.title || 'Projekt')}</strong> <button class="btn btn-sm btn-outline" onclick="app.navigate('projects', ${idJS(project.id)})">Zum Projekt</button></p>` : ''}
                         <div class="sa-kopf">
                             <div class="form-group">
                                 <label>Kunde</label>
-                                <select id="saKunde">
+                                <select id="saKunde" ${project ? 'disabled' : ''}>
                                     <option value="">– neuer Kunde / freier Name –</option>
                                     ${customers.sort((a, b) => (a.lastName || '').localeCompare(b.lastName || '', 'de'))
-                                        .map(c => `<option value="${escapeHtml(String(c.id))}" ${String(SA_STATE.customerId) === String(c.id) ? 'selected' : ''}>${escapeHtml(`${c.firstName || ''} ${c.lastName || ''}`.trim() || '(ohne Namen)')}</option>`).join('')}
+                                        .map(c => `<option value="${escapeHtml(String(c.id))}" ${String(project ? project.customerId : SA_STATE.customerId) === String(c.id) ? 'selected' : ''}>${escapeHtml(`${c.firstName || ''} ${c.lastName || ''}`.trim() || '(ohne Namen)')}</option>`).join('')}
                                 </select>
-                                <input type="text" id="saKundeFrei" placeholder="Name eintippen" value="${escapeHtml(SA_STATE.kundeFrei)}" style="margin-top:6px;${SA_STATE.customerId ? 'display:none;' : ''}">
+                                <input type="text" id="saKundeFrei" placeholder="Name eintippen" value="${escapeHtml(SA_STATE.kundeFrei)}" style="margin-top:6px;${project || SA_STATE.customerId ? 'display:none;' : ''}">
                             </div>
                             <div class="form-group">
                                 <label>Bezeichnung</label>
@@ -881,7 +909,8 @@
                         const cust = customers.find(c => String(c.id) === String(inv.customerId));
                         const hay = `${inv.invoiceNumber || ''} ${cust ? cust.firstName + ' ' + cust.lastName : ''}`.toLowerCase();
                         if (q && !hay.includes(q)) return false;
-                        if (statusFilter && st !== statusFilter) return false;
+                        if (app.currentPage === 'invoices' && app.currentProjectId != null && String(inv.projectId) !== String(app.currentProjectId)) return false;
+                        if (statusFilter === 'Überfällig' ? !invoiceIsOverdue(inv) : statusFilter && st !== statusFilter) return false;
                         return true;
                     })
                     .sort((a, b) => (b.inv.date || '').localeCompare(a.inv.date || ''));
@@ -916,15 +945,15 @@
                                         <td>${inv.dueDate ? formatDate(inv.dueDate) : '-'}</td>
                                         <td style="text-align:right;"><strong>${formatCurrency(inv.totalPrice || 0)}</strong></td>
                                         <td style="text-align:right;color:${open > 0 ? 'var(--danger)' : 'var(--success)'};font-weight:700;">${formatCurrency(open)}</td>
-                                        <td><span class="status-badge ${invoiceStatusClass(st)}">${st}</span></td>
+                                        <td><span class="status-badge ${invoiceStatusClass(st)}">${st}</span>${st === 'Teilbezahlt' && invoiceIsOverdue(inv) ? ' <span class="status-badge status-danger">Überfällig</span>' : ''}</td>
                                         <td style="text-align:right;white-space:nowrap;">
                                             ${st !== 'Bezahlt' && st !== 'Storniert' ? `<button class="btn btn-sm btn-primary" onclick="app.openPaymentModal(${idJS(inv.id)})">€ Zahlung</button>` : ''}
                                             ${st !== 'Bezahlt' && st !== 'Storniert' && open > 0 ? `<button class="btn btn-sm btn-outline" onclick="app.markInvoicePaid(${idJS(inv.id)})" title="Restbetrag ${formatCurrency(open)} auf einmal als bezahlt erfassen">✓ Komplett bezahlt</button>` : ''}
-                                            ${st === 'Überfällig' ? `<button class="btn btn-sm btn-warning" onclick="app.exportInvoicePDF(${idJS(inv.id)}, true)">📨 Mahnung</button>` : ''}
+                                            ${invoiceIsOverdue(inv) ? `<button class="btn btn-sm btn-warning" onclick="app.exportInvoicePDF(${idJS(inv.id)}, true)">📨 Mahnung</button>` : ''}
                                             <button class="btn btn-sm btn-outline" onclick="app.exportInvoicePDF(${idJS(inv.id)})">${icon('pdf')} PDF</button>
                                             <button class="btn btn-sm btn-outline" onclick="app.exportInvoicePDF(${idJS(inv.id)}, false, true)" title="Per WhatsApp, E-Mail o. Ä. teilen">📤 Teilen</button>
-                                            <button class="btn btn-sm btn-outline" onclick="app.exportEInvoice(${idJS(inv.id)})" title="XRechnung (EN 16931) für Behörden & Firmen">🧾 E-Rechnung</button>
-                                            <button class="btn btn-sm btn-danger" onclick="app.deleteInvoice(${idJS(inv.id)})">${icon('trash')}</button>
+                                            <button class="btn btn-sm btn-outline" onclick="app.exportEInvoice(${idJS(inv.id)})" title="Unvalidierte UBL-Vorschau, nicht versenden">🧾 XML-Vorschau</button>
+                                            ${st !== 'Storniert' && invoicePaid(inv) === 0 ? `<button class="btn btn-sm btn-danger" onclick="app.deleteInvoice(${idJS(inv.id)})">Stornieren</button>` : ''}
                                         </td>
                                     </tr>`;
                                 }).join('') || `<tr><td colspan="8" style="padding:0;"><div class="empty-state"><div style="font-size:40px;">🧾</div><p>Noch keine Rechnungen.<br>Erzeuge eine Rechnung mit einem Klick aus einem Angebot.</p><button class="btn btn-primary" onclick="app.navigate('offers')">Zu den Angeboten</button></div></td></tr>`}
@@ -987,7 +1016,7 @@
                     </div>
                 `, async () => {
                     const ag = document.getElementById('payAgreed').value.trim();
-                    offer.agreedPrice = ag === '' ? '' : parseFloat(ag);
+                    offer.agreedPrice = ag === '' ? null : Number(ag);
                     offer.depositAmount = parseFloat(document.getElementById('payDeposit').value) || 0;
                     offer.depositDate = document.getElementById('payDepositDate').value || '';
                     await db.put('offers', offer);
@@ -1011,6 +1040,15 @@
 
             // Rechnung automatisch aus Angebot erzeugen
             async createInvoiceFromOffer(offerId) {
+                this._invoiceCreation ||= new Set();
+                const key = String(offerId);
+                if (this._invoiceCreation.has(key)) return;
+                this._invoiceCreation.add(key);
+                try { await this._createInvoiceFromOffer(offerId); }
+                catch (e) { showToast(e.message || 'Die Rechnung konnte nicht erstellt werden.', 'error'); }
+                finally { this._invoiceCreation.delete(key); }
+            },
+            async _createInvoiceFromOffer(offerId) {
                 const offer = await db.get('offers', offerId);
                 if (!offer) return;
                 const existing = (await db.getAll('invoices')).find(i => String(i.offerId) === String(offerId) && invoiceStatus(i) !== 'Storniert');
@@ -1022,25 +1060,20 @@
                 const payDays = parseInt(await getSetting('paymentDays', '14'), 10) || 14;
                 const due = new Date(); due.setDate(due.getDate() + payDays);
 
-                // WICHTIG: den tatsaechlichen Rechnungsbetrag nehmen, nicht den
-                // urspruenglichen Angebotspreis. Wurde telefonisch ein abweichender
-                // Preis vereinbart (offer.agreedPrice), muss GENAU der in Rechnung
-                // gestellt werden - bisher landete hier immer offer.totalPrice, der
-                // vereinbarte Preis ging beim Rechnungserstellen verloren.
-                const R = (typeof recomputeOffer === 'function') ? recomputeOffer(offer) : null;
+                const project = await db.get('projects', offer.projectId);
+                const customerId = offer.customerId ?? project?.customerId ?? null;
+                if (customerId == null) throw new Error('Zuerst einen Rechnungsempfänger im Projekt eintragen.');
+                const customer = await db.get('customers', customerId);
+                if (!customer) throw new Error('Rechnungsempfänger nicht gefunden.');
+                const snapshot = makeInvoiceSnapshot(offer, project, customer, await pdfCompany());
+                const { subtotal, vatAmount, totalPrice } = snapshot;
                 const hatVereinbart = offer.agreedPrice != null && offer.agreedPrice !== '';
-                const totalPrice = hatVereinbart ? Number(offer.agreedPrice) : (R ? R.total : Number(offer.totalPrice) || 0);
-                // Netto/USt-Ausweis proportional auf den tatsaechlichen Betrag skalieren,
-                // sonst passen Zwischensumme + USt auf der Rechnung nicht mehr zusammen.
-                const skala = (R && R.total > 0) ? (totalPrice / R.total) : 1;
-                const subtotal = R ? Math.round(R.netAfter * skala * 100) / 100 : (offer.subtotal || 0);
-                const vatAmount = R ? Math.round(R.vatAmount * skala * 100) / 100 : (offer.vatAmount || 0);
-
                 // Eine am Angebot bereits erfasste Anzahlung (Menü "Zahlung") wird als
                 // erste Zahlungszeile uebernommen - sonst zeigt die neue Rechnung faelsch-
                 // lich den vollen Betrag als offen, obwohl der Kunde schon angezahlt hat.
                 const payments = [];
-                if (Number(offer.depositAmount) > 0) {
+                if (!existing && Number(offer.depositAmount) > totalPrice) throw new Error('Anzahlung ist höher als die Rechnung. Bitte zuerst die Beträge prüfen.');
+                if (!existing && Number(offer.depositAmount) > 0) {
                     payments.push({
                         date: offer.depositDate || today,
                         amount: Number(offer.depositAmount),
@@ -1049,10 +1082,10 @@
                 }
 
                 const inv = {
-                    invoiceNumber: await nextInvoiceNumber(),
+                    snapshot,
                     offerId: offer.id,
                     projectId: offer.projectId ?? null,
-                    customerId: offer.customerId ?? null,
+                    customerId,
                     date: today,
                     dueDate: toLocalDateString(due),
                     skontoRate: parseFloat(await getSetting('skontoRate', '0')) || 0,
@@ -1062,19 +1095,11 @@
                     payments,
                     notes: hatVereinbart ? `Vereinbarter Preis lt. Angebot: ${formatCurrency(totalPrice)}` : ''
                 };
-                await db.add('invoices', inv);
-                if (payments.length) {
-                    showToast(`Anzahlung von ${formatCurrency(payments[0].amount)} aus dem Angebot übernommen.`, 'success');
-                }
-                // Projekt-Status automatisch weiterschalten
-                if (inv.projectId) {
-                    const p = await db.get('projects', inv.projectId);
-                    if (p && !['Bezahlt', 'Archiviert', 'Archiv'].includes(p.status)) {
-                        p.status = 'Rechnung erstellt';
-                        await db.put('projects', p);
-                    }
-                }
-                showToast(`Rechnung ${inv.invoiceNumber} erstellt (fällig ${formatDate(inv.dueDate)}).`, 'success');
+                snapshot.prepaid = invoicePaid(inv);
+                const saved = await db.issueInvoice(inv, existing?.id ?? null);
+                if (payments.length) showToast(`Anzahlung von ${formatCurrency(payments[0].amount)} übernommen.`, 'success');
+                await updateProjectInvoiceStatus(saved.projectId).catch(e => console.warn('Projektstatus:', e));
+                showToast(`Rechnung ${saved.invoiceNumber} erstellt (fällig ${formatDate(saved.dueDate)}).`, 'success');
                 app.navigate('invoices');
             },
 
@@ -1082,13 +1107,18 @@
             // Zahlung erfassen ("erledigt"), ohne das Formular zu oeffnen.
             async markInvoicePaid(invoiceId) {
                 const inv = await db.get('invoices', invoiceId);
-                if (!inv) return;
+                if (!inv || inv.status === 'Storniert' || invoiceOpen(inv) <= 0) return;
                 const open = invoiceOpen(inv);
                 if (!(open > 0)) { showToast('Diese Rechnung ist bereits vollständig bezahlt.', 'info'); return; }
                 const ok = await showConfirm(
                     `Restbetrag <strong>${formatCurrency(open)}</strong> von „${escapeHtml(inv.invoiceNumber || '')}“ als heute vollständig bezahlt erfassen?`,
                     { title: 'Komplett bezahlt', okText: 'Als bezahlt markieren' });
                 if (!ok) return;
+                const fresh = await db.get('invoices', invoiceId);
+                if (!fresh || fresh.status === 'Storniert' || invoiceOpen(fresh) !== open) {
+                    showToast('Zahlungsstand hat sich geändert. Bitte neu öffnen.', 'info'); return;
+                }
+                inv.payments = fresh.payments;
                 inv.payments = [...(inv.payments || []), {
                     date: toLocalDateString(new Date()), amount: open, note: 'Vollständig ausbezahlt'
                 }];
@@ -1100,17 +1130,14 @@
                     showToast('Speichern fehlgeschlagen – bitte erneut versuchen.', 'error');
                     return;
                 }
-                if (inv.projectId) {
-                    const p = await db.get('projects', inv.projectId);
-                    if (p && !['Archiviert', 'Archiv'].includes(p.status)) { p.status = 'Bezahlt'; await db.put('projects', p); }
-                }
+                await updateProjectInvoiceStatus(inv.projectId);
                 showToast(`✅ „${inv.invoiceNumber}“ ist jetzt vollständig bezahlt.`, 'success');
                 this.navigate('invoices');
             },
 
             async openPaymentModal(invoiceId) {
                 const inv = await db.get('invoices', invoiceId);
-                if (!inv) return;
+                if (!inv || inv.status === 'Storniert' || invoiceOpen(inv) <= 0) return;
                 const open = invoiceOpen(inv);
                 const today = toLocalDateString(new Date());
                 showModal(
@@ -1130,14 +1157,14 @@
                     async (overlay) => {
                         const amount = parseFloat(String(overlay.querySelector('#payAmount').value).replace(',', '.'));
                         if (isNaN(amount) || amount <= 0) { showToast('Bitte gültigen Betrag eingeben.', 'error'); return; }
-                        inv.payments = [...(inv.payments || []), { date: overlay.querySelector('#payDate').value || today, amount }];
+                        const fresh = await db.get('invoices', invoiceId);
+                        if (!fresh || fresh.status === 'Storniert' || invoiceMoney(amount) > invoiceOpen(fresh) || invoiceMoney(amount) <= 0) {
+                            showToast('Betrag liegt nicht innerhalb des offenen Restbetrags.', 'error'); return;
+                        }
+                        inv.payments = [...(fresh.payments || []), { date: overlay.querySelector('#payDate').value || today, amount: invoiceMoney(amount) }];
                         inv.status = invoiceStatus(inv);
                         await db.put('invoices', inv);
-                        // Projekt auf Bezahlt schalten, wenn voll bezahlt
-                        if (invoiceStatus(inv) === 'Bezahlt' && inv.projectId) {
-                            const p = await db.get('projects', inv.projectId);
-                            if (p && !['Archiviert', 'Archiv'].includes(p.status)) { p.status = 'Bezahlt'; await db.put('projects', p); }
-                        }
+                        await updateProjectInvoiceStatus(inv.projectId);
                         overlay.remove();
                         showToast(invoiceStatus(inv) === 'Bezahlt' ? '✅ Rechnung vollständig bezahlt.' : 'Teilzahlung erfasst.', 'success');
                         app.navigate('invoices');
@@ -1146,9 +1173,14 @@
             },
 
             async deleteInvoice(id) {
-                if (!confirm('Diese Rechnung wirklich löschen?')) return;
-                await db.delete('invoices', id);
-                showToast('Rechnung gelöscht.', 'success');
+                const inv = await db.get('invoices', id);
+                if (!inv || inv.status === 'Storniert' || invoicePaid(inv) > 0) return;
+                if (!await showConfirm('Rechnung intern stornieren? Nummer und Originaldaten bleiben erhalten. Ein bereits versandtes Dokument wird dadurch nicht zurückgerufen.', { title: 'Rechnung stornieren', okText: 'Stornieren' })) return;
+                const fresh = await db.get('invoices', id);
+                if (!fresh || invoicePaid(fresh) > 0 || fresh.status === 'Storniert') return;
+                await db.put('invoices', { ...fresh, status: 'Storniert' });
+                await updateProjectInvoiceStatus(inv.projectId);
+                showToast('Rechnung intern storniert.', 'success');
                 app.navigate('invoices');
             },
 
@@ -1157,10 +1189,13 @@
                 if (typeof window.jspdf === 'undefined') { showToast('PDF-Bibliothek konnte nicht geladen werden.', 'error'); return; }
                 const inv = await db.get('invoices', invoiceId);
                 if (!inv) return;
-                const offer = inv.offerId ? await db.get('offers', inv.offerId) : null;
-                const project = inv.projectId ? await db.get('projects', inv.projectId) : null;
-                const customer = inv.customerId ? await db.get('customers', inv.customerId) : null;
-                const co = await pdfCompany();
+                const snap = inv.snapshot;
+                if (asReminder && !invoiceIsOverdue(inv)) return;
+                if (!snap && (!asReminder || !confirm('Altrechnung ohne gespeicherte Originaldaten. Erinnerung nur nach Abgleich mit dem Original erstellen?'))) {
+                    showToast('Kein Originalstand gespeichert. Bitte das ursprüngliche PDF verwenden.', 'info'); return;
+                }
+                const customer = snap ? snap.customer : await db.get('customers', inv.customerId);
+                const co = snap ? snap.company : await pdfCompany();
                 const st = invoiceStatus(inv);
 
                 const { jsPDF } = window.jspdf;
@@ -1169,7 +1204,7 @@
                 const mx = 16;
 
                 pdfWatermark(doc);
-                let y = pdfHeader(doc, co, asReminder ? 'ZAHLUNGSERINNERUNG' : 'RECHNUNG', [
+                let y = pdfHeader(doc, co, asReminder ? 'ZAHLUNGSERINNERUNG' : (st === 'Storniert' ? 'RECHNUNG · STORNIERT' : 'RECHNUNG'), [
                     `zu Rechnung Nr. ${inv.invoiceNumber}  ·  ${formatDate(inv.date)}`,
                     asReminder ? `ursprünglich zahlbar bis ${formatDate(inv.dueDate)}` : `Zahlbar bis ${formatDate(inv.dueDate)}${inv.skontoRate > 0 ? `  ·  ${(inv.skontoRate * 100).toFixed(0)} % Skonto binnen ${inv.skontoDays} Tagen` : ''}`
                 ]);
@@ -1177,12 +1212,12 @@
                 const custLines = customer ? [
                     `${customer.firstName || ''} ${customer.lastName || ''}`.trim(),
                     customer.company || '',
-                    [customer.street, customer.city].filter(Boolean).join(', ')
+                    [[customer.street, customer.houseNumber].filter(Boolean).join(' '), [customer.zip, customer.city].filter(Boolean).join(' ')].filter(Boolean).join(', ')
                 ].filter(Boolean) : ['–'];
                 const infoLines = [
-                    project ? `Projekt: ${project.title || ''}` : '',
-                    offer ? `Angebot: ${offer.offerNumber || ''}` : '',
-                    st !== 'Offen' ? `Status: ${st}` : ''
+                    snap?.projectTitle ? `Projekt: ${snap.projectTitle}` : '',
+                    snap?.offerNumber ? `Angebot: ${snap.offerNumber}` : '',
+                    asReminder || st === 'Storniert' ? `Status: ${st}` : ''
                 ].filter(Boolean);
                 y = pdfInfoBoxes(doc, y, 'Rechnungsempfänger', custLines, 'Zuordnung', infoLines.length ? infoLines : ['–']);
 
@@ -1193,17 +1228,16 @@
                     const boxH = 26;
                     doc.roundedRect(mx, y, pw - mx * 2, boxH, 2, 2, 'FD');
                     doc.setFontSize(9.5); doc.setTextColor(120, 70, 20); doc.setFont(undefined, 'normal');
-                    const txt = `Sehr geehrte Damen und Herren, unsere oben genannte Rechnung ist zwischenzeitlich fällig, ein Zahlungseingang liegt uns noch nicht vor. Wir bitten Sie höflich, den offenen Betrag von ${formatCurrency(open)} umgehend zu begleichen. Sollten Sie die Zahlung bereits veranlasst haben, betrachten Sie dieses Schreiben als gegenstandslos.`;
+                    const txt = `Sehr geehrte Damen und Herren, unsere oben genannte Rechnung ist zwischenzeitlich fällig, ein Restbetrag ist noch offen. Wir bitten Sie höflich, den offenen Betrag von ${formatCurrency(open)} umgehend zu begleichen. Sollten Sie die Zahlung bereits veranlasst haben, betrachten Sie dieses Schreiben als gegenstandslos.`;
                     doc.text(doc.splitTextToSize(txt, pw - mx * 2 - 8), mx + 4, y + 6);
                     y += boxH + 6;
                     doc.setTextColor(0, 0, 0);
                 }
 
-                // Positionen (aus verknüpftem Angebot) oder Pauschalzeile
-                const rows = (offer?.positions || []).map((p, i) => [
-                    String(i + 1), p.name || '', String(p.quantity), p.unit || 'Stk', formatCurrency(p.price), formatCurrency(p.price * p.quantity)
+                const rows = (snap?.lines || []).map((p, i) => [
+                    String(i + 1), p.name, String(p.quantity), p.unit, formatCurrency(p.unitPrice), formatCurrency(p.net)
                 ]);
-                if (rows.length === 0) rows.push(['1', project?.title ? `Leistungen lt. Auftrag – ${project.title}` : 'Leistungen lt. Auftrag', '1', 'Psch', formatCurrency(inv.subtotal || 0), formatCurrency(inv.subtotal || 0)]);
+                if (!rows.length) rows.push(['', 'Positionsdaten siehe Originalrechnung', '', '', '', '']);
 
                 doc.autoTable({
                     startY: y,
@@ -1223,8 +1257,10 @@
                 const boxW = 80, boxX = pw - mx - boxW;
                 doc.setFont('helvetica', 'normal'); doc.setFontSize(9.2); doc.setTextColor(...PDF_INK);
                 const sums = [['Nettobetrag', formatCurrency(inv.subtotal || 0)]];
-                if (inv.vatAmount > 0) sums.push([`MwSt. (${((inv.vatRate || 0) * 100).toFixed(0)}%)`, formatCurrency(inv.vatAmount || 0)]);
-                const paid = invoicePaid(inv);
+                for (const band of snap?.bands || [{rate: inv.vatRate || 0, vat: inv.vatAmount || 0}])
+                    sums.push([`USt. (${(band.rate * 100).toFixed(0)} %)`, formatCurrency(band.vat)]);
+                if (snap?.rounding) sums.push(['Rundung', formatCurrency(snap.rounding)]);
+                const paid = asReminder ? invoicePaid(inv) : (snap?.prepaid || 0);
                 sums.forEach(([l, v]) => { doc.text(l, boxX, fy); doc.text(v, pw - mx, fy, { align: 'right' }); fy += 5.8; });
                 fy += 1.5;
                 doc.setFillColor(...PDF_TEAL);
@@ -1237,16 +1273,17 @@
                     doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...PDF_INK);
                     doc.text('Bereits bezahlt', boxX, fy); doc.text(`- ${formatCurrency(paid)}`, pw - mx, fy, { align: 'right' }); fy += 5.5;
                     doc.setFont('helvetica', 'bold');
-                    doc.text('Restbetrag', boxX, fy); doc.text(formatCurrency(invoiceOpen(inv)), pw - mx, fy, { align: 'right' }); fy += 7;
+                    doc.text('Restbetrag', boxX, fy); doc.text(formatCurrency(asReminder ? invoiceOpen(inv) : Math.max(0, invoiceMoney(inv.totalPrice - paid))), pw - mx, fy, { align: 'right' }); fy += 7;
                 }
 
                 // EPC-QR-Code (Zahlung mit Banking-App scannen) – links neben dem Summenblock
                 const iban = extractIban(co.bank);
                 let qrY = doc.lastAutoTable.finalY + 8;
-                if (iban && typeof window.qrcode === 'function' && invoiceOpen(inv) > 0) {
+                const qrAmount = asReminder ? invoiceOpen(inv) : Math.max(0, invoiceMoney(inv.totalPrice - paid));
+                if (st !== 'Storniert' && iban && typeof window.qrcode === 'function' && qrAmount > 0) {
                     try {
                         const epc = ['BCD', '002', '1', 'SCT', '', (co.name || 'Firma').slice(0, 70), iban,
-                            'EUR' + invoiceOpen(inv).toFixed(2), '', '', ('Rechnung ' + inv.invoiceNumber).slice(0, 140), ''].join('\n');
+                            'EUR' + qrAmount.toFixed(2), '', '', ('Rechnung ' + inv.invoiceNumber).slice(0, 140), ''].join('\n');
                         const qr = window.qrcode(0, 'M');
                         qr.addData(epc);
                         qr.make();
@@ -1284,40 +1321,35 @@
             async exportEInvoice(invoiceId) {
                 const inv = await db.get('invoices', invoiceId);
                 if (!inv) return;
-                const offer = inv.offerId ? await db.get('offers', inv.offerId) : null;
-                const customer = inv.customerId ? await db.get('customers', inv.customerId) : null;
-                const co = await pdfCompany();
-
-                // Positionen aus dem Angebot (oder leer)
-                const positions = (offer && Array.isArray(offer.positions)) ? offer.positions : [];
-                const vatRate = (inv.vatRate || offer?.vatRate || 0.2);
-                const net = inv.subtotal || offer?.subtotal || (inv.totalPrice / (1 + vatRate)) || 0;
-                const vat = inv.vatAmount || (net * vatRate);
-                const gross = inv.totalPrice || (net + vat);
-
+                const snap = inv.snapshot;
+                if (!snap || inv.status === 'Storniert') { showToast('Keine XML-Vorschau ohne gespeicherten Originalstand.', 'info'); return; }
+                if (!confirm('Nur interne XML-Vorschau. Nicht als geprüfte E-Rechnung versenden. Herunterladen?')) return;
+                const { lines: positions, customer, company: co, subtotal: net, vatAmount: vat, totalPrice: gross } = snap;
+                const prepaid = Math.min(gross, invoicePaid(inv));
                 const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
                 const num = (n) => (Number(n) || 0).toFixed(2);
-                const vatPct = Math.round(vatRate * 100);
+                const tax = rate => `<cbc:ID>${rate > 0 ? 'S' : 'Z'}</cbc:ID><cbc:Percent>${rate * 100}</cbc:Percent><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>`;
+                const unitCode = u => ({ m: 'MTR', stk: 'C62', st: 'C62', stück: 'C62', h: 'HUR', std: 'HUR', kg: 'KGM', l: 'LTR', psch: 'LS', 'm²': 'MTK' })[String(u).toLowerCase()] || 'C62';
 
                 // Verkäufer-Adresse grob zerlegen
                 const sellerAddr = (co.address || '').split(/,|\n/).map(s => s.trim()).filter(Boolean);
-                const custName = customer ? `${customer.firstName || ''} ${customer.lastName || ''}`.trim() : 'Kunde';
-                const custAddr = (customer?.address || customer?.street || '').split(/,|\n/).map(s => s.trim()).filter(Boolean);
+                const custName = customer ? customer.company || `${customer.firstName || ''} ${customer.lastName || ''}`.trim() : 'Kunde';
+                const custAddr = [[customer?.street, customer?.houseNumber].filter(Boolean).join(' '), customer?.city || ''];
 
                 // UBL 2.1 Invoice (XRechnung-Profil, EN 16931)
                 const lines = positions.map((p, i) => {
-                    const qty = Number(p.quantity) || 1;
-                    const price = Number(p.price) || 0;
-                    const lineNet = qty * price;
+                    const qty = p.quantity;
+                    const price = p.unitPrice;
+                    const lineNet = p.net;
                     return `  <cac:InvoiceLine>
     <cbc:ID>${i + 1}</cbc:ID>
-    <cbc:InvoicedQuantity unitCode="C62">${num(qty)}</cbc:InvoicedQuantity>
+    <cbc:InvoicedQuantity unitCode="${unitCode(p.unit)}">${qty}</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="EUR">${num(lineNet)}</cbc:LineExtensionAmount>
     <cac:Item>
       <cbc:Name>${esc(p.name || p.description || 'Position')}</cbc:Name>
-      <cac:ClassifiedTaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>${vatPct}</cbc:Percent><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:ClassifiedTaxCategory>
+      <cac:ClassifiedTaxCategory>${tax(p.rate)}</cac:ClassifiedTaxCategory>
     </cac:Item>
-    <cac:Price><cbc:PriceAmount currencyID="EUR">${num(price)}</cbc:PriceAmount></cac:Price>
+    <cac:Price><cbc:PriceAmount currencyID="EUR">${price.toFixed(8)}</cbc:PriceAmount></cac:Price>
   </cac:InvoiceLine>`;
                 }).join('\n');
 
@@ -1325,7 +1357,7 @@
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
          xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
          xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
-  <cbc:CustomizationID>urn:cen.eu:en16931:2017#compliant#urn:xoev-de:kosit:standard:xrechnung_2.3</cbc:CustomizationID>
+  <!-- Interne Vorschau. Kein Konformitätsnachweis. -->
   <cbc:ID>${esc(inv.invoiceNumber)}</cbc:ID>
   <cbc:IssueDate>${esc(inv.date)}</cbc:IssueDate>
   <cbc:DueDate>${esc(inv.dueDate)}</cbc:DueDate>
@@ -1345,17 +1377,19 @@
   </cac:Party></cac:AccountingCustomerParty>
   <cac:TaxTotal>
     <cbc:TaxAmount currencyID="EUR">${num(vat)}</cbc:TaxAmount>
-    <cac:TaxSubtotal>
-      <cbc:TaxableAmount currencyID="EUR">${num(net)}</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="EUR">${num(vat)}</cbc:TaxAmount>
-      <cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>${vatPct}</cbc:Percent><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:TaxCategory>
-    </cac:TaxSubtotal>
+    ${snap.bands.map(b => `<cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="EUR">${num(b.net)}</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="EUR">${num(b.vat)}</cbc:TaxAmount>
+      <cac:TaxCategory>${tax(b.rate)}</cac:TaxCategory>
+    </cac:TaxSubtotal>`).join('')}
   </cac:TaxTotal>
   <cac:LegalMonetaryTotal>
     <cbc:LineExtensionAmount currencyID="EUR">${num(net)}</cbc:LineExtensionAmount>
     <cbc:TaxExclusiveAmount currencyID="EUR">${num(net)}</cbc:TaxExclusiveAmount>
-    <cbc:TaxInclusiveAmount currencyID="EUR">${num(gross)}</cbc:TaxInclusiveAmount>
-    <cbc:PayableAmount currencyID="EUR">${num(gross)}</cbc:PayableAmount>
+    <cbc:TaxInclusiveAmount currencyID="EUR">${num(net + vat)}</cbc:TaxInclusiveAmount>
+    <cbc:PrepaidAmount currencyID="EUR">${num(prepaid)}</cbc:PrepaidAmount>
+    ${snap.rounding ? `<cbc:PayableRoundingAmount currencyID="EUR">${num(snap.rounding)}</cbc:PayableRoundingAmount>` : ''}
+    <cbc:PayableAmount currencyID="EUR">${num(invoiceOpen(inv))}</cbc:PayableAmount>
   </cac:LegalMonetaryTotal>
 ${lines || '  <!-- keine Positionen -->'}
 </Invoice>`;
@@ -1365,9 +1399,9 @@ ${lines || '  <!-- keine Positionen -->'}
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `${inv.invoiceNumber || 'Rechnung'}_XRechnung.xml`;
+                a.download = `${inv.invoiceNumber || 'Rechnung'}_XML-VORSCHAU.xml`;
                 document.body.appendChild(a); a.click(); a.remove();
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
-                showToast('E-Rechnung (XRechnung) erstellt.', 'success');
+                showToast('Unvalidierte XML-Vorschau gespeichert.', 'success');
             }
         };

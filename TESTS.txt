@@ -1,0 +1,18 @@
+TESTUMGEBUNG
+Alle Funktionsprüfungen liefen lokal/isoliert mit synthetischen Testdaten.
+Kein echter Versand und keine Änderung an GitHub, Vercel oder Live-Supabase.
+
+WIEDERHOLEN
+npm ci
+node tools/test-ktm-angebote.js
+node tools/test-kaelte.js
+node tools/test-compliance.js
+python tools/test-ktm-gesamt.py (Python-Paket Playwright und Chromium; KTM_CHROMIUM optional)
+node tools/test-ktm-db.mjs (PostgreSQL-Testschema; benötigt @electric-sql/pglite)
+Für den optionalen echten PDF-Test KTM_PDF_DEPS auf einen lokalen node_modules-Ordner
+mit jspdf 2.5.1 und jspdf-autotable 3.8.2 setzen; zusätzlich pdftotext installiert.
+
+GRENZEN
+390 px Browserbreite ist kein Test auf einem physischen Android-Gerät. PostgreSQL-Tests
+benutzen ein nachgebildetes Schema, nicht die produktiven Cloud-Tabellen, Rollen und Sitzungen.
+XML-Rechenwerte und lesbare Struktur sind keine E-Rechnungs-Konformitätsprüfung.

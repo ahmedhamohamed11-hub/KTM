@@ -1,0 +1,52 @@
+KÄLTETECHNIK MANAGER – TESTVERSION NACH DEM GESAMTCHECK
+Basis: öffentliches Repository KTM, Commit 42b9eec. Keine Live- oder Kundendaten im Paket.
+
+START UNTER WINDOWS
+Dieser GitHub-Testbranch bleibt auch als Vercel-Vorschau ohne Cloud-Sync. Nicht in main mergen.
+1. ZIP vollständig entpacken.
+2. START-TESTVERSION.cmd doppelklicken (Python 3 erforderlich).
+3. Es öffnet sich http://127.0.0.1:8765/. Der gelbe Hinweis „Testkopie“ muss sichtbar sein.
+   Einfach Browser-Tab öffnen, wenn er nicht automatisch startet. Das schwarze Fenster
+   offen lassen. Zum Beenden schließen.
+4. Zum Probieren Testdaten verwenden. Auf dem PC lokal gestartet, nicht automatisch vom
+   Android-Handy erreichbar. „index.html“ nicht doppelklicken.
+   PDF/Excel-Funktionen brauchen beim ersten Laden eine Internetverbindung für Bibliotheken.
+5. Als kleine Probe: Projekt und Kunde, Angebot mit Material und Arbeitszeit, Bestellung
+   (Arbeitszeit ist abgewählt), Rechnung, Teilzahlung. Testrechnungen starten mit TEST- und
+   werden nicht hochgeladen. Die Testkopie hat keine Verbindung zu Supabase.
+
+WAS GEÄNDERT IST
+- Schnellrechner zeigt bei fehlenden passenden Geräten eine Meldung statt einer leeren Seite.
+- Angebot, Projekt und Materialliste sind miteinander verknüpft. Beide Schnelleinstiege
+  speichern über dieselbe Angebotslogik. Im Projekt sind Angebote, Rechnungen und
+  Bestellungen gesammelt erreichbar.
+- Materialkatalog mit Preisbasis, Gebinden, Konflikten, Importvorschau und gemeinsamen Reitern.
+  Excel-Import legt nur neue Artikel an und ändert keinen bestehenden Katalogpreis. Kein neuer
+  Preis wurde erfunden. Katalog und Produktbilddaten sind gebündelt.
+- Bestellung aus Angebot: Material ist vorgewählt; Leistungen sind freiwillig. Artikelnummer
+  und vorhandene Gebindelänge sind sichtbar. Die App rundet Bedarf nicht still auf Kartons/Rollen.
+- Ein alter Entwurf gilt nicht mehr als verschickt. Einen echten Versand mit Datum im
+  Angebotsmenü erfassen. Der Dashboard-Hinweis öffnet die gefilterte Liste.
+- Neue Rechnungen halten den ursprünglichen Stand fest. Teilbezahlt und überfällig können
+  gleichzeitig sichtbar sein. Stornieren statt Löschen, ohne automatisch etwas zu versenden.
+  Alte Rechnungen ohne Originalstand: damaliges PDF verwenden.
+- Backup: erst Vorschau, dann Sicherung der Testdaten und alles in einer Transaktion einspielen.
+  Cloud-Wiederherstellung ist absichtlich nicht freigeschaltet.
+- Handy: schmale Suche, Projektlink mit Zurück, Projektfilter, Aktionsmenü auf Angebotskarten
+  und Terminliste. Service und Wartung wurden nicht bearbeitet.
+
+VOR EINER VERÖFFENTLICHUNG
+- Nicht direkt als Ersatz für die Live-App bereitstellen. Supabase-Migration im Ordner db
+  erst gegen das tatsächliche Schema in einem Staging-Projekt und mit Testkonto prüfen.
+  Die SQL-Datei setzt Mandantenzuordnung (tenant_id, UUID), RLS und passende Rechte voraus.
+  Bei einer alten Installation ohne Mandantentransfer erst Altbestand und Eigentümer klären.
+  Rechnungsnummern sind zentral reserviert. Alt-Dubletten blockieren die Migration bewusst.
+  Alte Clients und parallele Zahlungen zwischen Geräten gesondert testen. Ohne
+  Onlineverbindung, Anmeldung und Migration wird keine echte Rechnung neu erzeugt.
+- Der XML-Download ist nur eine interne Vorschau. Erst das konkrete Empfängerformat
+  (z. B. ebInterface oder XRechnung), Pflichtangaben und einen Validator festlegen.
+  Vorerst dieses XML nicht an Kunden oder Behörden versenden.
+- Herstellerfotos sind im öffentlichen Testbranch nicht enthalten. Erst nach Freigabe veröffentlichen.
+  Kein Lieferantenpreis wurde in der Live-App geändert.
+- Android-PDF-Teilen, Lieferantenportal, konkrete Gerätefreigaben, Rechte und Synchronisation
+  mit echten Konten gehören zur Abnahme. Niemals mit echten Rechnungen ausprobieren.

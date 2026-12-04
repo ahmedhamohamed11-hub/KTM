@@ -89,6 +89,31 @@
 
         // Multi-Split-Konfiguration: N Innengeraete, je eigene Leistung und
         // eigene Leitungslaenge, dazu ein passendes Multi-Aussengeraet.
+        const calcKw = v => parseFloat(String(v ?? '').trim().replace(',', '.')) || 0;
+        const calcBrandKey = v => String(v ?? '').trim().toLowerCase();
+        function calcClimateBrand(m) {
+            const brand = String(m.manufacturer || '').trim();
+            return brand && !/^(?:r\s*\d+\w*|kältemittel|kompakt)$/i.test(brand) ? brand : '';
+        }
+        // Collapse catalog clones only in the picker: don't change existing IDs or
+        // old offers. When prices differ, use the row closest to the embedded
+        // reference for the same make and article, never the cheapest raw number.
+        function calcUniqueDevices(items) {
+            const key = (brand, art) => calcBrandKey(brand) + '|' + String(art || '').replace(/\s+/g,'').toUpperCase();
+            const refs = new Map((window.KTM_KATALOG || []).filter(m => m.articleNumber && matNetto(m) > 0)
+                .map(m => [key(m.manufacturer, m.articleNumber), matNetto(m)]));
+            const chosen = new Map();
+            for (const m of items) {
+                if (!(matNetto(m) > 0) || !calcClimateBrand(m)) continue;
+                const article = m.articleNumber || String(m.name || '').trim().split(/\s+/).at(-1);
+                const k = key(m.manufacturer, article || m.id) + '|' + matBauart(m);
+                const prev = chosen.get(k);
+                const ref = refs.get(key(m.manufacturer, article));
+                if (!prev || (ref != null && Math.abs(matNetto(m) - ref) < Math.abs(matNetto(prev) - ref))) chosen.set(k, m);
+            }
+            return Array.from(chosen.values());
+        }
+
         async function calcMultiCompute() {
             const S = CALC_STATE;
             const mats = await db.getAll('materials');
@@ -98,19 +123,20 @@
             const units = Math.max(2, Math.min(5, Number(S.directUnits) || 2));
 
             const byBrand = m => !brand || norm(m.manufacturer) === norm(brand);
-            const igAll = mats.filter(m => matBauart(m) === 'Innengerät Multi-Split' && byBrand(m));
-            const agAll = mats.filter(m => matBauart(m) === 'Außengerät Multi-Split' && byBrand(m));
+            const igAll = calcUniqueDevices(mats.filter(m => matBauart(m) === 'Innengerät Multi-Split' && byBrand(m)));
+            const agAll = calcUniqueDevices(mats.filter(m => matBauart(m) === 'Außengerät Multi-Split' && byBrand(m)));
 
             const availBrands = [...new Set(mats
                 .filter(m => ['Innengerät Multi-Split', 'Außengerät Multi-Split'].includes(matBauart(m)))
-                .map(m => m.manufacturer).filter(Boolean))].sort();
-            const availKw = [...new Set(igAll.map(m => m.size).filter(Boolean))].sort((a, b) => kwOf(a) - kwOf(b));
+                .map(calcClimateBrand).filter(Boolean))].sort();
+            const availKw = [...new Set(igAll.map(m => calcKw(m.size)).filter(k => k > 0))].sort((a,b) => a-b).map(String);
 
             // Zeilen auf die gewaehlte Anzahl bringen
             const rows = [];
             for (let i = 0; i < units; i++) {
                 const r = (S.directRooms || [])[i] || {};
-                rows.push({ kw: r.kw || availKw[0] || '', len: Number(r.len) || Number(S.directLength) || 5, devId: r.devId || null });
+                const requested = String(calcKw(r.kw));
+                rows.push({ kw: availKw.includes(requested) ? requested : '', len: r.len == null ? Number(S.directLength) || 5 : Number(r.len), devId: r.devId || null });
             }
 
             // Innengeraet je Zeile: exakte Leistung, sonst naechstgroesseres
@@ -118,17 +144,11 @@
             // Raum die Bauform gewaehlt werden (Wandgeraet, Truhe, Kassette ...).
             const optionen = kw => {
                 const want = kwOf(kw);
-                let liste = igAll.filter(m => kwOf(m.size) === want);
-                if (!liste.length) {
-                    const groesser = igAll.filter(m => kwOf(m.size) >= want).sort((a, b) => kwOf(a.size) - kwOf(b.size));
-                    const naechste = groesser.length ? kwOf(groesser[0].size) : 0;
-                    liste = igAll.filter(m => kwOf(m.size) === naechste);
-                }
-                return liste.sort((a, b) => (Number(a.sellingPrice) || 0) - (Number(b.sellingPrice) || 0));
+                return igAll.filter(m => want > 0 && calcKw(m.size) === want).sort((a,b) => matNetto(a) - matNetto(b));
             };
             rows.forEach(r => {
                 r.optionen = optionen(r.kw);
-                r.ig = r.optionen.find(m => String(m.id) === String(r.devId)) || r.optionen[0] || null;
+                r.ig = r.optionen.find(m => String(m.id) === String(r.devId)) || (r.devId ? null : r.optionen[0]) || null;
             });
 
             const sumKw = rows.reduce((a, r) => a + kwOf(r.kw), 0);
@@ -171,11 +191,15 @@
             const maxIe = m => ieAusText(`${m.name || ''} ${m.notes || ''}`)
                 || ieAusKatalog(m)
                 || ieAusModell(`${m.articleNumber || ''} ${m.name || ''}`);
-            const passend = agAll
-                .filter(m => maxIe(m) >= units && kwOf(m.size) >= sumKw * 0.7)
-                .sort((a, b) => (Number(a.sellingPrice) || 0) - (Number(b.sellingPrice) || 0));
-            const ag = passend[0] || null;
-            const alternativen = passend.slice(0, 4);
+            const igBrand = calcBrandKey(rows[0]?.ig?.manufacturer);
+            const complete = !!igBrand && rows.every(r => r.ig && calcBrandKey(r.ig.manufacturer) === igBrand && r.len > 0 && r.len <= 50);
+            // Capacity and connector count narrow the search; they are not a manufacturer's
+            // combination approval (or a refrigerant line limit check).
+            const passend = complete ? agAll
+                .filter(m => calcBrandKey(m.manufacturer) === igBrand && maxIe(m) >= units && kwOf(m.size) >= sumKw)
+                .sort((a, b) => matNetto(a) - matNetto(b)) : [];
+            const ag = S.directOutdoorId ? (passend.find(m => String(m.id) === String(S.directOutdoorId)) || passend[0] || null) : passend[0] || null;
+            const alternativen = passend;
 
             const totalLen = rows.reduce((a, r) => a + (Number(r.len) || 0), 0);
             return { units, rows, ag, alternativen, sumKw: Math.round(sumKw * 10) / 10,
@@ -186,7 +210,8 @@
             const S = CALC_STATE;
             const mats = await db.getAll('materials');
             const brand = S.directBrand || '';
-            const len = Number(S.directLength) || 5;
+            const len = Number(S.directLength);
+            const validLength = Number.isFinite(len) && len > 0 && len <= 50;
             const norm = s => String(s||'').trim().toLowerCase();
             const kwOf = v => parseFloat(String(v||'').replace(',','.')) || 0;
 
@@ -250,13 +275,13 @@
                 s.ig.forEach(ig => {
                     const ag = s.ag.find(a => !usedAG.has(a.id) && Math.abs(kwOf(a.size) - kwOf(ig.size)) < 0.35);
                     if (ag) usedAG.add(ag.id);
-                    const igVK = Number(ig.sellingPrice) || 0;
-                    const agVK = ag ? Number(ag.sellingPrice) || 0 : 0;
+                    const igVK = matNetto(ig);
+                    const agVK = matNetto(ag);
                     zeilen.push({ ig, ag: ag || null, igVK, agVK, setVK: igVK + agVK, kw: kwOf(ig.size) });
                 });
                 // AG ohne IG-Match anhängen
                 s.ag.filter(a => !usedAG.has(a.id)).forEach(ag => {
-                    zeilen.push({ ig: null, ag, igVK: 0, agVK: Number(ag.sellingPrice)||0, setVK: Number(ag.sellingPrice)||0, kw: kwOf(ag.size) });
+                    zeilen.push({ ig: null, ag, igVK: 0, agVK: matNetto(ag), setVK: matNetto(ag), kw: kwOf(ag.size) });
                 });
                 zeilen.sort((a,b) => a.kw - b.kw);
                 return { ...s, zeilen };
@@ -284,7 +309,7 @@
                 klimaOhneBauart: mats.filter(m => !matBauart(m) && /klima/i.test(m.category || '')).length
             };
 
-            return { serien, availBrands, availKw, brand, len, montage, leitungen, diag,
+            return { serien, availBrands, availKw, brand, len, validLength, montage, leitungen, diag,
                      kupferpreis, kommupreis, kondpreis, montageBase, montagePerDevice, montagePerMeter };
         }
 
@@ -304,74 +329,38 @@
             };
         }
 
-        // Nächstgrößeres Gerät aus dem eigenen Katalog (Innengerät) zur Last finden
-        async function calcPickDevice(loadKw, brand) {
-            const mats = await db.getAll('materials');
-            const kwOf = v => parseFloat(String(v || '').replace(',', '.')) || 0;
-            // WICHTIG (Datenqualitäts-Fund): früher wurden Innen-/Außengeräte NUR über
-            // markenspezifische Namensmuster (MXM/AMW/RX../AS..EW) unterschieden. Das
-            // gepflegte bauart-Feld ('Innengerät ...'/'Außengerät ...') wurde ignoriert -
-            // dadurch galten z.B. sämtliche Samsung-, Daikin-Truhengerät-, LG-VRF- und
-            // Hisense-Außengeräte fälschlich als "Innengerät" (keines der Muster passte),
-            // und wurden dem Kunden im Schnellrechner als Innengerät vorgeschlagen. Das
-            // bauart-Feld ist die zuverlässigste Quelle und hat jetzt Vorrang; die alten
-            // Namensmuster bleiben nur als Fallback für Material ohne gepflegte Bauart.
-            const isIndoor = m => {
-                const bauart = matBauart(m).toLowerCase();
-                if (bauart) return bauart.includes('innengerät');
-                const nm = (m.name || '') + ' ' + (m.articleNumber || '');
-                const notes = (m.notes || '').toLowerCase();
-                if (/\b\d\s*(?:MXM|AMW)/i.test(nm) || /\bMU\s*\d\s*R/i.test(nm) || /\bR[XZ][A-Z]?\d/i.test(nm)) return false;
-                return m.category === 'Innengeräte' || m.category === 'Klimageräte' || m.category === 'Klimaanlagen' || notes.includes('innengerät');
-            };
-            let pool = mats.filter(m => isIndoor(m) && kwOf(m.size) > 0 && Number(m.sellingPrice) > 0);
-            if (brand) pool = pool.filter(m => (m.manufacturer || '') === brand);
-            if (!pool.length) return null;
-            const covering = pool.filter(m => kwOf(m.size) >= loadKw - 0.1).sort((a, b) => kwOf(a.size) - kwOf(b.size));
-            return covering[0] || pool.sort((a, b) => kwOf(b.size) - kwOf(a.size))[0];
+        async function calcPickDevice(loadKw, brand, multi = false, mats = null) {
+            mats = mats || await db.getAll('materials');
+            const type = multi ? 'Innengerät Multi-Split' : 'Innengerät Single-Split';
+            return calcUniqueDevices(mats.filter(m => matBauart(m) === type &&
+                (!brand || calcBrandKey(m.manufacturer) === calcBrandKey(brand)) && calcKw(m.size) >= loadKw))
+                .sort((a,b) => calcKw(a.size) - calcKw(b.size) || matNetto(a) - matNetto(b))[0] || null;
         }
 
-        // Passendes AUSSENGERÄT: Single-Split (1 Raum) oder Multi-Split (mehrere Räume)
-        async function calcPickOutdoor(igCount, totalLoad, brand) {
-            const mats = await db.getAll('materials');
-            const kwOf = v => parseFloat(String(v || '').replace(',', '.')) || 0;
-            const maxIG = (m) => {
-                const n = String(m.notes || ''); const mn = n.match(/max\.?\s*(\d+)\s*IG/i); if (mn) return parseInt(mn[1], 10);
-                const nm = ((m.name || '') + ' ' + (m.articleNumber || '')).toUpperCase();
-                const mm = nm.match(/\b(\d)\s*(?:MXM|AMW)/) || nm.match(/\bMU\s*(\d)\s*R/) || nm.match(/\bAJ\d+TXJ(\d)/);
-                return mm ? parseInt(mm[1], 10) : 0;
-            };
-            // Wie bei isIndoor(): bauart-Feld hat Vorrang vor den brüchigen Namensmustern
-            // (siehe Kommentar bei isIndoor oben - derselbe Datenqualitäts-Fund).
-            const isOutdoor = (m) => {
-                const bauart = (m.bauart || '').toLowerCase();
-                if (bauart) return bauart.includes('außengerät') || bauart.includes('aussengerät');
-                const nm = ((m.name || '') + ' ' + (m.articleNumber || '')).toUpperCase();
-                const notes = (m.notes || '').toLowerCase();
-                if (/\b\d\s*(?:MXM|AMW)/.test(nm) || /\bMU\s*\d\s*R/.test(nm) || /\bR[XZ][A-Z]?\d/.test(nm) || /\bAS\d.*EW\b/.test(nm) || /\bAJ\d+TXJ/.test(nm)) return true;
-                if (notes.includes('außengerät') || notes.includes('aussengerät') || notes.includes('multi-split-ag')) return true;
-                return m.category === 'Außengeräte' || m.category === 'Klimaanlagen';
-            };
-            let pool = mats.filter(m => isOutdoor(m) && Number(m.sellingPrice) > 0);
-            if (brand) { const b = pool.filter(m => (m.manufacturer || '') === brand); if (b.length) pool = b; }
-            if (!pool.length) return null;
+        function calcOutdoorPorts(m) {
+            const text = `${m.name || ''} ${m.articleNumber || ''} ${m.notes || ''}`;
+            const explicit = text.match(/max\.?\s*(\d+)\s*(?:IG|IE|Innengeräte|Innengeraete)|\((\d+)\s*IE\)/i);
+            if (explicit) return Number(explicit[1] || explicit[2]);
+            const code = text.match(/\b([2-5])(?:MXM|AMW)|\bMU([2-5])R|TXJ([2-5])KG|\/\s*([2-5])\s*E\b/i);
+            return Number(code?.slice(1).find(Boolean)) || 0;
+        }
 
-            if (igCount <= 1) {
-                // Single-Split-Außengerät, das die Last deckt
-                const singles = pool.filter(m => maxIG(m) <= 1 && kwOf(m.size) > 0);
-                const covering = singles.filter(m => kwOf(m.size) >= totalLoad - 0.3).sort((a, b) => kwOf(a.size) - kwOf(b.size));
-                return covering[0] || singles.sort((a, b) => kwOf(b.size) - kwOf(a.size))[0] || null;
-            }
-            // Multi-Split: genug Anschlüsse UND genug Gesamtleistung, kleinstes passendes zuerst
-            const multis = pool.filter(m => maxIG(m) >= igCount);
-            const covering = multis.filter(m => kwOf(m.size) >= totalLoad - 0.5)
-                .sort((a, b) => maxIG(a) - maxIG(b) || kwOf(a.size) - kwOf(b.size));
-            return covering[0] || multis.sort((a, b) => maxIG(a) - maxIG(b) || kwOf(b.size) - kwOf(a.size))[0] || null;
+        async function calcPickOutdoor(igCount, totalLoad, brand, mats = null) {
+            if (!brand) return null;
+            mats = mats || await db.getAll('materials');
+            const type = igCount > 1 ? 'Außengerät Multi-Split' : 'Außengerät Single-Split';
+            return calcUniqueDevices(mats.filter(m => matBauart(m) === type &&
+                calcBrandKey(m.manufacturer) === calcBrandKey(brand) && calcKw(m.size) >= totalLoad &&
+                (igCount === 1 || calcOutdoorPorts(m) >= igCount)))
+                .sort((a,b) => calcKw(a.size) - calcKw(b.size) || matNetto(a) - matNetto(b))[0] || null;
         }
 
         // Montage-/Zusatzpauschalen aus den Einstellungen (mit Fallback-Richtwerten)
         async function calcRates() {
-            const g = async (k, d) => parseFloat(String(await getSetting(k, d)).replace(',', '.')) || parseFloat(d);
+            const g = async (k, d) => {
+                const v = parseFloat(String(await getSetting(k, d)).replace(',', '.'));
+                return Number.isFinite(v) && v >= 0 ? v : Number(d);
+            };
             return {
                 montageBase: await g('rateMontageBase', '380'),
                 montagePerRoom: await g('rateMontagePerRoom', '180'),
@@ -385,17 +374,26 @@
 
         async function calcCompute() {
             const RATES = await calcRates();
-            const rooms = [];
-            let sumLoad = 0;
-            for (const r of CALC_STATE.rooms) {
-                const load = calcRoomLoad(r);
-                const dev = await calcPickDevice(load.total, CALC_STATE.brand);
-                rooms.push({ r, load, dev });
-                sumLoad += load.total;
+            const inputs = CALC_STATE.rooms.map(r => ({ r, load: calcRoomLoad(r), dev: null }));
+            const sumLoad = inputs.reduce((sum,x) => sum + x.load.total, 0);
+            const multi = inputs.length > 1;
+            const mats = await db.getAll('materials');
+            const brands = CALC_STATE.brand ? [CALC_STATE.brand] : [...new Set(mats
+                .filter(m => matBauart(m) === (multi ? 'Innengerät Multi-Split' : 'Innengerät Single-Split'))
+                .map(calcClimateBrand).filter(Boolean))];
+            const candidates = [];
+            for (const brand of brands) {
+                const rooms = await Promise.all(inputs.map(async x => ({
+                    ...x, dev: x.load.total > 0 ? await calcPickDevice(x.load.total, brand, multi, mats) : null
+                })));
+                if (rooms.some(x => !x.dev)) continue;
+                const outdoor = await calcPickOutdoor(rooms.length, sumLoad, brand, mats);
+                if (outdoor) candidates.push({ rooms, outdoor, cost: rooms.reduce((sum,x) => sum + matNetto(x.dev), matNetto(outdoor)) });
             }
-            const multi = rooms.length > 1;
-            const outdoor = await calcPickOutdoor(rooms.length, sumLoad, CALC_STATE.brand);
-            const geraeteSum = rooms.reduce((s, x) => s + (Number(x.dev?.sellingPrice) || 0), 0) + (Number(outdoor?.sellingPrice) || 0);
+            candidates.sort((a,b) => a.cost - b.cost);
+            const rooms = candidates[0]?.rooms || inputs;
+            const outdoor = candidates[0]?.outdoor || null;
+            const geraeteSum = rooms.reduce((s, x) => s + matNetto(x.dev), 0) + matNetto(outdoor);
             const montage = RATES.montageBase + RATES.montagePerRoom * rooms.length;
             const leitungen = (Number(CALC_STATE.distance) || 0) * RATES.leitungPerM * rooms.length + (Number(CALC_STATE.ductLength) || 0) * 6;
             const durchbruch = (Number(CALC_STATE.breakthrough) || 0) * RATES.durchbruch;
@@ -403,9 +401,9 @@
             const net = geraeteSum + montage + leitungen + durchbruch + extra;
             const vat = net * RATES.vat;
             return {
-                rooms, sumLoad: Math.round(sumLoad * 10) / 10, multi, outdoor,
+                rooms, complete: !!outdoor, sumLoad: Math.round(sumLoad * 10) / 10, multi, outdoor,
                 geraeteSum, montage, leitungen, durchbruch, extra, vatRate: RATES.vat, showVat: CALC_STATE.showVat !== false,
-                net: Math.round(net), vat: Math.round(vat), brutto: Math.round(net + vat),
+                net: Math.round(net * 100) / 100, vat: Math.round(vat * 100) / 100, brutto: Math.round((net + vat) * 100) / 100,
                 low: Math.round((net + vat) * 0.92), high: Math.round((net + vat) * 1.12)
             };
         }
@@ -425,7 +423,8 @@
                             <div class="mu-f">
                                 <label>Leistung</label>
                                 <select onchange="app.calcSetRoom(${i},'kw',this.value)">
-                                    ${M.availKw.map(k => `<option value="${escapeHtml(k)}" ${k === r.kw ? 'selected' : ''}>${escapeHtml(k)} kW</option>`).join('')}
+                                    <option value="" ${r.kw ? '' : 'selected'}>Leistung wählen</option>
+                                    ${M.availKw.map(k => `<option value="${escapeHtml(k)}" ${k === r.kw ? 'selected' : ''}>${escapeHtml(k.replace('.', ','))} kW</option>`).join('')}
                                 </select>
                             </div>
                             <div class="mu-f">
@@ -437,6 +436,7 @@
                                 ${r.optionen && r.optionen.length ? `
                                     <label>Modell / Bauform</label>
                                     <select onchange="app.calcSetRoom(${i},'devId',this.value)">
+                                        <option value="" disabled ${r.ig ? '' : 'selected'}>Modell wählen</option>
                                         ${r.optionen.map(o => `<option value="${escapeHtml(String(o.id))}" ${r.ig && String(o.id) === String(r.ig.id) ? 'selected' : ''}>${escapeHtml(o.name)}${o.series ? ' · ' + escapeHtml(o.series) : ''} – ${formatCurrency(matBrutto(o))}</option>`).join('')}
                                     </select>
                                     ${r.optionen.length === 1 ? '<small>nur ein Modell in dieser Leistung im Katalog</small>' : `<small>${r.optionen.length} Modelle zur Auswahl</small>`}
@@ -469,13 +469,13 @@
                             <div class="mu-sum">
                                 <div><span>Summe Innengeräte</span><strong>${M.sumKw} kW</strong></div>
                                 <div><span>Leitung gesamt</span><strong>${M.totalLen} m</strong></div>
-                                <div><span>Außengerät</span><strong>${M.ag ? escapeHtml(M.ag.name) : '– keins passend –'}</strong></div>
+                                <div><label for="calcMultiOutdoor">Außengerät (Vorschlag)</label>${M.ag ? `<select id="calcMultiOutdoor" onchange="app.calcSetGlobal('directOutdoorId',this.value)">${M.alternativen.map(o => `<option value="${escapeHtml(String(o.id))}" ${o.id === M.ag.id ? 'selected' : ''}>${escapeHtml(o.name)}</option>`).join('')}</select>` : '<strong>– kein Vorschlag –</strong>'}</div>
                             </div>
-                            ${M.ag ? `<button class="btn btn-primary" style="width:100%;margin-top:12px;" onclick="app.calcMultiToOffer()">→ Übernehmen</button>` : `
+                            ${M.ag ? `<div class="calc-note">Vorauswahl nach Marke, Leistung und Anschlusszahl. Die konkrete Kombination und zulässige Leitungslängen müssen anhand der Herstellerdaten geprüft werden.</div>
+                                <button class="btn btn-primary" style="width:100%;margin-top:12px;" onclick="app.calcMultiToOffer()">→ Positionen prüfen</button>` : `
                                 <div class="calc-note" style="margin-top:12px;color:var(--warning);">
-                                    Kein Multi-Außengerät mit mindestens ${M.units} Anschlüssen und ${M.sumKw} kW gefunden${M.brand ? ' bei ' + escapeHtml(M.brand) : ''}.
+                                    Kein Außengeräte-Vorschlag. Bitte alle Innengeräte derselben Marke und gültige Leitungslängen wählen; Leistung und Anschlusszahl müssen ausreichen.
                                 </div>`}
-                            ${M.alternativen.length > 1 ? `<div class="mu-alt">Alternativen: ${M.alternativen.slice(1).map(a => escapeHtml(a.name)).join(' · ')}</div>` : ''}
                             <div class="calc-note" style="margin-top:12px;font-size:12px;color:var(--text-muted);">
                                 Richtwerte – finaler Preis nach Besichtigung.
                             </div>
@@ -526,7 +526,7 @@
                                 <td class="num" rowspan="2" style="vertical-align:middle;font-weight:700;color:var(--accent);font-size:14px;">
                                     ${vat > 0 ? formatCurrency(setB)+'<div style="font-size:10px;font-weight:400;color:var(--text-muted);">inkl. 20% MwSt</div>' : formatCurrency(setN)}
                                     <div style="margin-top:6px;">
-                                        ${z.ig && z.ag ? `<button class="btn btn-primary btn-sm" style="font-size:11px;padding:4px 8px;" onclick="app.calcDirectToOffer('${z.ig.id}','${z.ag?.id||''}','${rowId}')">→ Übernehmen</button>` : ''}
+                                        ${z.ig && z.ag && D.validLength && P.igVK > 0 && P.agVK > 0 ? `<button class="btn btn-primary btn-sm" style="font-size:11px;padding:4px 8px;" onclick="app.calcDirectToOffer(${escapeHtml(idJS(z.ig.id))},${escapeHtml(idJS(z.ag.id))},'${rowId}')">→ Übernehmen</button>` : ''}
                                     </div>
                                 </td>
                             </tr>` : '';
@@ -560,7 +560,7 @@
                                     </label>
                                     <label style="font-size:12px;display:flex;align-items:center;gap:5px;margin-left:10px;">
                                         <input type="checkbox" ${serieVat?'checked':''} onchange="app.calcDirectSetSerieVat('${sid}',${serie.zeilen.length},this.checked)">
-                                        20% MwSt
+                                        Preis inkl. 20 % USt. anzeigen
                                     </label>
                                 </div>
                             </div>
@@ -570,7 +570,7 @@
                                         <th>Modell</th>
                                         <th>Art</th>
                                         <th>kW</th>
-                                        <th class="num">Einzelpreis</th>
+                                        <th class="num">Einzelpreis netto</th>
                                         <th class="num">Setpreis</th>
                                     </tr></thead>
                                     <tbody>${tabellenZeilen}</tbody>
@@ -607,19 +607,7 @@
                                 ${D.brand ? 'für ' + escapeHtml(D.brand) : ''} bildbar.
                             </div>
                         </div>`;
-                    })().catch(e => {
-                // Ohne diesen Fang blieb die Seite bei einem Fehler einfach leer -
-                // ohne jede Meldung, weil abgelehnte Promises hier niemand auffing.
-                console.error('Fehler beim Aufbau der Ansicht:', e);
-                if (typeof contentArea !== 'undefined' && contentArea) {
-                    contentArea.innerHTML = `<div class="empty-note" style="padding:30px;">
-                        <strong>Diese Ansicht konnte nicht geladen werden.</strong><br>
-                        <span style="font-size:12px;color:var(--text-muted);">${(e && e.message) ? String(e.message).slice(0, 200) : 'Unbekannter Fehler'}</span><br>
-                        <button class="btn btn-sm btn-primary" style="margin-top:12px;" onclick="app.navigate(app.currentPage, app.currentProjectId)">Erneut versuchen</button>
-                    </div>`;
-                }
-                if (typeof showToast === 'function') showToast('Ansicht konnte nicht geladen werden.', 'error');
-            });
+                    })();
 
                     contentArea.innerHTML = `<div class="calc-wrap">
                         <div class="calc-mode-tabs">
@@ -661,8 +649,7 @@
                 }
 
                 // ── KÜHLLAST-MODUS (bestehend) ────────────────────────────
-                const brands = [...new Set(allMats
-                    .filter(m => (m.category === 'Klimageräte' || m.category === 'Klimaanlagen' || m.category === 'Innengeräte') && m.manufacturer).map(m => m.manufacturer))].sort();
+                const brands = [...new Set(allMats.filter(m => /^Innengerät (Single|Multi)-Split$/.test(matBauart(m))).map(calcClimateBrand).filter(Boolean))].sort();
                 const res = await calcCompute();
                 // S und cur bereits oben definiert
 
@@ -684,7 +671,7 @@
                         <div class="form-group"><label>Personen</label><input type="number" min="0" value="${r.persons}" onchange="app.calcSet(${i},'persons',this.value)"></div>
                         <div class="calc-room-result">
                             Kühllast: <strong>${res.rooms[i].load.total.toFixed(1).replace('.', ',')} kW</strong>
-                            ${res.rooms[i].dev ? ` → <span class="calc-dev">${escapeHtml(res.rooms[i].dev.name)} · ${escapeHtml(res.rooms[i].dev.size)} · ${cur(res.rooms[i].dev.sellingPrice)}</span>` : ' → <span style="color:var(--warning);">kein passendes Gerät im Katalog</span>'}
+                            ${res.rooms[i].dev ? ` → <span class="calc-dev">${escapeHtml(res.rooms[i].dev.name)} · ${escapeHtml(res.rooms[i].dev.size)} · ${cur(matNetto(res.rooms[i].dev)) + ' netto'}</span>` : ' → <span style="color:var(--warning);">kein passendes Gerät im Katalog</span>'}
                         </div>
                     </div>`;
 
@@ -729,28 +716,28 @@
 
                         <div class="calc-result">
                             <div class="calc-headline">
-                                <div class="calc-price-big">${cur(res.showVat ? res.brutto : res.net)}</div>
-                                <div class="calc-price-range">${res.showVat ? `ca. ${cur(res.low)} bis ${cur(res.high)}` : 'zzgl. MwSt.'}</div>
+                                <div class="calc-price-big">${res.complete ? cur(res.showVat ? res.brutto : res.net) : 'Kein vollständiger Geräte-Vorschlag'}</div>
+                                <div class="calc-price-range">${!res.complete ? 'Kein Gesamtpreis ohne vollständige Geräteauswahl.' : 'Richtwert; Kombination und Leitungslängen nach Herstellerdaten prüfen.'}</div>
                                 <div class="calc-badges">
                                     <span class="calc-badge">Empfehlung: <strong>${res.multi ? 'Multi-Split' : 'Single-Split'}</strong></span>
                                     <span class="calc-badge">Raumlast gesamt: <strong>${res.sumLoad.toFixed(1).replace('.', ',')} kW</strong></span>
                                 </div>
                             </div>
                             <div class="calc-lines">
-                                <div class="calc-line"><span class="calc-line-label">Innengeräte (${res.rooms.length})</span><span class="calc-line-price">${cur(res.rooms.reduce((s, x) => s + (Number(x.dev?.sellingPrice) || 0), 0))}</span></div>
-                                <div class="calc-line"><span class="calc-line-label">${res.multi ? 'Multi-Außengerät' : 'Außengerät'}${res.outdoor ? ' · ' + escapeHtml(res.outdoor.name) : ''}</span><span class="calc-line-price">${res.outdoor ? cur(res.outdoor.sellingPrice) : '<span style="color:var(--warning);">fehlt im Katalog</span>'}</span></div>
+                                <div class="calc-line"><span class="calc-line-label">Innengeräte (${res.rooms.length})</span><span class="calc-line-price">${cur(res.rooms.reduce((s, x) => s + matNetto(x.dev), 0))}</span></div>
+                                <div class="calc-line"><span class="calc-line-label">${res.multi ? 'Multi-Außengerät' : 'Außengerät'}${res.outdoor ? ' · ' + escapeHtml(res.outdoor.name) : ''}</span><span class="calc-line-price">${res.outdoor ? cur(matNetto(res.outdoor)) : '<span style="color:var(--warning);">fehlt im Katalog</span>'}</span></div>
                                 <div class="calc-line"><span class="calc-line-label">Montage & Inbetriebnahme</span><span class="calc-line-price">${cur(res.montage)}</span></div>
                                 <div class="calc-line"><span class="calc-line-label">Leitungen & Kabelkanal</span><span class="calc-line-price">${cur(res.leitungen)}</span></div>
                                 <div class="calc-line"><span class="calc-line-label">Wanddurchbruch</span><span class="calc-line-price">${cur(res.durchbruch)}</span></div>
                                 ${res.extra ? `<div class="calc-line"><span class="calc-line-label">Zusatzleistungen</span><span class="calc-line-price">${cur(res.extra)}</span></div>` : ''}
-                                <div class="calc-line calc-line-sum"><span class="calc-line-label">${res.showVat ? 'Richtpreis netto' : 'Unverbindlicher Richtpreis (netto)'}</span><span class="calc-line-price">${cur(res.net)}</span></div>
-                                ${res.showVat ? `<div class="calc-line"><span class="calc-line-label">USt. ${Math.round((res.vatRate || 0.2) * 100)} %</span><span class="calc-line-price">${cur(res.vat)}</span></div>` : ''}
-                                ${res.showVat ? `<div class="calc-line calc-line-total"><span class="calc-line-label">Unverbindlicher Richtpreis</span><span class="calc-line-price">${cur(res.brutto)}</span></div>` : ''}
+                                ${res.complete ? `<div class="calc-line calc-line-sum"><span class="calc-line-label">${res.showVat ? 'Richtpreis netto' : 'Unverbindlicher Richtpreis (netto)'}</span><span class="calc-line-price">${cur(res.net)}</span></div>
+                                ${res.showVat ? `<div class="calc-line"><span class="calc-line-label">USt. ${Math.round((res.vatRate ?? 0.2) * 100)} %</span><span class="calc-line-price">${cur(res.vat)}</span></div>` : ''}
+                                ${res.showVat ? `<div class="calc-line calc-line-total"><span class="calc-line-label">Unverbindlicher Richtpreis</span><span class="calc-line-price">${cur(res.brutto)}</span></div>` : ''}` : ''}
                             </div>
                             <div class="calc-actions">
                                 <button class="btn btn-primary" onclick="app.calcToOffer()">${icon('file')} Als Projekt übernehmen</button>
-                                <button class="btn btn-outline" onclick="app.calcAiMaterials()">🧰 Materialliste</button>
-                                <button class="btn btn-outline" onclick="app.calcCopy()">📋 Zusammenfassung kopieren</button>
+                                <button class="btn btn-outline" ${res.complete ? '' : 'disabled'} onclick="app.calcAiMaterials()">🧰 Materialliste</button>
+                                <button class="btn btn-outline" ${res.complete ? '' : 'disabled'} onclick="app.calcCopy()">📋 Zusammenfassung kopieren</button>
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
@@ -814,7 +801,7 @@
                     ...orders.map(o => ({ t: 'Bestellung', title: o.supplier || 'Bestellung', at: o.updatedAt || o.createdAt, link: 'orders', id: null }))
                 ].filter(a => a.at).sort((a, b) => (b.at || '').localeCompare(a.at || '')).slice(0, 6);
 
-                const overdue = invoices.filter(inv => invoiceStatus(inv) === 'Überfällig');
+                const overdue = invoices.filter(inv => invoiceIsOverdue(inv));
                 const overdueSum = overdue.reduce((s, inv) => s + invoiceOpen(inv), 0);
 
                 // Fällige Wartungen (nächster Termin <= heute+30 Tage)
@@ -838,9 +825,7 @@
                 }
 
                 // Angebote ohne Antwort (verschickt vor > 7 Tagen, noch offen)
-                const offenStatus = (s) => !['Auftrag erhalten', 'Abgelehnt', 'Storniert'].includes(s || 'Angebot offen');
-                const sevenAgo = new Date(); sevenAgo.setDate(sevenAgo.getDate() - 7);
-                const pendingOffers = offers.filter(o => offenStatus(o.status) && new Date(o.createdAt || 0) < sevenAgo);
+                const pendingOffers = offers.filter(o => offerNeedsFollowUp(o));
 
                 // Offene Anzahlungen / Restbeträge (vereinbart − Anzahlung > 0, wenn Anzahlung erfasst)
                 const openDeposits = offers.filter(o => {
@@ -857,8 +842,8 @@
 
                 // To-do-Zeilen zusammenstellen (nur was wirklich ansteht)
                 const todos = [];
-                if (overdue.length) todos.push({ cls: 'over', icon: '⚠️', title: `${overdue.length} überfällige Rechnung${overdue.length !== 1 ? 'en' : ''}`, sub: `offen ${formatCurrency(overdueSum)} · zum Mahnen tippen`, link: 'invoices' });
-                if (pendingOffers.length) todos.push({ cls: 'soon', icon: '📨', title: `${pendingOffers.length} Angebot${pendingOffers.length !== 1 ? 'e' : ''} ohne Antwort`, sub: 'seit über 1 Woche verschickt · nachhaken', link: 'offers' });
+                if (overdue.length) todos.push({ cls: 'over', icon: '⚠️', title: `${overdue.length} überfällige Rechnung${overdue.length !== 1 ? 'en' : ''}`, sub: `offen ${formatCurrency(overdueSum)} · zum Mahnen tippen`, link: 'invoices', filter: 'overdue' });
+                if (pendingOffers.length) todos.push({ cls: 'soon', icon: '📨', title: `${pendingOffers.length} Angebot${pendingOffers.length !== 1 ? 'e' : ''} ohne Antwort`, sub: 'seit über 1 Woche verschickt · nachhaken', link: 'offers', filter: 'followup' });
                 if (mntOver.length || mntDue.length) todos.push({ cls: mntOver.length ? 'over' : 'soon', icon: '🔧', title: mntOver.length ? `${mntOver.length} Wartung${mntOver.length !== 1 ? 'en' : ''} überfällig` : `${mntDue.length} Wartung${mntDue.length !== 1 ? 'en' : ''} fällig`, sub: 'zum Öffnen tippen', link: 'maintenance' });
                 if (fgasOver || fgasDue) todos.push({ cls: fgasOver ? 'over' : 'soon', icon: '🧊', title: fgasOver ? `${fgasOver} F-Gase-Prüfung${fgasOver !== 1 ? 'en' : ''} überfällig` : `${fgasDue} F-Gase-Prüfung${fgasDue !== 1 ? 'en' : ''} bald fällig`, sub: 'Dichtheitsprüfung · tippen für Anlagen', link: 'equipment' });
                 if (openDeposits.length) todos.push({ cls: 'info', icon: '💶', title: `${openDeposits.length} offene${openDeposits.length !== 1 ? '' : 'r'} Restbetrag${openDeposits.length !== 1 ? '¨e' : ''}`.replace('¨e', 'e'), sub: `noch ${formatCurrency(openDepositsSum)} ausständig · tippen`, link: 'offers' });
@@ -874,7 +859,7 @@
                     </button>
                     ${todos.length ? `<div class="todo-center">
                         <div class="todo-head">Das steht an</div>
-                        ${todos.map(t => `<div class="todo-item ${t.cls}" onclick="app.navigate('${t.link}')">
+                        ${todos.map(t => `<div class="todo-item ${t.cls}" onclick="app.openDashboardTask('${t.link}', '${t.filter || ''}')">
                             <span class="todo-ico">${t.icon}</span>
                             <div class="todo-txt"><strong>${t.title}</strong><span>${t.sub}</span></div>
                             <span class="todo-arrow">›</span>
@@ -1133,6 +1118,11 @@
             return list;
         }
 
+        function offerNeedsFollowUp(o, now = Date.now()) {
+            const sent = Date.parse(o.sentAt || '');
+            return o.status === 'Angebot gesendet' && Number.isFinite(sent) && now - sent >= 7 * 86400000;
+        }
+
         function renderProjects(selectedProjectId = null) {
             (async () => {
                 const projects = await db.getAll('projects');
@@ -1156,6 +1146,11 @@
                         const customer = customers.find(c => String(c.id) === String(project.customerId));
                         const cooling = calculateCoolingCapacity(project.rooms || []);
                         const pm = allPM.filter(x => String(x.projectId) === String(project.id));
+                        const projectOffers = (await db.getAll('offers')).filter(o => String(o.projectId) === String(project.id))
+                            .sort((a,b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+                        const [invoices, orders] = await Promise.all(['invoices','orders'].map(s => db.getAll(s)));
+                        const projectInvoices = invoices.filter(x => String(x.projectId) === String(project.id));
+                        const projectOrders = orders.filter(x => String(x.projectId) === String(project.id));
                         const survey = project.survey || {};
                         const surveyFilled = Object.keys(survey).some(k => survey[k] !== '' && survey[k] !== null && survey[k] !== undefined && survey[k] !== false);
                         const projFieldDefs = getCustomFields('projects');
@@ -1166,6 +1161,10 @@
                             <div class="panel" id="projectDetail" style="margin-top:20px;">
                                 <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px;">
                                     <div>
+                                        <div class="ktm-project-quick">
+                                            <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('projects')">Zur Projektliste</button>
+                                            <button type="button" class="btn btn-sm btn-outline" onclick="app.copyProjectLink(${idJS(project.id)})">Projektlink kopieren</button>
+                                        </div>
                                         <h3 style="margin:0;">${escapeHtml(project.title || 'Unbenannt')}</h3>
                                         <div style="color:var(--text-muted);font-size:13px;">${customer ? `${escapeHtml(customer.firstName)} ${escapeHtml(customer.lastName)}${customer.phone ? ` · <a href="tel:${escapeHtml(String(customer.phone).replace(/\s+/g, ''))}" class="contact-link">📞 ${escapeHtml(customer.phone)}</a>` : ''}${[customer.street, customer.city].filter(Boolean).length ? ` · <a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent([customer.street, customer.city].filter(Boolean).join(', '))}" target="_blank" rel="noopener" class="contact-link">🧭 Route</a>` : ''}` : (project.source === 'Direktanfrage' ? '⚡ Direktanfrage – noch kein Kunde hinterlegt' : 'Kein Kunde zugewiesen')}</div>
                                         <div class="pc-progress" style="max-width:260px;margin-top:7px;"><div class="pc-progress-bar" style="width:${statusProgress(project.status || 'Besichtigung')}%;"></div></div>
@@ -1176,12 +1175,25 @@
                                             ${statusOptions(project.status).map(s => `<option value="${s}" ${project.status === s ? 'selected' : ''}>${s}</option>`).join('')}
                                         </select>
                                         <button class="btn btn-sm btn-outline" onclick="app.openProjectModal(${idJS(project.id)})">${icon('edit')} Bearbeiten</button>
-                                        <button class="btn btn-sm btn-primary" onclick="app.createOffer(${idJS(project.id)})">${icon('file')} Angebot</button>
+                                        <button class="btn btn-sm btn-primary" onclick="app.createOffer(${idJS(project.id)})" >${icon('file')} Neues Angebot</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.exportProjectOverviewPDF(${idJS(project.id)})">${icon('pdf')} Übersicht-PDF</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.openOrderModal(null, ${idJS(project.id)})">${icon('cart')} Bestellung</button>
                                         <button class="btn btn-sm btn-danger" onclick="app.deleteProject(${idJS(project.id)})">${icon('trash')}</button>
                                     </div>
                                 </div>
+                                <section style="margin:12px 0 16px;" aria-label="Projektdokumente">
+                                    <h4 style="margin-bottom:6px;">Dokumente zum Projekt</h4>
+                                    <div class="ktm-project-quick">
+                                      <button class="btn btn-outline btn-sm" onclick="app.openProjectDocuments('offers', ${idJS(project.id)})">Angebote (${projectOffers.length})</button>
+                                      <button class="btn btn-outline btn-sm" onclick="app.openProjectDocuments('invoices', ${idJS(project.id)})">Rechnungen (${projectInvoices.length})</button>
+                                      <button class="btn btn-outline btn-sm" onclick="app.openProjectDocuments('orders', ${idJS(project.id)})">Bestellungen (${projectOrders.length})</button>
+                                      <button class="btn btn-outline btn-sm" onclick="app.navigate('calc', ${idJS(project.id)})">Schnellrechner</button>
+                                      <button class="btn btn-outline btn-sm" onclick="app.navigate('schnellangebot', ${idJS(project.id)})">Schnell-Angebot</button>
+                                    </div>
+                                    <div aria-label="Projektangebote">
+                                    ${projectOffers.map(o => `<button type="button" class="btn btn-outline btn-sm" onclick="app.openOfferEdit(${idJS(o.id)})">${escapeHtml(o.offerNumber || 'Angebot')} · ${escapeHtml(o.status || 'Angebot offen')}</button>`).join(' ') || '<small>Noch kein Angebot zu diesem Projekt.</small>'}
+                                    </div>
+                                </section>
                                 ${project.notes ? `<p style="margin-bottom:14px;"><strong>Notizen:</strong> ${escapeHtml(project.notes)}</p>` : ''}
 
                                 ${project.source === 'Schnellrechner' && project.calcData ? (() => {
@@ -1489,9 +1501,15 @@
                     }
                 }
 
-                const colsHtml = PIPELINE_COLS.map(col => {
+                const q = (listFilters.projects?.q || '').toLowerCase();
+                const stage = listFilters.projects?.stage || '';
+                const colsHtml = PIPELINE_COLS.filter(col => !stage || col.key === stage).map(col => {
                     const colProjects = projects
                         .filter(p => col.statuses.includes(p.status || 'Neu'))
+                        .filter(p => {
+                            const c = customers.find(c => String(c.id) === String(p.customerId));
+                            return [p.title, c?.firstName, c?.lastName, c?.company].join(' ').toLowerCase().includes(q);
+                        })
                         .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
                     return `
                         <div class="pipe-col" data-status="${col.statuses[0]}"
@@ -1526,10 +1544,17 @@
                         <div style="font-weight:700;font-size:16px;">Projekt-Pipeline <small style="color:var(--text-muted);font-weight:500;">– Karten per Drag & Drop verschieben</small></div>
                         <button class="btn btn-primary" onclick="app.openProjectModal()">${icon('plus')} Neues Projekt</button>
                     </div>
-                    <div class="pipeline">${colsHtml}</div>
-                    ${detailHtml}
+                    ${selectedProjectId ? (detailHtml || '<p>Projekt in dieser Datenbank nicht gefunden.</p>') : `
+                    <div class="toolbar">
+                        <label>Projektsuche <input id="ktmProjectSearch" type="search" value="${escapeHtml(listFilters.projects?.q || '')}"></label>
+                        <label>Phase <select id="ktmProjectStage"><option value="">Alle</option>${PIPELINE_COLS.map(c => `<option value="${escapeHtml(c.key)}" ${stage === c.key ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}</select></label>
+                    </div>
+                    <div class="pipeline">${colsHtml}</div>`}
+
                 `;
 
+                document.getElementById('ktmProjectSearch')?.addEventListener('change', e => { listFilters.projects.q = e.target.value.trim(); renderProjects(); });
+                document.getElementById('ktmProjectStage')?.addEventListener('change', e => { listFilters.projects.stage = e.target.value; renderProjects(); });
                 if (selectedProjectId) {
                     const proj2 = projects.find(p => String(p.id) === String(selectedProjectId));
                     const projRooms = allRooms.filter(r => String(r.projectId) === String(selectedProjectId));
@@ -1637,6 +1662,64 @@
             return { label: 'Kein Bestand', cls: 'st-none' };
         }
 
+        function catalogText(v) {
+            return String(v ?? '').trim().toLowerCase().replace(/×/g,'x')
+                .replace(/²/g,'2').replace(/″/g,'"').replace(/\s+/g,' ');
+        }
+        function catalogArticle(v) { return catalogText(v).replace(/\s/g,''); }
+        function catalogPackLength(m) {
+            return ['rolle','bund','stange'].includes(catalogText(m?.unit)) ? (Number(m.bundleLength) || 0) : 0;
+        }
+        function catalogUnitOptions(m) {
+            if (!m) return [];
+            const unit = String(m.unit || 'Stk');
+            return catalogPackLength(m) > 0 ? [unit, 'm'] : [unit];
+        }
+        function catalogDescription(m) {
+            return [m.name, m.manufacturer, m.articleNumber, m.size, m.category || 'Ohne Kategorie'].filter(Boolean).join(' · ');
+        }
+        function catalogMatches(m, query) {
+            const hay = catalogText(catalogDescription(m));
+            return catalogText(query).split(' ').filter(Boolean).every(token => hay.includes(token));
+        }
+        function catalogGroups(mats) {
+            const brands = new Map(), groups = new Map();
+            for (const m of mats) {
+                const b = catalogText(m.manufacturer), a = catalogArticle(m.articleNumber);
+                if (!b || !a || !/^[a-z0-9][a-z0-9.\-+/_]*$/.test(a) || a.length < 5) continue;
+                if (!brands.has(b)) brands.set(b,new Set());
+                brands.get(b).add(a);
+            }
+            for (const m of mats) {
+                const b = catalogText(m.manufacturer);
+                let a = catalogArticle(m.articleNumber);
+                if (!a && b && m.category === 'Klimageräte') {
+                    const tokens = catalogText(m.name).match(/[a-z0-9][a-z0-9.\-+/_]*/g) || [];
+                    const candidates = [...new Set(tokens.filter(t => brands.get(b)?.has(t)))];
+                    if (candidates.length === 1) a = candidates[0];
+                }
+                // Compare exact variants only. References, set suffixes and pack units
+                // remain separate; no record is removed from the database.
+                const sizeRaw = catalogText(m.size).replace(/ k?w$/,'');
+                const size = m.category === 'Klimageräte' && /^[0-9]+([.,][0-9]+)?$/.test(sizeRaw)
+                    ? String(Number(sizeRaw.replace(',','.'))) : sizeRaw;
+                const base = b && a && /^[a-z0-9][a-z0-9.\-+/_]*$/.test(a)
+                    ? JSON.stringify([b,a,catalogText(m.category),catalogText(matBauart(m)),catalogText(m.unit || 'Stk'),catalogPackLength(m),size])
+                    : 'id:' + String(m.id);
+                if (!groups.has(base)) groups.set(base,[]);
+                groups.get(base).push(m);
+            }
+            return Array.from(groups.values()).map(rows => {
+                const sorted = rows.slice().sort((a,b) =>
+                    Number(!!b.articleNumber) - Number(!!a.articleNumber) ||
+                    Number(Number(b.purchasePrice)>0) - Number(Number(a.purchasePrice)>0) ||
+                    Number(matNetto(b)>0) - Number(matNetto(a)>0));
+                const prices = new Set(rows.map(m => matNetto(m).toFixed(2)));
+                const eks = new Set(rows.map(m => Number(m.purchasePrice)||0).filter(x=>x>0));
+                return { main: sorted[0], rows: sorted, conflict: prices.size > 1 || eks.size > 1 };
+            });
+        }
+
         function renderMaterials() {
             (async () => {
                 const materials = await db.getAll('materials');
@@ -1652,13 +1735,15 @@
                     return true;
                 });
 
-                // --------- Intelligente Sofort-Suche: springt direkt zu Produkten ---------
+                // Ein und derselbe sichtbare Materialstamm in Ordnern, Suche
+                // und Projektauswahl; Preisvarianten bleiben prüfbar.
                 const searching = q.length >= 2;
-                if (searching) {
-                    pool = pool.filter(m => `${m.name || ''} ${m.manufacturer || ''} ${m.series || ''} ${m.articleNumber || ''} ${m.size || ''} ${m.category || ''} ${m.bauart || ''} ${m.notes || ''}`.toLowerCase().includes(q));
-                }
+                const visibleGroups = catalogGroups(pool).filter(g => !searching || g.rows.some(m => catalogMatches(m,q)));
+                const priceConflictIds = new Set(visibleGroups.filter(g=>g.conflict).flatMap(g=>g.rows.map(m=>String(m.id))));
+                pool = visibleGroups.flatMap(g => g.conflict ? g.rows : [g.main]);
 
                 const inScope = pool.filter(m => {
+                    if (searching) return true;
                     if (F.cat && (m.category || 'Ohne Kategorie') !== F.cat) return false;
                     if (F.hersteller && (m.manufacturer || 'Ohne Hersteller') !== F.hersteller) return false;
                     if (F.serie && (m.series || 'Ohne Serie') !== F.serie) return false;
@@ -1709,14 +1794,13 @@
                     }
                     const cats = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length);
                     const folderCard = (segLabel, fullPath, list) => {
-                        const img = list.find(m => (m.images && m.images[0]) || m.image);
-                        const imgSrc = img ? (img.images && img.images[0] ? img.images[0] : img.image) : null;
+                        const img = list.find(m => materialPhotoInfo(m).length);
                         const upd = Math.max(...list.map(m => new Date(m.updatedAt || m.createdAt || 0).getTime() || 0));
                         const pathEsc = escapeHtml(fullPath).replace(/'/g, "\\'");
                         return `<div class="mat-card mat-cat" draggable="true" data-catpath="${escapeHtml(fullPath)}"
                                 ondragstart="app.matCatDragStart(event, '${pathEsc}')" ondragover="event.preventDefault(); this.classList.add('drag-over');" ondragleave="this.classList.remove('drag-over');" ondrop="app.matCatDrop(event, '${pathEsc}')"
                                 onclick="app.matOpenCatPath('${pathEsc}')">
-                            <div class="mat-cat-ico">${imgSrc ? `<img src="${imgSrc}">` : matCatIcon(segLabel)}</div>
+                            <div class="mat-cat-ico">${materialPhotoMarkup(img, { fallback: matCatIcon(segLabel) })}</div>
                             <div class="mat-card-body">
                                 <div class="mat-card-title">${escapeHtml(segLabel)}</div>
                                 <div class="mat-card-sub">${list.length} Produkt${list.length !== 1 ? 'e' : ''}${upd > 0 ? ' · Stand ' + formatDate(new Date(upd).toISOString()) : ''}</div>
@@ -1824,16 +1908,16 @@
                         const _bl = matBundleLength(m);
                         const perM = (['Rolle', 'Bund', 'Stange'].includes(m.unit || '') && _bl > 0 && Number(m.sellingPrice) > 0)
                             ? `<div class="mat-perm">${formatCurrency(matUnitPrice(m, 'm'))} / m inkl. · Bund ${_bl} m</div>` : '';
-                        const imgs = Array.isArray(m.images) && m.images.length ? m.images : (m.image ? [m.image] : []);
+                        const imgs = materialPhotoInfo(m);
                         return `<div class="mat-card mat-product" draggable="true" ondragstart="app.matProductDragStart(event, ${idJS(m.id)})" onclick="app.openMaterialDetail(${idJS(m.id)})">
                             <button class="mat-fav ${m.favorite ? 'on' : ''}" onclick="event.stopPropagation(); app.toggleFavorite(${idJS(m.id)})" title="Favorit">${m.favorite ? '★' : '☆'}</button><button class="mat-move" onclick="event.stopPropagation(); app.moveMaterialToCategory(${idJS(m.id)})" title="In andere Kategorie verschieben">⇄</button>
-                            <div class="mat-product-img">${imgs.length ? `<img src="${imgs[0]}">` : `<span>${matCatIcon(m.category)}</span>`}${imgs.length > 1 ? `<span class="mat-img-count">📷 ${imgs.length}</span>` : ''}</div>
+                            <div class="mat-product-img">${materialPhotoMarkup(m, { fallback: matCatIcon(m.category) })}${imgs.length > 1 ? `<span class="mat-img-count">📷 ${imgs.length}</span>` : ''}</div>
                             <div class="mat-card-body">
                                 <div class="mat-card-title">${escapeHtml(m.name)}</div>
                                 <div class="mat-card-sub">${[m.manufacturer, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
                                 ${m.articleNumber ? `<div class="mat-card-art">Art. ${escapeHtml(m.articleNumber)}</div>` : ''}
                                 <div class="mat-card-foot">
-                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${formatCurrency(matBrutto(m))}<small> inkl. 20 % ✎</small>${perM}</div>
+                                    ${priceConflictIds.has(String(m.id)) ? '<small class="mat-card-sub">⚠ Preisvariante</small>' : ''}<div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${formatCurrency(matBrutto(m))}<small> inkl. 20 % ✎</small>${perM}</div>
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
@@ -1864,20 +1948,20 @@
                         const _bl = matBundleLength(m);
                         const perM = (['Rolle','Bund','Stange'].includes(m.unit || '') && _bl > 0 && Number(m.sellingPrice) > 0)
                             ? `<div class="mat-perm">${formatCurrency(matUnitPrice(m, 'm'))} / m inkl. · Bund ${_bl} m</div>` : '';
-                        const imgs = Array.isArray(m.images) && m.images.length ? m.images : (m.image ? [m.image] : []);
+                        const imgs = materialPhotoInfo(m);
                         const isSel = selected.has(String(m.id));
                         const clickAction = selectMode ? `app.matToggleSelect(${idJS(m.id)})` : `app.openMaterialDetail(${idJS(m.id)})`;
                         return `<div class="mat-card mat-product ${selectMode ? 'mat-select-mode' : ''} ${isSel ? 'mat-selected' : ''}"
                                 draggable="${selectMode ? 'false' : 'true'}" ondragstart="app.matProductDragStart(event, ${idJS(m.id)})"
                                 onclick="${clickAction}">
                             ${selectMode ? `<div class="mat-select-cb ${isSel ? 'on' : ''}">${isSel ? '✓' : ''}</div>` : `<button class="mat-fav ${m.favorite ? 'on' : ''}" onclick="event.stopPropagation(); app.toggleFavorite(${idJS(m.id)})" title="Favorit">${m.favorite ? '★' : '☆'}</button><button class="mat-move" onclick="event.stopPropagation(); app.moveMaterialToCategory(${idJS(m.id)})" title="In andere Kategorie verschieben">⇄</button>`}
-                            <div class="mat-product-img">${imgs.length ? `<img src="${imgs[0]}">` : `<span>${matCatIcon(m.category)}</span>`}${imgs.length > 1 ? `<span class="mat-img-count">📷 ${imgs.length}</span>` : ''}</div>
+                            <div class="mat-product-img">${materialPhotoMarkup(m, { fallback: matCatIcon(m.category) })}${imgs.length > 1 ? `<span class="mat-img-count">📷 ${imgs.length}</span>` : ''}</div>
                             <div class="mat-card-body">
                                 <div class="mat-card-title">${escapeHtml(m.name)}</div>
                                 <div class="mat-card-sub">${[m.manufacturer, m.series, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
                                 ${m.articleNumber ? `<div class="mat-card-art">Art. ${escapeHtml(m.articleNumber)}</div>` : ''}
                                 <div class="mat-card-foot">
-                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${formatCurrency(matBrutto(m))}<small> inkl. 20 % ✎</small>${perM}</div>
+                                    ${priceConflictIds.has(String(m.id)) ? '<small class="mat-card-sub">⚠ Preisvariante</small>' : ''}<div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${formatCurrency(matBrutto(m))}<small> inkl. 20 % ✎</small>${perM}</div>
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
@@ -2030,7 +2114,8 @@
                     const cust = proj ? customers.find(c => String(c.id) === String(proj.customerId)) : null;
                     const hay = `${o.offerNumber || ''} ${proj?.title || ''} ${cust ? cust.firstName + ' ' + cust.lastName : ''}`.toLowerCase();
                     if (q && !hay.includes(q)) return false;
-                    if (statusFilter && (o.status || 'Angebot offen') !== statusFilter) return false;
+                    if (statusFilter === 'followup' ? !offerNeedsFollowUp(o) : statusFilter && (o.status || 'Angebot offen') !== statusFilter) return false;
+                    if (app.currentPage === 'offers' && app.currentProjectId != null && String(o.projectId) !== String(app.currentProjectId)) return false;
                     return true;
                 }).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
@@ -2042,13 +2127,14 @@
                         </div>
                         <select class="filter-select" id="offStatusFilter">
                             <option value="">Alle Status</option>
+                            <option value="followup" ${statusFilter === 'followup' ? 'selected' : ''}>Versandt ohne Antwort · ab 7 Tagen</option>
                             ${statuses.map(s => `<option value="${escapeHtml(s)}" ${statusFilter === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
                         </select>
                         <div class="toolbar-spacer"></div>
                         <button class="btn btn-outline btn-sm" onclick="app.exportOffersExcel()">Excel Export</button>
                         <button class="btn btn-primary" onclick="app.createOfferFlow()">${icon('plus')} Neues Angebot</button>
                     </div>
-                    <div class="table-container">
+                    <div class="table-container ktm-mobile-cards">
                         <table>
                             <thead><tr><th>Nummer</th><th>Kunde / Projekt</th><th>Datum</th><th>Gesamtbetrag</th><th>🔒 Gewinn</th><th>Status</th><th style="text-align:right;">Aktionen</th></tr></thead>
                             <tbody>
@@ -2059,9 +2145,9 @@
                                     const profitCell = p.hasData
                                         ? `<td><div class="mg-badge ${p.complete ? marginColor(p.margin) : 'mg-yellow'}" onclick="event.stopPropagation(); app.showOfferDiagnosis(${idJS(o.id)})" title="Klick für Details">${p.profit >= 0 ? '+' : ''}${formatCurrency(p.profit)}<span class="mg-pct">${p.margin.toFixed(1)}%</span></div>${!p.complete ? `<div class="mg-note mg-note--click" onclick="event.stopPropagation(); app.showMissingEkQuick(${idJS(o.id)})" title="Klick: fehlende Einkaufspreise direkt eintragen">⚠️ ${p.missingCount} × EK fehlt ›</div>` : ''}</td>`
                                         : `<td><span class="mg-na">–</span></td>`;
-                                    return `<tr class="offer-row" style="cursor:pointer;" title="Klick: Angebot bearbeiten" onclick="app.openOfferEdit(${idJS(o.id)})">
-                                        <td><strong>${escapeHtml(o.offerNumber || 'Angebot')}</strong><div style="font-size:10.5px;color:var(--text-muted);">✎ bearbeiten</div></td>
-                                        <td>${escapeHtml(cust ? customerDisplayName(cust) : '-')}${proj ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(proj.title || '')}</div>` : ''}</td>
+                                    return `<tr class="offer-row">
+                                        <td><button type="button" class="btn btn-sm btn-outline" onclick="app.openOfferEdit(${idJS(o.id)})" title="Angebot bearbeiten">${escapeHtml(o.offerNumber || 'Angebot')}</button></td>
+                                        <td>${escapeHtml(cust ? customerDisplayName(cust) : '-')}${proj ? `<div><button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('projects', ${idJS(proj.id)})" title="Projekt öffnen">${escapeHtml(proj.title || 'Projekt öffnen')}</button></div>` : ''}</td>
                                         <td>${formatDate(o.createdAt)}</td>
                                         ${(() => {
                                             // Immer neu rechnen: der gespeicherte totalPrice stammt aus dem
@@ -2073,14 +2159,17 @@
                                         })()}${(Number(o.depositAmount) > 0) ? `<div style="font-size:11px;color:var(--success);">Anz. ${formatCurrency(o.depositAmount)} · Rest ${formatCurrency(Math.max(0, ((o.agreedPrice != null && o.agreedPrice !== '') ? Number(o.agreedPrice) : ((typeof recomputeOffer === 'function' ? recomputeOffer(o).total : Number(o.totalPrice || 0)))) - Number(o.depositAmount)))}</div>` : ''}</td>
                                         ${profitCell}
                                         <td><span class="status-badge ${getStatusClass(o.status || 'Angebot offen')}">${escapeHtml(o.status || 'Angebot offen')}</span></td>
-                                        <td style="text-align:right;white-space:nowrap;" onclick="event.stopPropagation();">
+                                        <td style="text-align:right;" onclick="event.stopPropagation();">
+                                            <details class="ktm-row-actions"><summary>Aktionen</summary>
+                                            ${o.status === 'Angebot offen' || !o.status || (o.status === 'Angebot gesendet' && !o.sentAt) ? `<button class="btn btn-sm btn-outline" onclick="app.markOfferSent(${idJS(o.id)})">Versand erfassen</button>` : ''}
                                             <button class="btn btn-sm btn-primary" onclick="app.promptExportOfferPDF(${idJS(o.id)})">${icon('pdf')} PDF</button>
                                             <button class="btn btn-sm btn-outline" onclick="app.promptExportOfferPDF(${idJS(o.id)})" title="Per WhatsApp, E-Mail o. Ä. teilen">📤 Teilen</button>
                                             <button class="btn btn-sm btn-outline" title="Variante mit anderer Klimamarke – alles andere bleibt gleich" onclick="app.createOfferVariant(${idJS(o.id)})">⇄ Variante</button>
                                             <button class="btn btn-sm btn-outline" title="Anzahlung & vereinbarter Preis" onclick="app.openOfferPayment(${idJS(o.id)})">💶 Zahlung</button>
                                             <button class="btn btn-sm btn-outline" title="Material aus diesem Angebot bestellen" onclick="app.createOrderFromOffer(${idJS(o.id)})">🛒 Bestellen</button>
                                             <button class="btn btn-sm btn-outline" title="Rechnung aus diesem Angebot erzeugen" onclick="app.createInvoiceFromOffer(${idJS(o.id)})">🧾 Rechnung</button>
-                                            <button class="btn btn-sm btn-danger" onclick="app.deleteOffer(${idJS(o.id)})">${icon('trash')}</button>
+                                            <button class="btn btn-sm btn-danger" onclick="app.deleteOffer(${idJS(o.id)})">${icon('trash')} Löschen</button>
+                                            </details>
                                         </td>
                                     </tr>`;
                                 }).join('') || `<tr><td colspan="6" style="padding:0;"><div class="empty-state"><div style="font-size:40px;">📄</div><p>Noch keine Angebote.<br>Angebote erstellst du aus einem Projekt – oder direkt über den Schnellrechner.</p><button class="btn btn-primary" onclick="app.navigate('calc')">🔢 Zum Schnellrechner</button></div></td></tr>`}
@@ -2137,6 +2226,7 @@
                     const hay = `${o.supplier || ''} ${o.items || ''} ${proj?.title || ''} ${cust ? cust.firstName + ' ' + cust.lastName : ''}`.toLowerCase();
                     if (q && !hay.includes(q)) return false;
                     if (statusFilter && (o.status || 'Offen') !== statusFilter) return false;
+                    if (app.currentPage === 'orders' && app.currentProjectId != null && String(o.projectId) !== String(app.currentProjectId)) return false;
                     return true;
                 }).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
@@ -2538,16 +2628,16 @@
                     </div>
                     <div class="nav-card" onclick="app.restoreBackup()">
                         <div class="card-icon green">📥</div>
-                        <div><div class="card-title">Backup wiederherstellen</div><div class="card-subtitle">Daten aus Datei laden</div></div>
+                        <div><div class="card-title">Backup wiederherstellen</div><div class="card-subtitle">Vorschau und Wiederherstellung in getrennter lokaler Kopie</div></div>
                     </div>
                     <div class="nav-card" onclick="app.exportAllExcel()">
                         <div class="card-icon purple">📊</div>
                         <div><div class="card-title">Komplett-Export</div><div class="card-subtitle">Alle Daten als Excel</div></div>
                     </div>
-                    <div class="nav-card" onclick="app.importAllExcel()">
+                    ${KTM_SANDBOX ? `<div class="nav-card" onclick="app.importAllExcel()">
                         <div class="card-icon amber">📤</div>
                         <div><div class="card-title">Komplett-Import</div><div class="card-subtitle">Daten aus Excel importieren</div></div>
-                    </div>
+                    </div>` : ''}
                 </div>
             `;
         }

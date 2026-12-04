@@ -1997,3 +1997,39 @@
 /* ---- Pruefbuch / Anlagenbuch ---- */
 .pb-stamm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .pb-faellig { margin-top: 10px; }
+
+/* Produktfotos im Katalog und in der Materialauswahl. */
+.ktm-material-photo[hidden] { display: none !important; }
+.ktm-material-photo:not([hidden]) + .ktm-material-img-fallback { display: none; }
+.ktm-picker-model { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+.ktm-picker-model .ktm-material-photo { width: 52px; height: 40px; flex: 0 0 52px; object-fit: contain; border-radius: 6px; background: #fff; }
+.ktm-photo-credits { margin-top: .35rem; font-size: .75rem; overflow-wrap: anywhere; }
+
+/* Projekt- und Katalogpflege: native Tastaturbedienung und schmale Bildschirme */
+button.nav-item, button.nav-group-head { width:100%; text-align:left; font:inherit; border:0; cursor:pointer; }
+button.nav-item:not(.active), button.nav-group-head { background:transparent; }
+button.nav-item:not(.active):hover, button.nav-group-head:hover { background:var(--bg-tertiary); }
+:focus-visible { outline:2px solid var(--accent) !important; outline-offset:3px; }
+#ktmTestBanner { padding:7px 14px; background:#fff0c1; color:#392c03; font-size:.85rem; }
+.ktm-catalog-tabs, .ktm-project-quick { display:flex; gap:7px; flex-wrap:wrap; margin:0 0 12px; }
+.ktm-row-actions { white-space:normal; }
+.ktm-row-actions summary { cursor:pointer; font-weight:600; }
+.ktm-row-actions .btn { margin:3px; }
+.ktm-calendar-agenda, #ktmSearchToggle { display:none; }
+@media (max-width:680px) {
+  .ktm-mobile-cards { overflow:visible; border:0; box-shadow:none; background:none; }
+  .ktm-mobile-cards table, .ktm-mobile-cards tbody { display:block; min-width:0; }
+  .ktm-mobile-cards thead { display:none; }
+  .ktm-mobile-cards tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; background:var(--bg-secondary); border:1px solid var(--border); border-radius:12px; padding:10px; margin-bottom:9px; }
+  .ktm-mobile-cards td { display:block; border:0; white-space:normal !important; min-width:0; overflow-wrap:anywhere; padding:4px; }
+  .ktm-mobile-cards td:first-child, .ktm-mobile-cards td:last-child, .ktm-mobile-cards td[colspan] { grid-column:1 / -1; text-align:left !important; }
+  .ktm-calendar-agenda { display:grid; gap:12px; }
+  .ktm-calendar-agenda h3 { font-size:1rem; margin-bottom:6px; }
+  .ktm-calendar-agenda button { display:flex; width:100%; justify-content:flex-start; margin-bottom:5px; }
+  .cal-layout { display:none; }
+}
+@media (max-width:400px) {
+  #ktmSearchToggle { display:inline-flex; }
+  #topbar.ktm-search-open .search-box { display:block; position:absolute; inset:100% 10px auto; width:auto; z-index:12; background:var(--bg-secondary); padding:4px; box-shadow:0 6px 12px #0002; }
+  #topbar.ktm-search-open { position:relative; }
+}

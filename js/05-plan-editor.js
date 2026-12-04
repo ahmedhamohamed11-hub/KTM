@@ -580,30 +580,8 @@
             },
 
             // Auto-Positionen eines Raums anlegen UND bestehende automatische Mengen aktualisieren
-            async _syncRoomAutoMaterials(projectId, roomId, roomName, tech) {
-                const wanted = this._roomWantedMaterials(tech);
-                if (!wanted.length) return 0;
-                const existing = ((await db.getByIndex('projectMaterials', 'projectId', projectId)) || []).filter(x => String(x.roomId) === String(roomId));
-                let changed = 0;
-                for (const w of wanted) {
-                    const mat = await this._ensureCatalogMaterial(w.name, w.size, w.category, w.unit);
-                    // Dubletten-Regel: gleiches Material + gleiche Einheit + gleicher Raum = EINE Position,
-                    // egal ob sie von der Raum- oder der Projekt-Automatik stammt
-                    const ex = existing.find(x => String(x.materialId) === String(mat.id)
-                        && (x.unit || 'Stk') === w.unit
-                        && String(x.roomId ?? '') === String(roomId ?? ''));
-                    if (ex) {
-                        if ((ex.note || '').includes('automatisch') && Number(ex.quantity) !== w.qty) {
-                            ex.quantity = w.qty;
-                            await db.put('projectMaterials', ex);
-                            changed++;
-                        }
-                    } else {
-                        await db.add('projectMaterials', { projectId, materialId: mat.id, roomId, quantity: w.qty, unit: w.unit, size: w.size || '', price: matUnitPrice(mat, w.unit), note: `${roomName} – automatisch` });
-                        changed++;
-                    }
-                }
-                return changed;
+            async _syncRoomAutoMaterials(projectId, roomId, roomName, tech, issues = []) {
+                return this._applyRoomAutoMaterials(projectId,roomId,roomName,tech,new Set(),issues);
             },
 
             // Gezeichnete Leitungen/Symbole des Plans in die Räume + Materialliste übernehmen
@@ -637,6 +615,7 @@
 
                 const r1 = v => Math.round(v * 10) / 10;
                 let updatedRooms = 0, changedMat = 0;
+                const catalogIssues=[];
                 for (const room of rooms) {
                     const acc = perRoom.get(String(room.id));
                     const tech = { ...(room.tech || {}) };
@@ -652,12 +631,13 @@
                         await db.put('rooms', { ...room, tech });
                         updatedRooms++;
                     }
-                    changedMat += await this._syncRoomAutoMaterials(projectId, room.id, room.name || 'Raum', tech);
+                    changedMat += await this._syncRoomAutoMaterials(projectId, room.id, room.name || 'Raum', tech, catalogIssues);
                 }
 
                 await refreshProjectSummary(projectId);
                 if (!silent) {
                     showToast(`Plan übernommen: ${updatedRooms} Raum/Räume aktualisiert, ${changedMat} Materialposition(en) angepasst.`, 'success');
+                    this._showProjectCatalogGaps(projectId,catalogIssues);
                     app.reloadProject(projectId);
                 } else if (updatedRooms > 0 || changedMat > 0) {
                     planUpdateStatus(`🔄 ${updatedRooms} Räume · ${changedMat} Material automatisch aktualisiert`);

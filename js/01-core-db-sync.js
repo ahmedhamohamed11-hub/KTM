@@ -2,6 +2,7 @@
         // ============================================================
         // ============ SUPABASE CONFIG & HELPER ======================
         // ============================================================
+        const KTM_SANDBOX = true; // GitHub test branch only; never merge directly.
         const SUPABASE_URL = 'https://byajcepqydkyoegztcgj.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_s3zhy_TO4KWnVQN1XSYDHg_zcOwA6Qn';
 
@@ -10,7 +11,7 @@
         let sb = null;
         let supabaseAvailable = false;
         try {
-            if (window.supabase && typeof window.supabase.createClient === 'function') {
+            if (!KTM_SANDBOX && window.supabase && typeof window.supabase.createClient === 'function') {
                 sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
                 supabaseAvailable = true;
             } else {
@@ -38,6 +39,7 @@
   roomId: 'room_id',
   customData: 'custom_data',
   invoiceNumber: 'invoice_number',
+  sentAt: 'sent_at',
   offerId: 'offer_id',
   dueDate: 'due_date',
   skontoRate: 'skonto_rate',
@@ -93,7 +95,10 @@ function toSnake(o) {
         // existiert dort nicht, und die Selbstheilung musste sie bei JEDEM Push
         // erneut entfernen - ein unnoetiger zusaetzlicher Server-Roundtrip pro Satz.
         if (['_synced', '_remote', '_pushedAt', 'rooms', 'images', 'offers'].includes(k)) continue;
-        r[FIELD_MAP[k] || k] = o[k];
+        // Alte Angebotsentwürfe speichern „kein vereinbarter Preis“ als Leertext.
+        // Supabase erwartet eine Zahl oder null. Eine echte 0 bleibt unverändert.
+        r[FIELD_MAP[k] || k] = (k === 'agreedPrice' || k === 'agreed_price') &&
+            typeof o[k] === 'string' && o[k].trim() === '' ? null : o[k];
     }
     return r;
 }
@@ -141,7 +146,7 @@ function toSnake(o) {
                         done(reject, new Error('Datenbank antwortet nicht (Zeitüberschreitung).'));
                     }, 6000);
 
-                    const req = indexedDB.open('KTM_DB', 10);
+                    const req = indexedDB.open(KTM_SANDBOX ? 'KTM_Testisolierung' : 'KTM_DB', 10);
                     req.onupgradeneeded = (e) => {
                         const db = e.target.result;
                         const tx = e.target.transaction;
@@ -385,25 +390,141 @@ async put(storeName, data) {
                 return out;
             }
 
-            async importAllData(data) {
-                // Nur Stores anfassen, die im Backup ueberhaupt vorkommen. Ein
-                // aelteres Backup (Version 2.0) enthaelt z.B. keine Anlagen - deren
-                // vorhandene Daten duerfen dann NICHT geleert werden.
-                const vorhanden = ALL_STORES.filter(s => Array.isArray(data[s]));
-                for (const s of vorhanden) await this.clear(s);
-                for (const s of vorhanden) {
+            inspectBackup(data) {
+                if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Das Backup muss ein JSON-Objekt sein.');
+                const counts = {};
+                for (const s of ALL_STORES) {
+                    if (!Object.hasOwn(data, s)) continue;
+                    if (!Array.isArray(data[s])) throw new Error(`Ungültiger Bereich: ${s}.`);
+                    const keys = new Set();
                     for (const rec of data[s]) {
-                        if (s === 'settings') await this.putLocalOnly(s, rec);
-                        else await this.addLocalOnly(s, rec);
+                        if (!rec || typeof rec !== 'object' || Array.isArray(rec)) throw new Error(`Ungültiger Datensatz: ${s}.`);
+                        const key = rec[s === 'settings' ? 'key' : 'id'];
+                        if (!(typeof key === 'string' && key.trim()) && !(s !== 'settings' && Number.isSafeInteger(key)))
+                            throw new Error(`Fehlender oder ungültiger Schlüssel: ${s}.`);
+                        if (keys.has(String(key))) throw new Error(`Doppelter Schlüssel in ${s}.`);
+                        keys.add(String(key));
                     }
+                    counts[s] = data[s].length;
                 }
-                const fehlend = ALL_STORES.filter(s => !Array.isArray(data[s]));
-                if (fehlend.length) {
-                    console.warn('Backup enthielt diese Bereiche nicht (bestehende Daten bleiben erhalten):', fehlend.join(', '));
-                }
-                backgroundSyncPush().catch(e => console.warn('Sync nach Import:', e));
-                return { wiederhergestellt: vorhanden, uebersprungen: fehlend };
+                if (!Object.keys(counts).length) throw new Error('Keine bekannten Datenbereiche enthalten.');
+                return counts;
             }
+
+            async importAllData(data) {
+                if (!['localhost','127.0.0.1'].includes(location.hostname)) throw new Error('Wiederherstellung ist nur in der isolierten Testkopie erlaubt.');
+                const counts = this.inspectBackup(data);
+                const stores = Object.keys(counts);
+                await new Promise((resolve, reject) => {
+                    const tx = this.db.transaction(stores, 'readwrite');
+                    tx.oncomplete = resolve;
+                    tx.onabort = () => reject(tx.error || new Error('Import abgebrochen, bisherige Daten unverändert.'));
+                    try {
+                        for (const s of stores) {
+                            const os = tx.objectStore(s);
+                            os.clear();
+                            for (const row of data[s]) os.add(row);
+                        }
+                    } catch (e) { tx.abort(); reject(e); }
+                });
+                return { wiederhergestellt: stores, uebersprungen: ALL_STORES.filter(s => !stores.includes(s)) };
+            }
+
+            async addMaterialsBatch(rows) {
+                const now = new Date().toISOString();
+                await new Promise((resolve, reject) => {
+                    const tx = this.db.transaction('materials', 'readwrite');
+                    tx.oncomplete = resolve;
+                    tx.onabort = () => reject(tx.error || new Error('Materialimport abgebrochen.'));
+                    const store = tx.objectStore('materials');
+                    const read = store.getAll();
+                    read.onsuccess = () => {
+                        try {
+                            const keys = new Set(read.result.map(ktmMaterialImportKey));
+                            for (const row of rows) {
+                                const key = ktmMaterialImportKey(row);
+                                if (keys.has(key)) throw new Error('Katalog hat sich geändert.');
+                                keys.add(key);
+                                store.add({ ...row, id: generateUUID(), createdAt: now, updatedAt: now, _synced: false });
+                            }
+                        } catch (e) { tx.abort(); reject(e); }
+                    };
+                });
+                backgroundSyncPush().catch(e => console.warn('Materialimport-Sync:', e));
+            }
+
+            async issueInvoice(row, acknowledgedId = null) {
+                const now = new Date().toISOString();
+                const data = { ...row, id: generateUUID(), createdAt: now, updatedAt: now };
+                if (KTM_SANDBOX) {
+                    data.invoiceNumber = `TEST-${data.id}`;
+                    await this.addLocalOnly('invoices', data);
+                    return data;
+                }
+                if (!navigator.onLine || !supabaseAvailable)
+                    throw new Error('Es braucht eine Online-Verbindung für die zentrale Rechnungsnummer.');
+                const invoiceClient = window.__ktmAuth?.client;
+                if (!invoiceClient || !window.__ktmAuth?.userId) throw new Error('Für die zentrale Rechnungsnummer zuerst im Firmenkonto anmelden.');
+                const { data: saved, error } = await invoiceClient.rpc('ktm_issue_invoice', { p: { ...toSnake(data), acknowledged_id: acknowledgedId } });
+                if (error || !saved?.invoice_number) {
+                    console.warn('Rechnung konnte nicht zentral bestätigt werden:', error);
+                    throw new Error('Rechnung nicht bestätigt. Bitte zuerst die Rechnungsliste synchronisieren; zentrale Vergabe und Anmeldung müssen eingerichtet sein.');
+                }
+                const local = { ...toCamel(saved), _synced: true };
+                try { await this.putLocalOnly('invoices', local); }
+                catch (e) { console.warn('Rechnung ist zentral gespeichert; lokale Kopie beim nächsten Sync aktualisieren.', e); }
+                return local;
+            }
+
+        }
+
+        function ktmMaterialImportKey(m) {
+            const n = value => String(value ?? '').trim().toLowerCase().replace(/\s+/g,' ');
+            const sku = n(m.articleNumber);
+            return JSON.stringify([n(m.manufacturer), sku, sku && n(m.manufacturer) ? '' : n(m.name), n(m.size), n(m.unit || 'Stk'), Number(m.bundleLength) || 0]);
+        }
+        function previewMaterialImport(rows, existing) {
+            const normalized = value => String(value || '').trim().toLowerCase();
+            const header = (rows[0] || []).map(normalized);
+            const columns = [['artikelname','name'], ['hersteller'], ['artikelnummer'], ['kategorie'], ['einheit'], ['einkaufspreis'], ['verkaufspreis'], ['notizen'], ['vk enthält ust.'], ['gebindelänge (m)'], ['größe','abmessung']];
+            const idx = columns.map(aliases => header.findIndex(h => aliases.includes(h)));
+            if (idx[0] < 0 || ![idx[2], idx[4], idx[6]].some(x => x >= 0)) throw new Error('Bitte die KTM-Materialvorlage mit Kopfzeile verwenden.');
+            const keys = new Map(existing.map(m => [ktmMaterialImportKey(m), m]));
+            const add = [], issues = [];
+            let same = 0;
+            const amount = input => {
+                if (input === '' || input == null) return 0;
+                let v = String(input).trim();
+                if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
+                return /^\d+(?:\.\d+)?$/.test(v) && Number.isFinite(Number(v)) ? Number(v) : NaN;
+            };
+            for (let r = 1; r < rows.length; r++) {
+                const row = rows[r] || [];
+                if (!row.some(x => String(x ?? '').trim())) continue;
+                const [name, manufacturer, articleNumber, category, unit, ek, vk, notes, tax, bundle, size] = idx.map(i => row[i]);
+                const taxValue = normalized(tax);
+                const standardTax = tax === false || tax == null || ['', 'ja','nein','true','false','1','0','wahr','falsch'].includes(taxValue);
+                if (!String(name ?? '').trim() || ![ek, vk, bundle].every(x => Number.isFinite(amount(x))) || !standardTax) {
+                    issues.push(`Zeile ${r+1}: Name, Preis, Gebindelänge oder USt.-Feld ungültig.`); continue;
+                }
+                const m = { name:String(name).trim(), manufacturer:String(manufacturer ?? '').trim(), articleNumber:String(articleNumber ?? '').trim(),
+                    category:String(category ?? '').trim(), unit:String(unit || 'Stk').trim(), size:String(size ?? '').trim(), notes:String(notes ?? ''),
+                    purchasePrice:amount(ek), sellingPrice:amount(vk), bundleLength:amount(bundle),
+                    priceIncludesVat:tax === true || ['ja','true','1','wahr'].includes(taxValue) };
+                const key = ktmMaterialImportKey(m);
+                if (keys.has(key)) {
+                    const old = keys.get(key);
+                    if (amount(old.purchasePrice) !== m.purchasePrice || amount(old.sellingPrice) !== m.sellingPrice || Boolean(old.priceIncludesVat) !== m.priceIncludesVat)
+                        issues.push(`Zeile ${r+1}: Preisabweichung bei ${m.name}; bitte im Katalog prüfen.`);
+                    else same++;
+                    continue;
+                }
+                if (!m.size && idx[10] < 0 && [...keys.values()].some(old => old.size && ktmMaterialImportKey({...old,size:''}) === key)) {
+                    issues.push(`Zeile ${r+1}: Größe fehlt für ${m.name}.`); continue;
+                }
+                keys.set(key, m); add.push(m);
+            }
+            return { add, same, issues };
         }
 
         const db = new DatabaseManager();
@@ -921,7 +1042,7 @@ async function backgroundSyncPushInner() {
                     <div class="modal-body">${contentHtml}</div>
                     <div class="modal-actions">
                         <button class="btn btn-outline cancel-btn">Abbrechen</button>
-                        ${onSave ? '<button class="btn btn-primary save-btn">Speichern</button>' : ''}
+                        ${onSave ? `<button class="btn btn-primary save-btn">${escapeHtml(opts.okText || 'Speichern')}</button>` : ''}
                     </div>
                 </div>
             `;
