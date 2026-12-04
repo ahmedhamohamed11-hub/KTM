@@ -987,7 +987,7 @@
                     </div>
                 `, async () => {
                     const ag = document.getElementById('payAgreed').value.trim();
-                    offer.agreedPrice = ag === '' ? '' : parseFloat(ag);
+                    offer.agreedPrice = ag === '' ? null : Number(ag);
                     offer.depositAmount = parseFloat(document.getElementById('payDeposit').value) || 0;
                     offer.depositDate = document.getElementById('payDepositDate').value || '';
                     await db.put('offers', offer);

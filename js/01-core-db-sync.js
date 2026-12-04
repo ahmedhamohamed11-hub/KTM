@@ -93,7 +93,11 @@ function toSnake(o) {
         // existiert dort nicht, und die Selbstheilung musste sie bei JEDEM Push
         // erneut entfernen - ein unnoetiger zusaetzlicher Server-Roundtrip pro Satz.
         if (['_synced', '_remote', '_pushedAt', 'rooms', 'images', 'offers'].includes(k)) continue;
-        r[FIELD_MAP[k] || k] = o[k];
+        // Aeltere Angebote koennen fuer einen fehlenden Fixpreis Leertext enthalten.
+        // Die NUMERIC-Spalte erwartet null; eine echte Null muss erhalten bleiben.
+        const value = o[k];
+        r[FIELD_MAP[k] || k] = (k === 'agreedPrice' || k === 'agreed_price') &&
+            typeof value === 'string' && value.trim() === '' ? null : value;
     }
     return r;
 }
