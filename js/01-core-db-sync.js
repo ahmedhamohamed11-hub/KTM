@@ -92,7 +92,7 @@ function toSnake(o) {
         // _pushedAt fehlte hier: das lokale Meta-Feld ging an Supabase, die Spalte
         // existiert dort nicht, und die Selbstheilung musste sie bei JEDEM Push
         // erneut entfernen - ein unnoetiger zusaetzlicher Server-Roundtrip pro Satz.
-        if (['_synced', '_remote', '_pushedAt', 'rooms', 'images', 'offers'].includes(k)) continue;
+        if (['_synced', '_remote', '_pushedAt', '_ktmCatalogEkNet', 'rooms', 'images', 'offers'].includes(k)) continue;
         // Aeltere Angebote koennen fuer einen fehlenden Fixpreis Leertext enthalten.
         // Die NUMERIC-Spalte erwartet null; eine echte Null muss erhalten bleiben.
         const value = o[k];
@@ -413,6 +413,7 @@ async put(storeName, data) {
         const db = new DatabaseManager();
 
         function softRefreshCurrentPage() {
+    if (app.currentPage === 'produktkatalog') return; // Datei-/Suchdialog nicht durch Realtime ersetzen.
     if (app.currentPage === 'projects' && app.currentProjectId && typeof app.reloadProject === 'function') {
         app.reloadProject(app.currentProjectId);
     } else {

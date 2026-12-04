@@ -303,18 +303,10 @@
                 const gesamt = preisFalsch.length + ekFalsch.length;
                 contentArea.innerHTML = `
                     <div class="fo-wrap">
-                        ${gesamt ? `
-                        <div class="dup-group" style="border-color:var(--accent);">
-                            <div class="dup-group-name">Alles auf einmal reparieren</div>
-                            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px;line-height:1.5;">
-                                Setzt alle abweichenden Listenpreise auf den Herstellerkatalog zurück
-                                und entfernt fest eingetragene Einkaufspreise, die genau dem Listenpreis
-                                entsprechen (dort greift sonst kein Händlerrabatt).
-                            </div>
-                            <button type="button" class="btn btn-primary" style="width:100%;" onclick="app.repairAllCatalogPrices()">
-                                ${preisFalsch.length} Preis${preisFalsch.length === 1 ? '' : 'e'} und ${ekFalsch.length} Einkaufspreis${ekFalsch.length === 1 ? '' : 'e'} korrigieren
-                            </button>
-                        </div>` : '<div class="fo-hint"><strong>Alles in Ordnung – keine Abweichungen gefunden.</strong></div>'}
+                        <div class="fo-hint"><strong>Vergleich mit dem hinterlegten Herstellerkatalog.</strong>
+                            Stand, Netto-/Bruttobasis und Preiseinheit vor einer Änderung prüfen. Kein Sammel-Überschreiben.
+                        </div>
+                        ${!gesamt ? '<div class="fo-hint">Keine Abweichungen gefunden.</div>' : ''}
 
                         ${preisFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Listenpreise, die vom Herstellerkatalog abweichen:</strong></div>` : ''}
                         ${preisFalsch.map((t, i) => {
@@ -325,12 +317,12 @@
                             return `<div class="dup-group">
                                 <div class="dup-group-name">${escapeHtml(t.m.name)}</div>
                                 <div class="dup-item"><label><span>Gespeichert${hinweis}</span></label><strong style="color:var(--danger);">${formatCurrency(t.ist)}</strong></div>
-                                <div class="dup-item"><label><span>Katalog (korrekt)</span></label><strong style="color:var(--success);">${formatCurrency(t.soll)}</strong></div>
-                                <div class="dup-actions"><button type="button" class="btn btn-sm" onclick="app.fixMaterialPriceFromCatalog(${i})">Nur diesen korrigieren</button></div>
+                                <div class="dup-item"><label><span>Hinterlegte Referenz</span></label><strong style="color:var(--success);">${formatCurrency(t.soll)}</strong></div>
+                                <div class="dup-actions"><button type="button" class="btn btn-sm" onclick="app.openMaterialModal(${idJS(t.m.id)})">Material einzeln prüfen</button></div>
                             </div>`;
                         }).join('')}
 
-                        ${ekFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Einkaufspreis = Listenpreis (0 % Rabatt – vermutlich falsch):</strong></div>
+                        ${ekFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Einkaufspreis = Listenpreis (kann bei 0 % Rabatt korrekt sein):</strong></div>
                         ${ekFalsch.map(m => `<div class="dup-group">
                             <div class="dup-group-name">${escapeHtml(m.name)}</div>
                             <div class="dup-item"><label><span>Fest eingetragener Einkauf</span></label><strong style="color:var(--danger);">${formatCurrency(Number(m.purchasePrice) || 0)}</strong></div>

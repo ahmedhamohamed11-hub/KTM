@@ -2,9 +2,9 @@
 
         const PAGE_TITLES = {
             dashboard: 'Dashboard', customers: 'Kunden', projects: 'Projekte',
-            calendar: 'Kalender', materials: 'Materialien', offers: 'Angebote',
-            orders: 'Bestellungen', invoices: 'Rechnungen', finanzuebersicht: 'Finanzen – Übersicht', schnellangebot: 'Schnell-Angebot', katalogDuplikate: 'Katalog-Dubletten', preiskontrolle: 'Preis-/Rabattkontrolle', katalogpreisCheck: 'Katalogpreise prüfen', angebotDuplikate: 'Doppelte Angebote', ekUebersicht: 'EK-Übersicht', settings: 'Einstellungen', backup: 'Backup', fields: 'Felder & Kategorien',
-            calc: 'Schnellrechner', equipment: 'Anlagen', maintenance: 'Wartung', katalog: 'Katalog', kaelte: 'Kälteanlagen-Auslegung'
+            calendar: 'Kalender', materials: 'Materialstamm', produktkatalog: 'Produktkatalog', offers: 'Angebote',
+            orders: 'Bestellungen', invoices: 'Rechnungen', finanzuebersicht: 'Finanzen – Übersicht', schnellangebot: 'Freies Angebot (Tabelle)', katalogDuplikate: 'Katalog-Dubletten', preiskontrolle: 'Preis-/Rabattkontrolle', katalogpreisCheck: 'Katalogpreise abgleichen', angebotDuplikate: 'Doppelte Angebote', ekUebersicht: 'EK-Übersicht', settings: 'Einstellungen', backup: 'Backup', fields: 'Felder & Kategorien',
+            calc: 'Schnellberechnung', equipment: 'Anlagen', maintenance: 'Wartung', katalog: 'Katalogunterlagen', kaelte: 'Kälteanlagen-Auslegung'
         };
         function setPageTitle(page) {
             const el = document.getElementById('pageTitle');
@@ -32,11 +32,12 @@
         }
         async function refreshBellDot() {
             try {
+                const dot = document.getElementById('bellDot');
+                if (!dot) return;
                 const events = await db.getAll('events');
                 const todayStr = toLocalDateString(new Date());
                 const hasToday = events.some(ev => ev.date === todayStr);
-                const dot = document.getElementById('bellDot');
-                if (dot) dot.style.display = hasToday ? 'block' : 'none';
+                dot.style.display = hasToday ? 'block' : 'none';
             } catch (e) { /* ignorieren */ }
         }
 

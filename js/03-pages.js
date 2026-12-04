@@ -857,7 +857,7 @@
                         <span class="dash-calc-ico">🔢</span>
                         <span class="dash-calc-txt">
                             <strong>Schnellberechnung</strong>
-                            <small>Gerät wählen, Leitungslänge eingeben – Angebot mit allen Positionen</small>
+                            <small>Gerät, Leitungslänge und Standardmaterial kalkulieren</small>
                         </span>
                         <span class="dash-calc-arrow">›</span>
                     </button>
@@ -933,9 +933,9 @@
                             <div class="qc-title">Angebot erstellen</div>
                             <div class="qc-sub">Kostenvoranschlag</div>
                         </div>
-                        <div class="quick-card" onclick="app.openOrderModal()">
-                            <div class="qc-title">Material bestellen</div>
-                            <div class="qc-sub">Teile ordern</div>
+                        <div class="quick-card" onclick="app.navigate('produktkatalog')">
+                            <div class="qc-title">Produktkatalog</div>
+                            <div class="qc-sub">Artikel und Preise nachschlagen</div>
                         </div>
                     </div>
 
@@ -1164,11 +1164,13 @@
                                         <select class="filter-select" onchange="app.setProjectStatus(${idJS(project.id)}, this.value)">
                                             ${statusOptions(project.status).map(s => `<option value="${s}" ${project.status === s ? 'selected' : ''}>${s}</option>`).join('')}
                                         </select>
+                                        <button type="button" class="btn btn-sm btn-primary" onclick="openKtmProjectCatalog(${idJS(project.id)})">Produktkatalog</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.openProjectModal(${idJS(project.id)})">${icon('edit')} Bearbeiten</button>
                                         <button class="btn btn-sm btn-primary" onclick="app.createOffer(${idJS(project.id)})">${icon('file')} Angebot</button>
-                                        <button class="btn btn-sm btn-outline" onclick="app.exportProjectOverviewPDF(${idJS(project.id)})">${icon('pdf')} Übersicht-PDF</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.openOrderModal(null, ${idJS(project.id)})">${icon('cart')} Bestellung</button>
-                                        <button class="btn btn-sm btn-danger" onclick="app.deleteProject(${idJS(project.id)})">${icon('trash')}</button>
+                                        <details class="project-more"><summary class="btn btn-sm btn-outline">Weitere Aktionen</summary><div>
+                                        <button class="btn btn-sm btn-outline" onclick="app.exportProjectOverviewPDF(${idJS(project.id)})">${icon('pdf')} Übersicht-PDF</button>
+                                        <button class="btn btn-sm btn-danger" onclick="app.deleteProject(${idJS(project.id)})">${icon('trash')} Projekt löschen</button></div></details>
                                     </div>
                                 </div>
                                 ${project.notes ? `<p style="margin-bottom:14px;"><strong>Notizen:</strong> ${escapeHtml(project.notes)}</p>` : ''}
@@ -1265,16 +1267,15 @@
                                     <div class="detail-section-head">
                                         <h4>📦 Material aller Räume (${pm.length})</h4>
                                         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                            <button class="btn btn-sm btn-primary" onclick="app.openProjectMaterialModal(null, ${idJS(project.id)})">${icon('plus')} Material</button>
+                                            <button class="btn btn-sm btn-primary" onclick="openKtmProjectCatalog(${idJS(project.id)})">${icon('plus')} Aus Katalog</button>
+                                            <button type="button" class="btn btn-sm btn-outline" onclick="app.openProjectMaterialModal(null,${idJS(project.id)})">Sonderposition</button>
                                             ${pm.length > 0 ? `<button class="btn btn-sm btn-outline" onclick="app.openMaterialSend(${idJS(project.id)})" title="Materialliste auswählen und an Händler oder Kunde senden">📤 Liste senden</button>` : ''}
                                             ${pm.length > 0 ? `<select class="filter-select" style="padding:6px 8px;" onchange="app.pmSetGroup(this.value)" title="Gruppieren nach">
                                                 <option value="raum" ${(window.__pmView?.groupBy || 'raum') === 'raum' ? 'selected' : ''}>Gruppieren: Raum</option>
                                                 <option value="material" ${window.__pmView?.groupBy === 'material' ? 'selected' : ''}>Gruppieren: Material</option>
                                                 <option value="hersteller" ${window.__pmView?.groupBy === 'hersteller' ? 'selected' : ''}>Gruppieren: Hersteller</option>
                                                 <option value="keine" ${window.__pmView?.groupBy === 'keine' ? 'selected' : ''}>Ohne Gruppierung</option>
-                                            </select>
-                                            <button class="btn btn-sm btn-outline" onclick="app.createOrderFromProject(${idJS(project.id)})">${icon('cart')} Bestellliste erstellen</button>
-                                            <button class="btn btn-sm btn-primary" onclick="app.createOffer(${idJS(project.id)})">${icon('file')} Angebot erstellen</button>` : ''}
+                                            </select>` : ''}
                                         </div>
                                     </div>
                                     <div class="table-container">
@@ -1292,7 +1293,7 @@
                                                         const price = rowPrice(x, mat);
                                                         const lineTotal = (Number(x.quantity) || 0) * price;
                                                         return `<tr>
-                                                        <td><strong class="pm-matlink" title="Im Katalog ansehen / Kategorie ändern" onclick="app.openMaterialDetail(${idJS(x.materialId)})">${escapeHtml(mat?.name || x.name || 'Material')}</strong>${mat?.category ? `<div class="pm-matcat">📂 ${escapeHtml(mat.category)}${mat.series ? ' › ' + escapeHtml(mat.series) : ''}</div>` : ''}</td>
+                                                        <td><strong class="pm-matlink" title="Im Katalog ansehen / Kategorie ändern" onclick="app.openMaterialDetail(${idJS(x.materialId)})">${escapeHtml(mat?.name || x.name || 'Material')}</strong>${mat?.category ? `<div class="pm-matcat">📂 ${escapeHtml(mat.category)}${mat.series ? ' › ' + escapeHtml(mat.series) : ''}</div>` : ''}${x._ktmCatalogEkNet != null ? `<div class="pm-matcat">EK netto: ${formatCurrency(x._ktmCatalogEkNet)} / ${escapeHtml(x.unit || 'Stk')}</div>` : ''}</td>
                                                         <td>${escapeHtml(x.size || mat?.size || '-')}</td>
                                                         <td><input type="number" inputmode="decimal" step="any" min="0" value="${x.quantity ?? 0}" style="padding:6px 8px;text-align:center;" onchange="app.updateProjectMaterial(${idJS(x.id)}, 'quantity', this.value)"></td>
                                                         <td><select style="padding:6px 5px;" onchange="app.updateProjectMaterial(${idJS(x.id)}, 'unit', this.value)">${UNITS.map(u => `<option value="${u}" ${(x.unit || 'Stk') === u ? 'selected' : ''}>${u}</option>`).join('')}</select></td>
@@ -1361,7 +1362,7 @@
                                                         if (grp.label !== null) {
                                                             const sum = grp.list.reduce((s, x) => s + (Number(x.quantity) || 0) * rowPrice(x, matOf(x)), 0);
                                                             const addBtn = grp.roomId !== undefined
-                                                                ? `<button class="pm-group-add" title="Material nur für diesen Raum hinzufügen" onclick="app.openProjectMaterialModal(null, ${idJS(project.id)}, ${grp.roomId ? idJS(grp.roomId) : 'null'})">${icon('plus')} Material</button>`
+                                                                ? `<button class="pm-group-add" title="Material nur für diesen Raum hinzufügen" onclick="openKtmProjectCatalog(${idJS(project.id)}, ${grp.roomId ? idJS(grp.roomId) : 'null'})">${icon('plus')} Aus Katalog</button>`
                                                                 : '';
                                                             out += `<tr class="pm-group"><td colspan="6">${grp.label} <small>· ${grp.list.length} Position${grp.list.length !== 1 ? 'en' : ''}</small> ${addBtn}</td><td style="text-align:right;font-weight:800;">${formatCurrency(sum)}</td><td colspan="2"></td></tr>`;
                                                         }
@@ -1510,6 +1511,7 @@
                     `;
                 }).join('');
 
+                if (app.currentPage !== 'projects' || String(app.currentProjectId ?? '') !== String(selectedProjectId ?? '')) return;
                 contentArea.innerHTML = `
                     <div class="page-head">
                         <div style="font-weight:700;font-size:16px;">Projekt-Pipeline <small style="color:var(--text-muted);font-weight:500;">– Karten per Drag & Drop verschieben</small></div>
@@ -2036,6 +2038,7 @@
                         <div class="toolbar-spacer"></div>
                         <button class="btn btn-outline btn-sm" onclick="app.exportOffersExcel()">Excel Export</button>
                         <button class="btn btn-primary" onclick="app.createOfferFlow()">${icon('plus')} Neues Angebot</button>
+                        <button type="button" class="btn btn-outline" onclick="app.navigate('schnellangebot')">Freies Angebot (Tabelle)</button>
                     </div>
                     <div class="table-container frost-offer-cards">
                         <table>

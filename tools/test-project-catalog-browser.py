@@ -1,0 +1,111 @@
+"""Private, isolated end-to-end test at phone width, no external traffic."""
+from pathlib import Path
+from os import environ
+from io import BytesIO
+import zipfile
+from urllib.parse import urlsplit
+import mimetypes
+from playwright.sync_api import sync_playwright
+root=Path(__file__).resolve().parents[1]
+PID='00000000-0000-4000-8000-000000000001'
+RID='00000000-0000-4000-8000-000000000003'
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(executable_path=environ.get('KTM_CHROMIUM','/usr/bin/chromium'), args=['--no-sandbox','--disable-dev-shm-usage','--no-zygote'])
+    page=browser.new_page(viewport={'width':390,'height':844})
+    errors=[]
+    page.on('pageerror',lambda e: errors.append(str(e)))
+    def route_local(route):
+        u=urlsplit(route.request.url)
+        if u.netloc!='127.0.0.1:8765':
+            route.abort();return
+        f=root/(u.path.lstrip('/') or 'index.html')
+        if not f.is_file():route.fulfill(status=404,body='not found');return
+        route.fulfill(path=f,content_type=mimetypes.guess_type(f.name)[0] or 'application/octet-stream')
+    page.route('**/*',route_local)
+    page.set_default_timeout(12000)
+    page.goto('http://127.0.0.1:8765/')
+    page.locator('.ktm-evap-hero').wait_for()
+    assert page.evaluate("() => !supabaseAvailable")
+    awaitable="""async (projectId)=>{
+      for(const t of ['materials','customers','projects','rooms','offers','projectMaterials']) await db.clear(t);
+      const customerId='00000000-0000-4000-8000-000000000002';
+      await db.addLocalOnly('customers',{id:customerId,firstName:'KTM',lastName:'Test'});
+      await db.addLocalOnly('projects',{id:projectId,title:'Projekt Katalog Test',customerId,status:'Neu'});
+      await db.addLocalOnly('rooms',{id:'00000000-0000-4000-8000-000000000003',projectId,name:'Wohnzimmer'});
+      for(const [id,name,val] of [['zero','SELTENER NULL ARTIKEL',0],['AA09SP.NS1','LG AA09SP Innengerät',100],['AA09SP.U18','LG AA09SP Außengerät',200]]) await db.addLocalOnly('materials',{id,articleNumber:id,name,sellingPrice:val,unit:'Stk',category:val?'Klimageräte':'Montage'});
+      app.navigate('projects',projectId);
+    }"""
+    page.evaluate(awaitable,PID)
+    page.locator('#projectDetail').wait_for()
+    page.evaluate("app.navigate('produktkatalog')")
+    page.locator('.pc-import summary').click()
+    data=BytesIO()
+    with zipfile.ZipFile(data,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('DATANORM.001',b'V;050;A;20261009;EUR;Artikeldaten Neuanlage;Copyright;Schiessl;\r\nA;N;723.6168;Kabelkanal;Optimal Duct 80x60 mm (1Stk=2m);PCE;1;1;2000;060;714;\r\nA;N;723.ZERO;Nullpreis;Testartikel;PCE;1;1;0;060;714;\r\n')
+        z.writestr('DATANORM.WRG',b'S;714;;Klimakomponenten;\r\n')
+    page.locator('[data-pc=import]').set_input_files({'name':'DNEU5.zip','mimeType':'application/zip','buffer':data.getvalue()})
+    page.get_by_text('1 Artikel lokal geladen.',exact=False).wait_for()
+    page.evaluate("p=>app.navigate('projects',p)",PID)
+    pr=page.locator('#projectDetail')
+    pr.wait_for()
+    assert pr.get_by_role('button',name='Angebot',exact=True).count()==1
+    assert pr.get_by_role('button',name='Bestellung',exact=True).count()==1
+    assert not pr.get_by_role('button',name='Projekt löschen').is_visible()
+    pr.get_by_text('Weitere Aktionen',exact=True).click()
+    assert pr.get_by_role('button',name='Projekt löschen').is_visible()
+    page.locator('#projectDetail').get_by_role('button',name='Produktkatalog',exact=True).click()
+    panel=page.locator('.pc-host .pc')
+    panel.locator('[data-km=q]').fill('SELTENER NULL ARTIKEL')
+    assert panel.get_by_text('Keine passenden Artikel mit Preis.').is_visible()
+    panel.locator('[data-km=q]').fill('723.6168')
+    panel.locator('[data-pc=ek]').fill('30')
+    panel.locator('[data-pc=save]').click()
+    panel.get_by_text('EK netto 14,00',exact=False).wait_for()
+    panel.locator('[data-pc=vk]').fill('20')
+    panel.get_by_text('VK brutto 19,20',exact=False).wait_for()
+    panel.locator('[data-pc-qty]').fill('3')
+    panel.get_by_role('button',name='Übernehmen',exact=True).click()
+    page.locator('.pc-host').wait_for(state='detached')
+    first=page.evaluate("async()=>{const [p]=await db.getAll('projectMaterials');return [p._ktmCatalogEkNet,p.price,p.quantity]}")
+    assert first==[14,24,3],first
+    page.locator('#projectDetail').get_by_role('button',name='Produktkatalog',exact=True).click()
+    assert panel.locator('[data-pc=ek]').input_value()=='30'
+    panel.locator('[data-pc=ek]').fill('10')
+    panel.locator('[data-pc=mode]').select_option('single')
+    panel.locator('[data-km=q]').fill('AA09SP')
+    panel.get_by_text('AA09SP.NS1 + AA09SP.U18',exact=False).wait_for()
+    panel.get_by_role('button',name='Übernehmen',exact=True).click()
+    page.locator('.pc-host').wait_for(state='detached')
+    assert page.evaluate("async()=> (await db.getAll('projectMaterials')).filter(x=>x.note.includes('AA09SP')).length")==2
+    page.locator('#projectDetail').get_by_role('button',name='Produktkatalog',exact=True).click()
+    panel.locator('[data-pc=mode]').select_option('multi')
+    panel.locator('[data-pc=multiModel]').select_option('2')
+    for i in range(4):panel.locator('[data-pc-room]').nth(i).select_option('18')
+    assert 'Nicht zulässig' in panel.locator('.pc-multi-result').inner_text(),panel.locator('.pc-multi-result').inner_text()
+    awaitable2="""async()=>await db.addLocalOnly('materials',{id:'MU4R27.U42',articleNumber:'MU4R27.U42',name:'LG Außengerät Quattro',sellingPrice:800,unit:'Stk',category:'Klimageräte'})"""
+    page.evaluate(awaitable2)
+    page.locator('.modal-overlay').get_by_role('button',name='Abbrechen',exact=True).click()
+    page.locator('#projectDetail').get_by_role('button',name='Produktkatalog',exact=True).click()
+    panel.locator('[data-pc=mode]').select_option('multi')
+    for i in range(4):panel.locator('[data-pc-room]').nth(i).select_option('9')
+    assert '7,90 kW' in panel.locator('.pc-multi-result').inner_text()
+    panel.locator('[data-pc=load]').fill('8')
+    assert not panel.get_by_role('button',name='Kombination übernehmen').is_visible()
+    panel.locator('[data-pc=load]').fill('7')
+    panel.get_by_role('button',name='Kombination übernehmen').click()
+    page.locator('.pc-host').wait_for(state='detached')
+    multi=page.evaluate("async()=> (await db.getAll('projectMaterials')).filter(x=>x.note.includes('Multi-Split')).map(x=>x.quantity).sort()")
+    assert multi==[1,4],multi
+    page.locator('#projectDetail').get_by_role('button',name='Angebot',exact=True).click()
+    offer=page.locator('.modal-overlay').filter(has=page.locator('#offerNumberInput'))
+    offer.locator('#offerPosList').get_by_text('Optimal Duct',exact=False).first.wait_for()
+    offer.locator('#offerNumberInput').fill('TEST-KATALOG-001')
+    offer.locator('.save-btn').click()
+    offer.wait_for(state='detached')
+    saved=page.evaluate("async()=>{const [o]=await db.getAll('offers');return o.positions.find(x=>x.articleNumber==='723.6168')}")
+    assert saved['purchasePriceNet']==14 and saved['price']==24 and saved['priceIncludesVat'] is True,saved
+    assert not errors,errors
+    page.evaluate("app.navigate('calc')")
+    page.get_by_role('heading',name='Schnellberechnung · Standardmontage',exact=True).wait_for()
+    print('OK 390 px: Projektkatalog, Nullpreisfilter, EK 30% gespeichert, VK separat, Kanal übernommen, LG-Paar atomar und unzulässiges 4×5 kW geprüft.')
+    browser.close()

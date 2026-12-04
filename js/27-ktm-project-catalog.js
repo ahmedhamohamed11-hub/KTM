@@ -1,0 +1,305 @@
+/* Product catalogue. Only explicitly selected project items enter the existing sync. */
+(function (root) {
+    'use strict';
+    const lgDoc = 'https://www.lg.com/content/dam/channelbtb/lgcom/global/business/download/airsolution/2026%20LG%20Air%20Conditioner%20Catalogue_20261027_130651_.pdf';
+    const limitDoc = 'https://www.lg.com/content/dam/channel/wcms/es/business/climatizacion/buscador-documentacion/pdf/Tarifa%20LG%202025.pdf#page=55';
+    const boschDoc = 'https://www.bosch-homecomfort.com/web-etk/documents/doc?id=573656#page=43';
+    const singles = [
+        ['A00.7029','Bosch Climate 3000i · 2,6 kW','CL3000iU W 26 E + CL3000i 26 E',2.6,boschDoc],
+        ['A00.7030','Bosch Climate 3000i · 3,5 kW','CL3000iU W 35 E + CL3000i 35 E',3.5,boschDoc],
+        ['A00.7031','Bosch Climate 3000i · 5,3 kW','CL3000iU W 53 E + CL3000i 53 E',5.3,boschDoc],
+        ['AA09SP','LG ARTCOOL AI Air · 2,5 kW','AA09SP.NS1 + AA09SP.U18',2.5,lgDoc],
+        ['AA12SP','LG ARTCOOL AI Air · 3,5 kW','AA12SP.NS1 + AA12SP.U18',3.5,lgDoc],
+        ['AA18SP','LG ARTCOOL AI Air · 5,0 kW','AA18SP.NS1 + AA18SP.U18',5,lgDoc]
+    ];
+    // Technical precheck, not a release. Exact positive combinations require the
+    // manufacturer's model-specific table; a numeric limit alone never approves one.
+    const models = [
+        ['MU2R15.U13',2,12,21,4.10],['MU2R17.U13',2,12,24,4.69],
+        ['MU3R19.U23',3,18,30,5.27],['MU3R21.U23',3,18,33,6.15],
+        ['MU4R25.U22',4,24,39,7.03],['MU4R27.U42',4,24,41,7.90],
+        ['MU5R30.U42',5,24,48,8.80],['MU5R40.U42',5,24,72,11.20]
+    ];
+    const quadDoc = 'https://ipk.co.at/wp-content/uploads/2022/02/Kombinationstabelle.pdf#page=6';
+    // MU4R27.U42: LG combination table linked on the Austrian model data page.
+    // Key = sorted indoor capacity indices, value = rated cooling kW at test conditions.
+    const quad = Object.fromEntries((
+        '5,5,5,5:5.86 5,5,5,7:6.45 5,5,5,9:7.03 5,5,7,7:7.03 5,5,7,9:7.62 5,7,7,7:7.62 '+
+        '5,5,5,12 5,5,9,9 5,7,7,9 7,7,7,7 5,5,7,12 5,5,5,15 5,7,9,9 7,7,7,9 '+
+        '5,5,9,12 5,7,7,12 5,5,7,15 7,7,9,9 5,9,9,9 5,5,5,18 5,7,9,12 7,7,7,12 '+
+        '5,5,9,15 5,5,12,12 5,7,7,15 7,9,9,9 5,5,7,18 5,9,9,12 7,7,9,12 '+
+        '5,7,9,15 5,7,12,12 7,7,7,15 9,9,9,9 5,5,9,18 5,5,12,15 5,7,7,18 7,9,9,12 '+
+        '5,9,9,15 7,7,9,15 7,7,12,12 5,5,5,24 5,7,9,18 5,7,12,15 9,9,9,12 7,7,7,18 '+
+        '7,9,9,15 7,9,12,12 5,5,7,24 5,9,12,15 5,12,12,12 7,7,12,15 7,7,9,18'
+    ).split(' ').map(row=>{const [key,value]=row.split(':');return [key,Number(value||7.90)];}));
+    const n = x => x == null || String(x).trim() === '' ? null : Number(String(x).trim().replace(',','.'));
+    const pct = x => n(x) !== null && Number.isFinite(n(x)) && n(x)>=0 && n(x)<=100 ? n(x) : null;
+    const round = x => Math.round((x + Number.EPSILON)*100)/100;
+    const prices = (list, ek, vk) => {
+        if (!Number.isFinite(list)||list<=0||pct(vk)==null) return null;
+        const s=round(list*(100-pct(vk))/100);
+        const e=pct(ek)==null ? null : round(list*(100-pct(ek))/100);
+        return {list,s,sg:round(s*1.2),e,eg:e===null?null:round(e*1.2)};
+    };
+    const limits = (model, selected, required = null) => {
+        const [name,max,each,total,kw]=model;
+        const sum=selected.reduce((a,b)=>a+b,0);
+        const base={name,max,each,total,kw,sum};
+        if(selected.length<2 || selected.some(x=>![5,7,9,12,15,18,24].includes(x))) return {...base,state:'unknown',reason:'Bitte mindestens zwei gültige Gerätegrößen wählen.'};
+        if(selected.length>max || selected.some(x=>x>each) || sum>total) return {...base,state:'blocked',reason:'Nicht zulässig: Anschlusszahl oder LG-Kombinationsindex überschritten.'};
+        const key=[...selected].sort((a,b)=>a-b).join(',');
+        if(name==='MU4R27.U42'&&selected.length===4) {
+            const rated=quad[key];
+            if(rated==null) return {...base,state:'blocked',reason:'Diese Vierer-Kombination steht nicht in der hinterlegten LG-Tabelle.'};
+            const value=rated.toLocaleString('de-AT',{minimumFractionDigits:2});
+            if(Number.isFinite(required)&&required>rated) return {...base,rated,state:'blocked',reason:'Die gewünschte Kühllast liegt über der Nennkälteleistung der Kombination ('+value+' kW).'};
+            return {...base,rated,state:'verified',reason:'In der LG-Tabelle: '+value+' kW Nennkälteleistung gesamt. Das ist keine Auslegung für die tatsächlichen Betriebsbedingungen.'};
+        }
+        if(Number.isFinite(required)&&required>kw) return {...base,state:'unknown',reason:'Die gewünschte gleichzeitige Kühllast liegt über der Nennleistung. Leistung der exakten Kombination prüfen.'};
+        return {...base,state:'unknown',reason:'Grenzwerte eingehalten. Genaue Gerätemodelle und Leistung der Kombination in der LG-Tabelle prüfen. Keine automatische Freigabe.'};
+    };
+    const clean = x => String(x??'').trim();
+    const searchKey = x => clean(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ß/g,'ss').replace(/([\d])[,](?=\d)/g,'$1.').replace(/\s*[×x]\s*(?=\d)/g,'x');
+    const textCode = x => clean(x).toUpperCase();
+    const climate = m => /klimager.t|innen(?:ger.t|einheit)|au(?:ß|ss)en(?:ger.t|einheit)|multi.?split|single.?split|klimaset/i.test([m.category,m.bauart,m.name].join(' '))
+        || /\b(?:MU[2-5]R\d+|AA(?:09|12|18)SP|CL3000I(?:U)?|CL5000M)\b/i.test([m.name,m.model,m.articleNumber].join(' '));
+    const valid = m => (n(m.sellingPrice)||0)>0 && clean(m.name) && !/import[ -]?(notiz|hinweis)/i.test([m.name,m.category].join(' '));
+    const fromSupplier = ([sku,name,category,cents,basis,unit,rebate,model], date) => {
+        const knownSet=singles.find(r=>r[0]===sku);
+        return {articleNumber:sku,name:knownSet?knownSet[1]:name, size:knownSet?String(knownSet[3]):'', bauart:knownSet?'Klimaset':'',category:knownSet?'Klimageräte':sku==='723.6168'?'Kabelkanäle':category,model,rebate,supplier:'Schiessl',
+            manufacturer:knownSet?'Bosch':sku==='723.6168'?'Castel Engineering':'',
+            unit:sku==='723.6168'?'Stange':basis===100?'Paket':unit==='PCE'?'Stk':unit,
+            bundleLength:sku==='723.6168'?2:null,priceBasis:basis,sellingPrice:cents/100,
+            listPriceSource:'Schiessl DATANORM '+date,priceIncludesVat:false,_dn:true};
+    };
+    const isSchiessl = m => m?._dn===true || m?.supplier==='Schiessl' || /^Schiessl DATANORM /i.test(m?.notes||'');
+    const priceLabel = x => x == null ? 'nicht hinterlegt' : formatCurrency(x);
+    async function addLines(pid,room,lines,quote) {
+        if (lines.some(l=>l.m.priceBasis===100)) throw Error('Bitte Gebinde und Stückpreis zuerst im Materialstamm prüfen.');
+        if (!lines.length || lines.some(l=>!l.p || l.p.s<=0 || !Number.isFinite(l.qty) || l.qty<=0)) throw Error('Bitte Menge und einen gültigen Verkaufspreis prüfen.');
+        // All parts of a set are saved together. Sync uses the existing record format.
+        const now=new Date().toISOString();
+        await new Promise((resolve,reject)=>{
+            const tx=db.db.transaction(['projects','materials','projectMaterials','rooms'],'readwrite');
+            const mats=tx.objectStore('materials'), pm=tx.objectStore('projectMaterials');
+            let failure;
+            tx.oncomplete=resolve;
+            tx.onabort=()=>reject(failure||tx.error||Error('Speichern abgebrochen.'));
+            const current=tx.objectStore('projects').get(pid);
+            const roomCheck=room?tx.objectStore('rooms').get(room):null;
+            const catalogue=mats.getAll();
+            catalogue.onsuccess=()=>{
+                try {
+                    if(!current.result)throw Error('Projekt nicht gefunden.');
+                    if(room&&roomCheck.result?.projectId!==pid)throw Error('Raum nicht gefunden.');
+                    for(const {m,p,qty} of lines) {
+                        let mid=m.id;
+                        if(m._dn){
+                            const aliases=catalogue.result.filter(x=>textCode(x.articleNumber)===textCode(m.articleNumber));
+                            if(aliases.length>1||aliases.length===1&&(!isSchiessl(aliases[0])||aliases[0].unit!==m.unit))throw Error('Artikelnummer bereits mit anderer Quelle oder Einheit vorhanden. Bitte im Materialstamm prüfen.');
+                            if(aliases.length===1)mid=aliases[0].id;
+                            if(!mid){
+                                mid=generateUUID();
+                                const description=m.priceBasis===100?'DATANORM-Preiseinheit: 100 Stück':m.bundleLength?'1 Stange = '+m.bundleLength+' m':'';
+                                mats.add({id:mid,name:m.name,articleNumber:m.articleNumber,category:m.category,manufacturer:m.manufacturer,
+                                    unit:m.unit,size:m.size||'',bauart:m.bauart||'',bundleLength:m.bundleLength||0,sellingPrice:p.list,
+                                    priceIncludesVat:false,notes:m.listPriceSource,description,createdAt:now,updatedAt:now,_synced:false});
+                            }
+                        }else{
+                            const stored=catalogue.result.find(x=>x.id===mid);
+                            if(!stored||!valid(stored)||stored.unit!==m.unit||round(matNetto(stored))!==round(p.list))throw Error('Material hat sich geändert. Bitte den Katalog erneut öffnen.');
+                        }
+                        pm.add({id:generateUUID(),projectId:pid,materialId:mid,roomId:room||null,quantity:qty,
+                            unit:m.unit,price:p.sg,priceIncludesVat:true,_ktmCatalogEkNet:p.e,
+                            note:quote||'',size:m.size||'',createdAt:now,updatedAt:now,_synced:false});
+                    }
+                }catch(e){failure=e;tx.abort();}
+            };
+        });
+        backgroundSyncPush().catch(e=>console.warn('Hintergrund-Sync:',e));
+    }
+    function multiUI(host,pick,apply,save) {
+        host.innerHTML='<label>LG Außengerät<select data-pc="multiModel"></select></label><div class="pc-multi-fields"></div><label>Gleichzeitige Kühllast gesamt (kW), falls bekannt <input type="number" min="0" step="0.1" data-pc="load"></label><p class="pc-multi-result" aria-live="polite"></p><div class="pc-multi-package"></div><details><summary>LG-Leistungs- und Anschlussgrenzen</summary><div class="table-container"><table><thead><tr><th>Außengerät</th><th>Nennkälte kW</th><th>Max. Innengeräte</th><th>Max. Index je Gerät</th><th>Max. Index gesamt</th></tr></thead><tbody>'+models.map(([id,max,each,total,kw])=>'<tr><td>'+id+'</td><td>'+kw.toLocaleString('de-AT')+'</td><td>'+max+'</td><td>'+each+'</td><td>'+total+'</td></tr>').join('')+'</tbody></table></div></details><p><a target="_blank" rel="noopener noreferrer" href="'+limitDoc+'">LG: Modellgrenzen und Leistungstabelle</a> · <a target="_blank" rel="noopener noreferrer" href="'+lgDoc+'#page=87">LG: genaue Kombinationen</a> · <a target="_blank" rel="noopener noreferrer" href="'+quadDoc+'">LG MU4R27: Vierer-Kombinationen</a></p>';
+        const select=host.querySelector('select');
+        models.forEach(([id,,, ,kw],i)=>select.add(new Option(id+' · '+kw.toLocaleString('de-AT')+' kW',i)));
+        select.value='5';
+        const options='<option value="">Kein Gerät</option>'+[[5,'1,5'],[7,'2,1'],[9,'2,6'],[12,'3,5'],[15,'4,2'],[18,'5,0–5,3'],[24,'7,0']].map(([i,k])=>'<option value="'+i+'">'+k+' kW Klasse · Index '+i+'</option>').join('');
+        for(let i=1;i<=5;i++) host.querySelector('.pc-multi-fields').insertAdjacentHTML('beforeend','<label>Raum '+i+'<select data-pc-room>'+options+'</select></label>');
+        function check(){
+            const selected=[...host.querySelectorAll('[data-pc-room]')].map(e=>Number(e.value)).filter(Boolean);
+            const x=limits(models[Number(select.value)],selected,n(host.querySelector('[data-pc=load]').value));
+            const v=host.querySelector('.pc-multi-result');
+            v.dataset.state=x.state;
+            v.textContent=selected.length+' / '+x.max+' Anschlüsse · Index '+x.sum+' / '+x.total+' · '+x.reason;
+            const box=host.querySelector('.pc-multi-package');
+            box.replaceChildren();
+            if(x.state!=='verified')return;
+            const indoor={9:'AA09SP.NS1',12:'AA12SP.NS1',18:'AA18SP.NS1'};
+            const order=[x.name,...selected.map(i=>indoor[i]||'')];
+            if(order.some(i=>!i))return;
+            const matched=order.map(pick);
+            const summary=document.createElement('p');
+            summary.textContent='Konkrete LG-Auswahl: '+order.join(' + ')+'.'+(matched.some(m=>!m)?' Für mindestens ein Gerätemodell fehlt ein eindeutiger Preis.':'');
+            box.append(summary);
+            if(matched.some(m=>!m)||!save)return;
+            const lines=[...new Set(order)].map(id=>{
+                const m=matched[order.indexOf(id)];return {m,p:apply(m,false),qty:order.filter(y=>y===id).length};
+            });
+            const b=document.createElement('button');
+            b.type='button'; b.className='btn btn-primary';b.textContent='Kombination übernehmen';
+            b.addEventListener('click',async()=>{
+                b.disabled=true;
+                try {await save(lines,'LG Multi-Split: '+order.join(' + '));}catch(e){showToast(e.message,'error');b.disabled=false;}
+            });
+            box.append(b);
+        }
+        host.addEventListener('input',check);check();return check;
+    }
+    async function open(projectId=null,roomId=null) {
+        const shell=document.createElement('section');shell.className='ktm-market pc';
+        const overlay=projectId!=null?showModal('Aus dem Produktkatalog wählen','<div class="pc-host"></div>',null,null,{wide:true}):null;
+        if(overlay) overlay.querySelector('.pc-host').append(shell);
+        else contentArea.replaceChildren(shell);
+        shell.innerHTML='<p>Katalog wird geladen …</p>';
+        const [catalog,discounts,raw,saved,rooms]=await Promise.all([
+            db.getAll('materials'),getDealerDiscounts(),ktmPrivatePrices.get('feed').catch(()=>null),ktmPrivatePrices.get('rebate').catch(()=>null),
+            projectId==null?[]:db.getByIndex('rooms','projectId',projectId)
+        ]);
+        const supplier=raw?{...raw,rows:raw.rows.map(row=>fromSupplier(row,raw.date))}:{rows:[],date:null,excluded:null};
+        const date=supplier.date?supplier.date.split('-').reverse().join('.'):'nicht geladen';
+        if(!shell.isConnected)return;
+        const own=catalog.filter(m=>valid(m)&&!isLaborPos(m));
+        const euro = p => 'Liste netto '+priceLabel(p.list)+' · VK netto '+priceLabel(p.s)+' · VK brutto '+priceLabel(p.sg)+' · EK netto '+priceLabel(p.e)+' · EK brutto '+priceLabel(p.eg);
+        const groups = new Map();
+        for(const m of own) {
+            const key=ktmCatalogKey(m);if(!groups.has(key))groups.set(key,[]);
+            groups.get(key).push(m);
+        }
+        const okOwn=own.filter(m=>{const g=groups.get(ktmCatalogKey(m));return g[0]===m&&!ktmCatalogConflicts(g,discounts).size;});
+        const isSet = m => /\b(?:set|komplett|kombination)\b/i.test([m.bauart,m.name].join(' '))&&!/innengerät allein|außengerät allein/i.test(m.name);
+        shell.innerHTML = '<div class="km-head"><div><div class="km-eyebrow">Interner Material- und Gerätekatalog</div><h2>Produktkatalog</h2><p>Artikel mit Preis · Single-Split als Set · Multi-Split prüfen</p></div></div>'+
+          (projectId==null?'<div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">Katalogunterlagen</button><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button></div><details class="pc-import"><summary>Schiessl-Datei verwalten · '+escapeHtml(date)+'</summary><p>Datei DNEU5.zip oder DATANORM.001 auswählen. Die Liste bleibt in diesem Browser. Keine Änderung an bestehenden Materialien, Angeboten oder Projekten.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p></details>':'')+
+          '<div class="km-filters pc-controls"><label>Bereich<select data-pc="mode"><option value="materials">Material &amp; Artikel</option><option value="single">Single-Split Sets</option><option value="multi">Multi-Split prüfen</option><option value="components">Klimageräte-Komponenten ansehen</option></select></label>'+
+          '<label>Schiessl-Einkaufsrabatt % <input data-pc="ek" type="number" min="0" max="100" step="any" placeholder="z. B. 10"><button class="btn btn-sm btn-outline" type="button" data-pc="save">Als Standard merken</button></label>'+
+          '<label>Kundenrabatt % (Vorschau)<input data-pc="vk" type="number" min="0" max="100" step="any" value="0"></label>'+
+          (projectId!=null&&roomId==null&&rooms.length?'<label>Raum<select data-pc="room"><option value="">Ganzes Projekt</option></select></label>':'')+'</div>'+
+          '<p class="km-guide">Schiessl-Rabatt ändert nur den EK. 0 % = Listeneinkauf; leer = EK unbekannt. Kundenrabatt gilt nur für die Vorschau. Im Angebot kann er gesetzt werden. Preise je angegebener Einheit, jeweils mit getrennten Netto- und Bruttowerten.</p>'+
+          '<div class="km-filters pc-filters"><label class="km-search">Suche<input type="search" data-km="q" placeholder="Name, Artikelnummer oder Maß"></label>'+
+          '<label>Quelle<select data-pc="source"><option value="">Alle Quellen</option><option value="own">Eigener Materialstamm</option><option value="dn">Schiessl · '+escapeHtml(date)+'</option></select></label>'+
+          '<label>Warengruppe<select data-pc="category"></select></label></div>'+
+          '<p class="km-results" aria-live="polite"></p><div class="km-items"></div><button type="button" class="btn btn-outline km-more">Weitere Artikel</button><div class="pc-multi" hidden></div>';
+        const f=k=>shell.querySelector('[data-pc='+k+']'), q=shell.querySelector('[data-km=q]');
+        f('ek').value=saved??'';
+        for(const r of rooms) f('room')?.add(new Option(r.name||'Raum',String(r.id)));
+        f('documents')?.addEventListener('click',()=>app.navigate('katalog'));
+        f('manage')?.addEventListener('click',()=>app.navigate('materials'));
+        f('import')?.addEventListener('change',async e=>{
+            const file=e.target.files[0];if(!file)return;
+            const status=shell.querySelector('.pc-import-status');
+            e.target.disabled=true;status.textContent='Datei wird gelesen …';
+            try{
+                const data=await ktmPrivatePrices.importFile(file);
+                if(supplier.date&&data.date<supplier.date)throw Error('Diese Liste ist älter als der im Browser gespeicherte Preisstand.');
+                await ktmPrivatePrices.set('feed',data);
+                showToast(data.rows.length.toLocaleString('de-AT')+' Artikel lokal geladen.','success');
+                if(app.currentPage==='produktkatalog')root.openKtmProjectCatalog();
+            }catch(err){
+                status.textContent=err.message||'Die Liste konnte nicht geladen werden.';
+                e.target.value='';e.target.disabled=false;
+            }
+        });
+        const category=m=>clean(m.category)||'Ohne Warengruppe';
+        const cn=new Intl.Collator('de',{numeric:true});
+        const items=shell.querySelector('.km-items'), more=shell.querySelector('.km-more'), result=shell.querySelector('.km-results'), multi=shell.querySelector('.pc-multi');
+        const listed=new Set(supplier.rows.map(m=>m.articleNumber));
+        const primary=[...okOwn.filter(m=>!(m.supplier==='Schiessl'&&listed.has(textCode(m.articleNumber)))),...supplier.rows];
+        const toRow=m=>({name:m.name,cat:category(m),m,hay:searchKey([m.name,m.articleNumber,m.model,m.manufacturer,m.size].join(' '))});
+        const hiddenCount=catalog.filter(m=>!isLaborPos(m)&&!valid(m)).length;
+        const materialRows=primary.filter(m=>!climate(m)).map(toRow);
+        const componentRows=primary.filter(m=>climate(m)).map(toRow);
+        const sets=singles.map(([id,name,parts,kw,doc])=>{
+            const ownMatches=okOwn.filter(o=>textCode(o.articleNumber)===id&&isSet(o));
+            const exactPrice=supplier.rows.find(x=>x.articleNumber===id)||(ownMatches.length===1?ownMatches[0]:null);
+            const ids=parts.split(' + ');
+            const pair=!exactPrice&&name.startsWith('LG') ? ids.map(i=>{
+                const found=okOwn.filter(o=>[o.articleNumber,o.model].some(x=>textCode(x)===i));return found.length===1?found[0]:null;
+            }) : null;
+            return {name,parts,kw,doc,m:exactPrice,pair:pair?.every(Boolean)?pair:null,cat:name.split(' ')[0],hay:searchKey([name,parts,id].join(' '))};
+        });
+        let shown=36,active=[],redrawMulti=null;
+        const pickModel=id=>{
+            const ownMatches=okOwn.filter(o=>[o.articleNumber,o.model].some(x=>textCode(x)===id));
+            return ownMatches.length===1?ownMatches[0]:null;
+        };
+        const saveToProject=projectId==null?null:async(lines,description)=>{
+            const target=roomId??(f('room')?.value?parseId(f('room').value):null);
+            await addLines(projectId,target,lines,description);
+            showToast('Zum Projekt hinzugefügt.','success');
+            overlay.remove();app.reloadProject(projectId);
+        };
+        function apply(m,preview=true) {
+            const defaultEk=isSchiessl(m)?pct(f('ek').value):null;
+            const gross=m.priceIncludesVat===true;
+            const value=n(m.sellingPrice)/(gross?1.2:1);
+            const buyer=preview?pct(f('vk').value):0;
+            const p=prices(value,defaultEk,buyer);
+            if(!p||isSchiessl(m))return p;
+            const legacy=ktmCatalogPrice(m,discounts,buyer);
+            if(legacy.recordedEkNet!=null || legacy.ekNet!=null){
+                p.e=round(legacy.recordedEkNet??legacy.ekNet);p.eg=round(p.e*1.2);
+            }
+            return p;
+        }
+        const source = r=>r.m? r.m._dn?'dn':'own':r.pair?'own':'';
+        const catalogForMode=()=>f('mode').value==='single'?sets:f('mode').value==='components'?componentRows:materialRows;
+        function filters(){
+            const opts=[...new Set(catalogForMode().filter(x=>!f('source').value||source(x)===f('source').value).map(x=>x.cat))].sort(cn.compare);
+            const keep=f('category').value;
+            f('category').replaceChildren(new Option('Alle Gruppen',''),...opts.map(c=>new Option(c,c)));
+            if(opts.includes(keep))f('category').value=keep;
+        }
+        function draw() {
+            const isMulti=f('mode').value==='multi';
+            multi.hidden=!isMulti;items.hidden=isMulti;result.hidden=isMulti;shell.querySelector('.pc-filters').hidden=isMulti;
+            if(isMulti){more.hidden=true;if(!redrawMulti)redrawMulti=multiUI(multi,pickModel,apply,saveToProject);else redrawMulti();return;}
+            const terms=searchKey(q.value).split(/\s+/).filter(Boolean);
+            const matches=catalogForMode().filter(x=>(!f('category').value||x.cat===f('category').value)&&(!f('source').value||source(x)===f('source').value)&&terms.every(t=>x.hay.includes(t)));
+            active=matches.slice(0,shown);
+            result.textContent=active.length+' von '+matches.length+' Treffern'+(supplier.excluded==null?' · Schiessl-Liste im Menü Produktkatalog laden':' · '+Number(supplier.excluded).toLocaleString('de-AT')+' Schiessl-Nullpreise ausgeblendet')+(hiddenCount?' · '+hiddenCount+' eigene Einträge ohne gültigen Preis/Artikelname':'');
+            more.hidden=matches.length<=shown;
+            items.innerHTML=active.map((r,i)=>{
+                const m=r.m, pp=(m?[m]:r.pair||[]).map(x=>apply(x));
+                const p=pp.length&&pp.every(Boolean)?Object.fromEntries(['list','s','sg','e','eg'].map(k=>[k,pp.every(x=>x[k]!=null)?round(pp.reduce((v,x)=>v+x[k],0)):null])):null;
+                const linked=m?.priceBasis===100?'Preis je 100 Stück · Gebinde vor Übernahme prüfen':m?.unit||'Set';
+                const notes=[m?.articleNumber,m?.model,r.parts,m?.bundleLength?'1 Stange = '+m.bundleLength+' m':'',linked].filter(Boolean).join(' · ');
+                return '<article class="km-card"><div class="km-card-head"><span class="km-category">'+escapeHtml(r.cat)+'</span></div><h3>'+escapeHtml(r.name)+'</h3><p class="km-meta">'+escapeHtml(notes)+'</p>'+
+                    '<p>'+escapeHtml(p?euro(p):(pp.length?'Rabatt eingeben (0 bis 100 %).':'Kombination laut Hersteller. Kein bestätigter Setpreis oder beide Einzelpreise fehlen.'))+'</p>'+
+                    (m?.supplier||r.doc?'<p>'+escapeHtml(m?.supplier||'')+(m?.rebate?' · Rabattgruppe '+escapeHtml(m.rebate):'')+(r.doc?' · <a rel="noopener noreferrer" target="_blank" href="'+r.doc+'">Herstellerdaten</a>':'')+'</p>':'')+
+                    (projectId!=null&&p&&m?.priceBasis!==100&&f('mode').value!=='components'?'<div class="pc-add"><label>Menge <input type="number" min="0.01" value="1" step="any" data-pc-qty></label><button type="button" class="btn btn-primary" data-pc-add="'+i+'">Übernehmen</button></div>':'')+'</article>';
+            }).join('')||'<p class="km-empty">Keine passenden Artikel mit Preis.</p>';
+        }
+        items.addEventListener('click',async e=>{
+            const b=e.target.closest('[data-pc-add]');if(!b||b.disabled)return;
+            b.disabled=true;
+            const r=active[Number(b.dataset.pcAdd)];
+            const qty=n(b.closest('article').querySelector('[data-pc-qty]').value);
+            const entries=(r.m?[r.m]:r.pair||[]).map(m=>({m,p:apply(m,false),qty}));
+            try{
+                if((r.parts||r.m?._dn)&&!Number.isInteger(qty))throw Error('Bitte eine ganze Anzahl an Sets, Stück oder Paketen eingeben.');
+                await saveToProject(entries,r.parts?'Set: '+r.parts:'');
+            }catch(err){showToast(err.message||'Konnte nicht gespeichert werden.','error');b.disabled=false;}
+        });
+        f('save').addEventListener('click',async ()=>{
+            const v=f('ek').value;
+            if((v!==''&&pct(v)==null)||f('ek').validity.badInput){showToast('Bitte 0 bis 100 % eingeben.','error');return;}
+            await ktmPrivatePrices.set('rebate',v||null);showToast(v===''?'Einkaufsrabatt zurückgesetzt.':'Schiessl-Standard gespeichert.','success');
+        });
+        for(const k of ['mode','source']) f(k).addEventListener('change',()=>{shown=36;filters();draw();});
+        for(const k of ['category','ek','vk'])f(k).addEventListener('input',()=>{shown=36;draw();});
+        q.addEventListener('input',()=>{shown=36;draw();});
+        more.addEventListener('click',()=>{shown+=36;draw();});
+        filters();draw();
+    }
+    root.openKtmProjectCatalog = (...args) => open(...args).catch(e=>{console.error(e);showToast('Katalog konnte nicht geladen werden.','error');});
+    if(typeof module!=='undefined')module.exports={limits,prices,models,fromSupplier,singles};
+})(globalThis);

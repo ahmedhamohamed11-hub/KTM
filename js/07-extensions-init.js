@@ -274,13 +274,6 @@
                         const priceIn = priceRaw === '' || priceRaw === undefined ? null : parseFloat(String(priceRaw).replace(',', '.'));
                         data.price = (priceIn !== null && !isNaN(priceIn) && priceIn >= 0) ? priceIn : matUnitPrice(mat, data.unit);
 
-                        // Preisänderung im Katalog merken (gleiche Einheit)
-                        if (mat && priceIn !== null && !isNaN(priceIn) && priceIn > 0
-                            && (mat.unit || 'Stk') === data.unit && Number(mat.sellingPrice) !== priceIn) {
-                            const fresh = await db.get('materials', mat.id);
-                            if (fresh) { fresh.sellingPrice = priceIn; if (!(Number(fresh.purchasePrice) > 0)) fresh.purchasePrice = priceIn; await db.put('materials', fresh); }
-                        }
-
                         if (id) {
                             data.roomId = overlay.querySelector('#pmRoom').value ? parseId(overlay.querySelector('#pmRoom').value) : null;
                             await db.put('projectMaterials', data);
@@ -4235,7 +4228,8 @@
 
                 switch (page) {
                     case 'dashboard': renderDashboard(); break;
-                    case 'calc': renderCalc(); break;
+                    case 'calc': renderKtmStandard().catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
+                    case 'produktkatalog': openKtmProjectCatalog(); break;
                     case 'customers': renderCustomers(); break;
                     case 'projects': renderProjects(param); break;
                     case 'calendar': renderCalendar(param); break;
@@ -7177,10 +7171,11 @@
             const mat = freshMats.find(m => String(m.id) === String(x.materialId));
             const unit = x.unit || mat?.unit || 'Stk';
             const price = (x.price !== undefined && x.price !== null) ? Number(x.price) : matUnitPrice(mat, unit);
-            const key = `${String(x.materialId)}|${unit}|${price}`;
+            const purchasePriceNet = x._ktmCatalogEkNet == null ? null : Number(x._ktmCatalogEkNet);
+            const key = `${String(x.materialId)}|${unit}|${price}|${purchasePriceNet ?? ''}`;
             if (!agg.has(key)) agg.set(key, {
                 materialId: mat?.id, name: mat?.name || x.name || 'Material',
-                unit, price, quantity: 0, manufacturer: mat?.manufacturer || '',
+                unit, price, purchasePriceNet, quantity: 0, manufacturer: mat?.manufacturer || '',
                 articleNumber: mat?.articleNumber || '', category: mat?.category || '',
                 size: x.size || mat?.size || '', rooms: new Set()
             });
@@ -7190,6 +7185,7 @@
         }
         return [...agg.values()].map(a => ({
             materialId: a.materialId, name: a.name, unit: a.unit, price: a.price,
+            ...(a.purchasePriceNet == null ? {} : { purchasePriceNet: a.purchasePriceNet }),
             // price kommt aus matUnitPrice()/gespeichertem Positionspreis - das ist
             // IMMER der Endpreis inkl. 20 %. Ohne dieses Flag wurde der Betrag beim
             // Summieren nochmals mit USt beaufschlagt (doppelte Steuer).

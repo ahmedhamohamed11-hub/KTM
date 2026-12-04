@@ -1,0 +1,69 @@
+.ktm-market { max-width: 1440px; margin-inline:auto; }
+.ktm-market .km-head { display:flex; gap:1rem; align-items:flex-start; justify-content:space-between; margin-block-end: 1.15rem; }
+.ktm-market .km-head h2 { font-size:clamp(1.6rem, 3vw, 2.45rem); line-height:1.04; letter-spacing:-.025em; margin:.2rem 0 .45rem; }
+.ktm-market .km-eyebrow, .ktm-market .km-category { text-transform:uppercase; letter-spacing:.075em; font-weight:700; font-size:.72rem; color:var(--text-muted); overflow-wrap:anywhere; }
+.ktm-market .km-head p, .ktm-market .km-guide, .ktm-market .km-results { color:var(--text-muted); font-size:.88rem; }
+.ktm-market .km-internal, .ktm-market .km-badge { border:1px solid var(--border); background:var(--bg-secondary); border-radius:999px; padding:.26rem .55rem; white-space:nowrap; font-size:.72rem; font-weight:700; }
+.ktm-market .km-filters { display:grid; grid-template-columns: minmax(200px,1.8fr) repeat(3,minmax(130px,1fr)) minmax(110px,.72fr); gap:.62rem; }
+.ktm-market .km-filters label { display:grid; gap:.3rem; font-size:.79rem; font-weight:650; min-width:0; }
+.ktm-market .km-filters :is(input, select) { width:100%; min-width:0; min-height:2.55rem; border:1px solid var(--border); border-radius:.55rem; padding:.4rem .55rem; color:var(--text-primary); background:var(--bg-secondary); }
+.ktm-market .km-guide { margin:.6rem 0 1rem; }
+.ktm-market .km-counts { display:flex; gap:.45rem; flex-wrap:wrap; margin-block-end:1rem; }
+.ktm-market .km-counts > span { border:1px solid var(--border); border-radius:.65rem; background:var(--bg-secondary); padding:.35rem .62rem; font-size:.78rem; }
+.ktm-market .km-counts strong { color:var(--accent); }
+.ktm-market .km-items { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,274px),1fr)); gap:.65rem; margin:.55rem 0 .8rem; }
+.ktm-market .km-card { display:flex; flex-direction:column; min-width:0; background:var(--bg-secondary); border:1px solid var(--border); border-radius:.9rem; padding:.8rem; }
+.ktm-market .km-card-head, .ktm-market .km-card-foot { display:flex; justify-content:space-between; gap:.4rem; align-items:center; }
+.ktm-market .km-card h3 { font-size:1.02rem; line-height:1.26; margin:.5rem 0 .25rem; overflow-wrap:anywhere; }
+.ktm-market .km-meta { display:flex; gap:.2rem .52rem; flex-wrap:wrap; font-size:.76rem; color:var(--text-muted); min-height:1rem; }
+.ktm-market .km-meta span { overflow-wrap:anywhere; }
+.ktm-market .km-ready { color:var(--success); background:var(--success-light); }
+.ktm-market .km-warn { color:var(--warning); background:var(--warning-light); }
+.ktm-market .km-prices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.35rem; margin:.85rem 0; }
+.ktm-market .km-prices > div { background:var(--bg-tertiary); border-radius:.55rem; padding:.38rem .48rem; }
+.ktm-market .km-prices dt { font-size:.72rem; color:var(--text-muted); }
+.ktm-market .km-prices dd { font-weight:740; margin:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.ktm-market .km-customer dd { color:var(--accent); }
+.ktm-market .km-conflict { margin:.8rem 0; font-size:.84rem; }
+.ktm-market .km-card-foot { margin-block-start:auto; font-size:.75rem; color:var(--text-muted); }
+.ktm-market .km-card-foot button { min-height:2.15rem; flex:none; }
+.ktm-market .km-empty { padding:.85rem; background:var(--bg-secondary); border-radius:.65rem; }
+.ktm-market .km-more[hidden] { display:none !important; }
+@media (max-width:1020px) { .ktm-market .km-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } .ktm-market .km-search { grid-column:1/-1; } }
+@media (max-width:420px) { .ktm-market .km-card { padding:.65rem; } .ktm-market .km-head { gap:.45rem; } .ktm-market .km-internal { font-size:.65rem; } }
+.km-detail-prices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem; margin-block-end:.8rem; }
+.km-detail-prices div { padding:.45rem .6rem; border-radius:.55rem; background:var(--bg-tertiary); }
+.km-detail-prices dt { font-size:.75rem; color:var(--text-muted); }
+.km-detail-prices dd { margin:0; font-weight:700; overflow-wrap:anywhere; }
+.pc .pc-controls,.pc .pc-filters{margin:.65rem 0}
+.pc [hidden]{display:none!important}
+.pc .km-card h3{margin:.45rem 0}
+.pc .km-card p{margin:.4rem 0}
+.pc .km-card a,.pc .pc-multi a{color:inherit;text-decoration:underline}
+.pc .pc-add{display:flex;align-items:end;gap:.55rem;flex-wrap:wrap;margin-top:.7rem}
+.pc .pc-add input{width:7rem}
+.pc .pc-multi label{display:grid;gap:.25rem;max-width:22rem}
+.pc .pc-multi-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.5rem;margin:.75rem 0}
+.pc .pc-multi-result{font-weight:700;padding:.65rem;border-left:3px solid #ca870b}
+.pc .pc-multi-result[data-state=blocked]{border-color:#b91c1c}
+.pc .pc-multi-result[data-state=verified]{border-color:#13805a}
+.pc .pc-multi table td,.pc .pc-multi table th{white-space:nowrap}
+.pc .km-items{min-width:0}
+.pc .km-card p{overflow-wrap:anywhere}
+.pc-host{max-width:100%;min-width:0}
+@media(max-width:600px){.pc .km-filters,.pc .km-items{grid-template-columns:minmax(0,1fr)!important}.pc .km-head{padding:.75rem}.pc .pc-multi-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.ktm-std-inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.ktm-std-row{padding:10px 0;border-bottom:1px solid var(--border)}
+.ktm-std-row strong{display:inline-block;margin-left:4px}
+.ktm-std-line,.ktm-std-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-top:8px}
+.ktm-std-total{padding:12px 0}
+.ktm-std-issues{color:var(--danger);padding:10px 16px}
+.ktm-std-confirm{display:flex;gap:8px;align-items:flex-start;margin:8px 0}
+.ktm-std-confirm input{width:auto;margin-top:4px}.pc .pc-links{display:flex;gap:.5rem;flex-wrap:wrap;margin:.6rem 0}
+.pc .pc-import{border:1px solid var(--border);border-radius:.7rem;padding:.65rem .8rem;margin:.75rem 0}
+.pc .pc-import summary,.project-more summary{cursor:pointer}
+.project-more{position:relative}
+.project-more summary{list-style:none}
+.project-more summary::-webkit-details-marker{display:none}
+.project-more>div{display:grid;min-width:12rem;gap:.4rem;padding:.45rem;background:var(--bg-secondary);border:1px solid var(--border);border-radius:.6rem;position:absolute;z-index:5;right:0;box-shadow:var(--shadow-md)}
