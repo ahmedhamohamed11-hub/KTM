@@ -1122,6 +1122,148 @@
             return list;
         }
 
+        function hubPriceIsUsable(row, article) {
+            if (row.price != null && String(row.price).trim() !== '') {
+                const price=Number(row.price);
+                return Number.isFinite(price)&&price>0;
+            }
+            const unit=row.unit||article?.unit||'Stk';
+            return !!article&&ktmCatalogPrice(article,{},0,unit).saleGross>0;
+        }
+
+        function hubMissingPriceGroups(positions, rooms, articles) {
+            const byArticle=new Map(articles.map(a=>[String(a.id),a]));
+            const byRoom=new Map(rooms.map(r=>[String(r.id),r]));
+            const groups=new Map();
+            for(const row of positions){
+                if(!(Number(row.quantity)>0)||!Number.isFinite(Number(row.quantity)))continue;
+                const article=row.materialId==null?null:byArticle.get(String(row.materialId));
+                if(hubPriceIsUsable(row,article))continue;
+                const room=row.roomId==null?null:byRoom.get(String(row.roomId));
+                const id=room?String(room.id):null;
+                if(!groups.has(id))groups.set(id,{roomId:id,label:room?.name||'Projekt gesamt',rows:[]});
+                groups.get(id).rows.push({row,article,unit:row.unit||article?.unit||'Stk'});
+            }
+            const roomOrder=[...rooms.map(r=>String(r.id)),null];
+            return roomOrder.filter(id=>groups.has(id)).map(id=>groups.get(id));
+        }
+
+        function hubSavePrices(projectId, updates) {
+            return new Promise((resolve,reject)=>{
+                const tx=db.db.transaction(['projectMaterials','materials'],'readwrite');
+                const positions=tx.objectStore('projectMaterials');
+                const materials=tx.objectStore('materials');
+                let reason;
+                tx.oncomplete=()=>resolve();
+                tx.onabort=()=>reject(reason||tx.error||Error('Preise konnten nicht gespeichert werden.'));
+                for(const {row,unit,price} of updates){
+                    const record=positions.get(row.id);
+                    const article=row.materialId==null?null:materials.get(row.materialId);
+                    (article||record).onsuccess=()=>{
+                        try{
+                            const current=record.result, mat=article?.result;
+                            if(!current||String(current.projectId)!==String(projectId)
+                                || String(current.roomId??'')!==String(row.roomId??'')
+                                || String(current.materialId??'')!==String(row.materialId??'')
+                                || (current.unit||mat?.unit||'Stk')!==unit
+                                || (current.priceIncludesVat!==false)!==(row.priceIncludesVat!==false)
+                                || current.quantity!==row.quantity || hubPriceIsUsable(current,mat))
+                                throw Error('Eine Position wurde inzwischen geändert. Bitte den Preischeck neu öffnen.');
+                            positions.put({...current,price,priceIncludesVat:current.priceIncludesVat!==false,
+                                updatedAt:new Date().toISOString(),_synced:false});
+                        }catch(error){reason=error;tx.abort();}
+                    };
+                }
+            });
+        }
+
+        async function openHubMissingPrices(projectId, roomId) {
+            const [project,positions,rooms,articles]=await Promise.all([
+                db.get('projects',projectId),db.getByIndex('projectMaterials','projectId',projectId),
+                db.getByIndex('rooms','projectId',projectId),db.getAll('materials')
+            ]);
+            if(!project||app.currentPage!=='projects'||String(app.currentProjectId)!==String(projectId))return;
+            const group=hubMissingPriceGroups(positions,rooms,articles).find(g=>g.roomId===roomId);
+            if(!group){showToast('Für diesen Bereich fehlen keine Verkaufspreise mehr.','info');app.reloadProject(projectId);return;}
+            showModal(`Verkaufspreise · ${escapeHtml(group.label)}`,`
+                <p>Hier siehst du nur die Positionen dieses Bereichs ohne verwendbaren Verkaufspreis.
+                Änderungen gelten nur für diese Projektpositionen, nicht für den Materialstamm oder bestehende Angebote. Leere Felder bleiben unverändert.</p>
+                ${group.rows.map(({row,article,unit},i)=>`<div class="form-group">
+                    <label for="hubPrice${i}"><strong>${escapeHtml(article?.name||row.name||row.note||'Material')}</strong>
+                    · ${escapeHtml(String(row.quantity))} ${escapeHtml(unit)}
+                    ${row.size||article?.size?` · ${escapeHtml(row.size||article.size)}`:''}
+                    <br>VK ${row.priceIncludesVat===false?'netto':'brutto'} je ${escapeHtml(unit)}</label>
+                    <input id="hubPrice${i}" type="text" inputmode="decimal" maxlength="12" data-hub-price="${i}" placeholder="Preis eintragen">
+                </div>`).join('')}
+                <p data-hub-feedback aria-live="polite"></p>`,async overlay=>{
+                    const feedback=overlay.querySelector('[data-hub-feedback]');
+                    const updates=[];
+                    for(const input of overlay.querySelectorAll('[data-hub-price]')){
+                        const value=input.value.trim();
+                        if(!value)continue;
+                        const price=Number(value.replace(',','.'));
+                        if(!/^\d+(?:[.,]\d{1,2})?$/.test(value)||!(price>0)||!Number.isFinite(price)){
+                            feedback.textContent='Bitte einen Preis über 0 mit höchstens zwei Nachkommastellen eintragen.';
+                            input.focus();return;
+                        }
+                        updates.push({...group.rows[Number(input.dataset.hubPrice)],price});
+                    }
+                    if(!updates.length){feedback.textContent='Bitte mindestens einen Preis eintragen.';return;}
+                    try{
+                        await hubSavePrices(projectId,updates);
+                        backgroundSyncPush().catch(error=>console.warn(error));
+                        overlay.remove();
+                        showToast('Verkaufspreise für diese Projektpositionen gespeichert.','success');
+                        if(app.currentPage==='projects'&&String(app.currentProjectId)===String(projectId))app.reloadProject(projectId);
+                    }catch(error){feedback.textContent=error.message||'Preise konnten nicht gespeichert werden.';}
+                },null,{wide:true});
+        }
+
+        function renderProjectHub(offers,orders,missing,hasPositions,quattroDraft) {
+            const newest=(list,date)=>[...list].sort((a,b)=>date(b)-date(a)||String(b.id).localeCompare(String(a.id),'de',{numeric:true}));
+            const timestamp=value=>Date.parse(value)||0;
+            const latest=newest(offers,o=>timestamp(o.createdAt)||timestamp(o.offerDate))[0];
+            const sortedOrders=newest(orders,o=>timestamp(o.date)||timestamp(o.createdAt));
+            const statuses=['Bestellt','Geliefert','Offen','Storniert'];
+            const counts=statuses.map(status=>({status,n:sortedOrders.filter(o=>(o.status||'Offen')===status).length})).filter(x=>x.n);
+            const unknown=sortedOrders.length-counts.reduce((sum,x)=>sum+x.n,0);
+            const orderLine=o=>{
+                const items=String(o.items||'').split(/\n/).map(x=>x.trim()).filter(Boolean);
+                const first=items[0]||'';
+                const preview=first.length>90?first.slice(0,87)+'…':first;
+                const visible=['Bestellt','Geliefert'].includes(o.status)&&preview;
+                return `<div style="display:grid;min-width:0;gap:3px;">
+                    <button type="button" class="btn btn-sm btn-outline" style="text-align:left;white-space:normal;overflow-wrap:anywhere;justify-content:flex-start;"
+                        data-hub-order="${escapeHtml(String(o.id))}">${escapeHtml(o.supplier||'Ohne Lieferant')} · ${escapeHtml(o.status||'Offen')}${o.date||o.createdAt?` · ${escapeHtml(formatDate(o.date||o.createdAt))}`:''}</button>
+                    ${visible?`<small style="color:var(--text-muted);">${escapeHtml(preview)}${items.length>1?` · +${items.length-1} weitere`:''}</small>`:''}
+                </div>`;
+            };
+            const grid='display:grid;gap:6px;min-width:0;align-content:start;';
+            const card=grid+'padding:12px;border:1px solid var(--border);border-radius:var(--radius-sm);overflow-wrap:anywhere;';
+            return `<section class="detail-section" data-project-hub aria-labelledby="hubTitle">
+                <h4 id="hubTitle">Projekt auf einen Blick</h4>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:10px;">
+                    <div style="${card}"><strong>Fehlende Verkaufspreise</strong>
+                        ${missing.length?missing.map((g,i)=>`<button type="button" style="text-align:left;white-space:normal;justify-content:flex-start;" class="btn btn-sm btn-outline"
+                            data-hub-room="${i}">${escapeHtml(g.label)}: ${g.rows.length===1?'1 Preis fehlt':g.rows.length+' Preise fehlen'}</button>`).join('')
+                            :`<span>${hasPositions?'Keine fehlenden Verkaufspreise.':quattroDraft?'Berechnungsentwurf: Material noch nicht übernommen.':'Noch keine Materialpositionen.'}</span>`}
+                    </div>
+                    <div style="${card}"><strong>Letztes Angebot</strong>
+                        ${latest?`<button type="button" style="text-align:left;white-space:normal;justify-content:flex-start;" class="btn btn-sm btn-outline"
+                            data-hub-offer="${escapeHtml(String(latest.id))}">${escapeHtml(latest.offerNumber||'Angebot öffnen')}</button>
+                            ${latest.status?`<span>${escapeHtml(latest.status)}</span>`:''}`
+                        :'<span>Noch kein Angebot.</span>'}
+                    </div>
+                    <div style="${card}"><strong>Bestellungen</strong>
+                        ${sortedOrders.length?`<span>${counts.map(({status,n})=>n+' '+status.toLowerCase()).join(' · ')}${unknown?`${counts.length?' · ':''}${unknown} ohne bekannten Status`:''}</span>
+                            ${sortedOrders.slice(0,2).map(orderLine).join('')}
+                            ${sortedOrders.length>2?`<details><summary>Weitere Bestellungen (${sortedOrders.length-2})</summary><div style="${grid}">${sortedOrders.slice(2).map(orderLine).join('')}</div></details>`:''}`
+                        :'<span>Noch keine Bestellung erfasst.</span>'}
+                    </div>
+                </div>
+            </section>`;
+        }
+
         function renderProjects(selectedProjectId = null) {
             (async () => {
                 const projects = await db.getAll('projects');
@@ -1138,7 +1280,7 @@
                 }
                 document.getElementById('projectCount').textContent = projects.length;
 
-                let detailHtml = '';
+                let detailHtml = '', hubGroups=[];
                 if (selectedProjectId) {
                     const project = await db.getProjectWithDetails(selectedProjectId);
                     if (project) {
@@ -1163,7 +1305,12 @@
                         const surveyFilled = Object.keys(survey).some(k => survey[k] !== '' && survey[k] !== null && survey[k] !== undefined && survey[k] !== false);
                         const projFieldDefs = getCustomFields('projects');
                         const cd = project.customData || {};
-                        const summaryChips = await buildProjectSummaryChips(project.id);
+                        const [summaryChips,orders]=await Promise.all([
+                            buildProjectSummaryChips(project.id),db.getByIndex('orders','projectId',project.id)
+                        ]);
+                        hubGroups=hubMissingPriceGroups(pm,orderedRooms,materials);
+                        const projectHub=renderProjectHub(project.offers||[],orders||[],hubGroups,
+                            pm.some(x=>Number(x.quantity)>0),quattro?.status==='draft');
 
                         detailHtml = `
                             <div class="panel" id="projectDetail" style="margin-top:20px;">
@@ -1188,6 +1335,7 @@
                                         <button class="btn btn-sm btn-danger" onclick="app.deleteProject(${idJS(project.id)})">${icon('trash')} Projekt löschen</button></div></details>
                                     </div>
                                 </div>
+                                ${projectHub}
                                 ${project.notes ? `<p style="margin-bottom:14px;"><strong>Notizen:</strong> ${escapeHtml(project.notes)}</p>` : ''}
 
                                 ${project.source === 'Schnellrechner' && project.calcData ? (() => {
@@ -1542,6 +1690,19 @@
                     ${detailHtml}
                 `;
 
+                const hub=contentArea.querySelector('[data-project-hub]');
+                if(hub)hub.addEventListener('click',event=>{
+                    const button=event.target.closest('button');
+                    if(!button)return;
+                    if(button.dataset.hubRoom!=null){
+                        const group=hubGroups[Number(button.dataset.hubRoom)];
+                        if(group)openHubMissingPrices(selectedProjectId,group.roomId).catch(error=>showToast(error.message,'error'));
+                    }else if(button.dataset.hubOffer){
+                        app.openOfferEdit(parseId(button.dataset.hubOffer)).catch(error=>showToast(error.message,'error'));
+                    }else if(button.dataset.hubOrder){
+                        app.openOrderModal(parseId(button.dataset.hubOrder)).catch(error=>showToast(error.message,'error'));
+                    }
+                });
                 if (selectedProjectId) {
                     const proj2 = projects.find(p => String(p.id) === String(selectedProjectId));
                     const projRooms = allRooms.filter(r => String(r.projectId) === String(selectedProjectId));

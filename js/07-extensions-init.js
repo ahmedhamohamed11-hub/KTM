@@ -3124,61 +3124,169 @@
             // ============================================================
             // ============ PDF: ANGEBOT (Redesign) =======================
             // ============================================================
-            // PDF-Export mit Auswahl: mit oder ohne Kundendaten
-            promptExportOfferPDF(offerId) {
-                showModal('📄 Angebot als PDF', `
-                    <p style="margin-bottom:16px;font-size:14px;">Soll das PDF die Kundendaten enthalten?</p>
-                    <div style="display:flex;flex-direction:column;gap:10px;">
-                        <button class="btn btn-primary" id="pdfVorschauMit">
-                            👁 Ansehen (mit Kundendaten)<br>
-                            <span style="font-size:11px;font-weight:400;opacity:.8;">Öffnet das Angebot ohne Download</span>
-                        </button>
-                        <button class="btn btn-outline" id="pdfVorschauOhne">
-                            👁 Ansehen (ohne Kundendaten)<br>
-                            <span style="font-size:11px;font-weight:400;opacity:.8;">Nur Angebot, Positionen und Preise</span>
-                        </button>
-                        <div style="border-top:1px solid var(--border);margin:4px 0;"></div>
-                        <button class="btn btn-outline" id="pdfWithCustomer">
-                            ⬇ Direkt herunterladen (mit Kundendaten)
-                        </button>
-                        <button class="btn btn-outline" id="pdfWithoutCustomer">
-                            ⬇ Direkt herunterladen (ohne Kundendaten)
-                        </button>
-                    </div>
-                `, null, null, { okText: null });
-                // Buttons verdrahten (nach kurzem Timeout damit Modal im DOM ist)
-                setTimeout(() => {
-                    const vorschau = async (mitKunde) => {
-                        // Fenster SOFORT im Klick oeffnen, sonst blockiert der
-                        // Browser es nach dem await beim PDF-Bauen.
-                        const fenster = window.open('', '_blank');
-                        if (fenster) {
-                            try { fenster.document.write('<title>Angebot wird erstellt…</title><p style="font-family:sans-serif;padding:24px;color:#555;">Angebot wird erstellt…</p>'); } catch (e) { /* egal */ }
+            // Run one local check at the common preview/download entry point.
+            checkOfferBeforePdf(offer, materials, discounts) {
+                const blockers = [], warnings = [];
+                const lines = Array.isArray(offer.positions) ? offer.positions : [];
+                const materialById = new Map((materials || []).map(m => [String(m.id), m]));
+                const number = v => {
+                    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+                    if (typeof v !== 'string' || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(v.trim())) return null;
+                    const n=Number(v);
+                    return Number.isFinite(n) ? n : null;
+                };
+                const clean = v => String(v ?? '').trim();
+                const hasValue = v => v != null && clean(v) !== '';
+                const grouped = new Map();
+                let missingPurchase = 0, lineDiscounts = 0;
+                if (!lines.length) blockers.push('Keine Angebotspositionen vorhanden.');
+                lines.forEach((p, index) => {
+                    const row = `Position ${index + 1}${clean(p?.name) ? ' · ' + clean(p.name) : ''}`;
+                    if (!p) { blockers.push(row + ': Position fehlt.'); return; }
+                    const price = number(p.price), qty = number(p.quantity);
+                    const unit = ktmCatalogUnit(p.unit);
+                    const disc = hasValue(p.discount) ? number(p.discount) : 0;
+                    if (price == null || price < 0) blockers.push(row + ': Verkaufspreis fehlt oder ist ungültig.');
+                    else if (price === 0) warnings.push(row + ': Verkaufspreis ist 0 €.');
+                    if (!clean(p.unit)) blockers.push(row + ': Einheit fehlt.');
+                    if (qty == null || qty <= 0) blockers.push(row + ': Menge fehlt oder ist ungültig.');
+                    if (disc == null || disc < 0 || disc > 100) blockers.push(row + ': Positionsrabatt muss zwischen 0 und 100 % liegen.');
+                    else if (disc > 0) {
+                        lineDiscounts++;
+                        if (disc === 100 && price > 0) warnings.push(row + ': Durch 100 % Positionsrabatt kostenlos.');
+                    }
+                    const material = hasValue(p.materialId) ? materialById.get(String(p.materialId)) : null;
+                    if (qty > 0 && !isLaborPos(p) && !ekForOfferPosition(p, material, discounts).known) missingPurchase++;
+                    const article = clean(p.articleNumber || material?.articleNumber).toLowerCase();
+                    const brand = clean(p.manufacturer || material?.manufacturer).toLowerCase();
+                    const item = material ? 'id:' + String(material.id) : hasValue(p.materialId) ? 'id:' + String(p.materialId)
+                        : article && brand ? 'sku:' + JSON.stringify([brand, article]) : null;
+                    if (item && unit && price > 0 && qty > 0) {
+                        const id = JSON.stringify([item, unit]);
+                        if (!grouped.has(id)) grouped.set(id, []);
+                        const net = p.priceIncludesVat ? price / (1 + posVatRate(p, offer)) : price;
+                        grouped.get(id).push({ index: index + 1, net, unit, name: clean(p.name) || clean(material?.name) });
+                    }
+                });
+                for (const group of grouped.values()) {
+                    // Same article and unit only; allow equivalent net/gross snapshots rounded to cents.
+                    if (Math.max(...group.map(x => x.net)) - Math.min(...group.map(x => x.net)) < 0.01) continue;
+                    warnings.push(`Positionen ${group.map(x => x.index).join(', ')}${group[0].name ? ' · ' + group[0].name : ''}: unterschiedliche Netto-Einzelpreise für denselben Artikel und dieselbe Einheit.`);
+                }
+                const rate = number(offer.discountRate);
+                if (offer.discountEnabled && (rate == null || rate < 0 || rate > 100)) blockers.push('Gesamtrabatt ist ungültig.');
+                const hasAgreed = hasValue(offer.agreedPrice);
+                const agreed = hasAgreed ? number(offer.agreedPrice) : null;
+                if (hasAgreed && (agreed == null || agreed < 0)) blockers.push('Der vereinbarte Preis ist ungültig.');
+                const totals = blockers.length ? null : recomputeOffer(offer);
+                const agreedDiffers = Boolean(totals && agreed != null && Math.abs(agreed - totals.total) > 0.005);
+                if (agreedDiffers) warnings.push('Der vereinbarte Preis weicht von der berechneten Angebotssumme ab. Das PDF wird im alten Layout mit beiden Beträgen heruntergeladen; keine Vorschau verfügbar.');
+                if (totals && (!Number.isFinite(totals.total) || !Number.isFinite(totals.netAfter))) blockers.push('Angebotssumme ist ungültig.');
+                if (totals?.discountEnabled && totals.discountBaseNet <= 0) warnings.push('Der Gesamtrabatt hat in dieser Auswahl keine Wirkung.');
+                else if (totals?.discountEnabled && totals.rate === 1) warnings.push('100 % Gesamtrabatt: Die betroffenen Positionen sind kostenlos.');
+                return { blockers, warnings, totals: blockers.length ? null : totals, agreed, agreedDiffers, missingPurchase, lineDiscounts };
+            },
+
+            async promptExportOfferPDF(offerId) {
+                if (this.offerPdfPromptPending || document.querySelector('[data-offer-pdf-check]')) return;
+                this.offerPdfPromptPending = true;
+                try {
+                    const [offer, materials, discounts] = await Promise.all([
+                        db.get('offers', offerId), db.getAll('materials'), getDealerDiscounts()
+                    ]);
+                    if (!offer) { showToast('Angebot nicht gefunden.', 'error'); return; }
+                    const check = this.checkOfferBeforePdf(offer, materials, discounts);
+                    const upload = (items) => `<ul style="padding-inline-start:1.2em;margin:8px 0;">${items.map(item => '<li>' + escapeHtml(item) + '</li>').join('')}</ul>`;
+                    const totals = check.totals;
+                    const pct = totals?.discountEnabled ? (totals.rate * 100).toLocaleString('de-AT', { maximumFractionDigits: 2 }) : null;
+                    const scope = totals?.discountScope === 'geraete' ? 'Klimageräte'
+                        : totals?.discountScope === 'alles' ? 'gesamtes Angebot' : 'Material und Geräte';
+                    const buttonGrid = `
+                        <p style="font-size:14px;">Soll das PDF die Kundendaten enthalten?</p>
+                        <div style="display:grid;gap:8px;">
+                            ${check.agreedDiffers ? '' : `<button type="button" class="btn btn-primary" id="pdfVorschauMit">Ansehen (mit Kundendaten)</button>
+                            <button type="button" class="btn btn-outline" id="pdfVorschauOhne">Ansehen (ohne Kundendaten)</button>`}
+                            <button type="button" class="btn btn-outline" id="pdfWithCustomer">Herunterladen (mit Kundendaten)</button>
+                            <button type="button" class="btn btn-outline" id="pdfWithoutCustomer">Herunterladen (ohne Kundendaten)</button>
+                        </div>`;
+                    const overlay = showModal('Angebotscheck vor dem PDF', `
+                        <div data-offer-pdf-check>
+                            <p><strong>${escapeHtml(offer.offerNumber || String(offer.id))}</strong></p>
+                            ${check.blockers.length ? '<p><strong>Vor dem PDF korrigieren:</strong></p>' + upload(check.blockers) : ''}
+                            ${check.warnings.length ? '<p><strong>Bitte prüfen:</strong></p>' + upload(check.warnings) : ''}
+                            ${!check.blockers.length && !check.warnings.length ? '<p>Verkaufspreise, Mengen und Einheiten vollständig.</p>' : ''}
+                            <p><strong>Gesamtrabatt:</strong> ${pct != null ? escapeHtml(pct + ' % auf ' + scope) :
+                                (offer.discountEnabled && !totals ? 'nach Korrektur neu prüfen' : 'kein Gesamtrabatt')}
+                                <br><strong>Positionsrabatte:</strong> ${check.lineDiscounts} Position(en)</p>
+                            ${totals ? `<p><strong>Netto nach Rabatt:</strong> ${formatCurrency(totals.netAfter)}<br>
+                                <strong>USt.:</strong> ${formatCurrency(totals.vatAmount)}<br>
+                                <strong>Berechnete Angebotssumme (brutto):</strong> ${formatCurrency(totals.total)}</p>` : ''}
+                            ${check.agreed != null && check.agreed >= 0 ? '<p><strong>Vereinbarter Preis (separat):</strong> ' + formatCurrency(check.agreed) + '</p>' : ''}
+                            ${check.missingPurchase ? `<p style="color:var(--text-muted);font-size:13px;"><strong>Nur intern:</strong>
+                                Einkaufspreis fehlt bei ${check.missingPurchase} Position(en).
+                                Dieser Hinweis erscheint nicht im Kunden-PDF.</p>` : ''}
+                            ${check.blockers.length || check.warnings.length ? '<p><button type="button" class="btn btn-outline" data-offer-pdf-edit>Angebot bearbeiten</button></p>' : ''}
+                            ${check.blockers.length ? '<p>PDF-Vorschau und Download sind bis zur Korrektur gesperrt.</p>' : ''}
+                            ${!check.blockers.length && check.warnings.length ? '<p><label><input type="checkbox" data-offer-pdf-confirm> Die Hinweise sind geprüft. Preise wie erfasst ausgeben.</label></p>' : ''}
+                            ${check.blockers.length ? '' : buttonGrid}
+                        </div>
+                    `, null, null);
+                    if (!overlay) return;
+                    overlay.querySelector('[data-offer-pdf-edit]')?.addEventListener('click', () => {
+                        overlay.remove();
+                        this.openOfferEdit(offerId);
+                    });
+                    const ids = ['#pdfVorschauMit', '#pdfVorschauOhne', '#pdfWithCustomer', '#pdfWithoutCustomer'];
+                    const buttons = ids.map(id => overlay.querySelector(id)).filter(Boolean);
+                    const confirm = overlay.querySelector('[data-offer-pdf-confirm]');
+                    if (confirm) {
+                        const toggle = () => buttons.forEach(b => { b.disabled = !confirm.checked; });
+                        confirm.addEventListener('change', toggle);
+                        toggle();
+                    }
+                    const signature = JSON.stringify(offer);
+                    const run = async (preview, withCustomer) => {
+                        // Open synchronously while the click can still create a preview tab.
+                        const tab = preview ? window.open('', '_blank') : null;
+                        if (tab) {
+                            try { tab.document.write('<title>Angebot wird erstellt…</title><p>Angebot wird erstellt…</p>'); } catch {}
                         }
-                        document.querySelector('.modal-overlay')?.remove();
-                        let layout = 'neu';
-                        try { layout = await getSetting('angebotLayout', 'neu'); } catch (e) { /* Standard */ }
-                        // Vorschau gibt es nur fuer das neue Layout. Beim alten
-                        // wird direkt heruntergeladen statt eine Vorschau
-                        // vorzutaeuschen, die es dort nicht gibt.
-                        if (layout === 'alt' || typeof app.vorschauAngebotPDF !== 'function') {
-                            if (fenster) fenster.close();
-                            showToast('Vorschau gibt es nur im neuen Angebots-Layout – Datei wird geladen.', 'info');
-                            return this.exportOfferPDF(offerId, false, mitKunde);
+                        overlay.remove();
+                        try {
+                            const latest = await db.get('offers', offerId);
+                            if (JSON.stringify(latest) !== signature) {
+                                if (tab) tab.close();
+                                showToast('Das Angebot wurde geändert. Bitte nochmals prüfen.', 'info');
+                                await this.promptExportOfferPDF(offerId);
+                                return;
+                            }
+                            if (check.agreedDiffers) return await this.exportOfferPDF(offerId, false, withCustomer, true);
+                            if (!preview) return await this.exportOfferWaehlen(offerId, withCustomer);
+                            let layout = 'neu';
+                            try { layout = await getSetting('angebotLayout', 'neu'); } catch {}
+                            if (layout === 'alt' || typeof app.vorschauAngebotPDF !== 'function') {
+                                if (tab) tab.close();
+                                showToast('Vorschau gibt es nur im neuen Angebots-Layout – Datei wird geladen.', 'info');
+                                return await this.exportOfferPDF(offerId, false, withCustomer, true);
+                            }
+                            return await app.vorschauAngebotPDF(offerId, withCustomer, tab);
+                        } catch (error) {
+                            if (tab) tab.close();
+                            console.error('PDF-Ausgabe fehlgeschlagen:', error);
+                            showToast('Das Angebot konnte nicht als PDF ausgegeben werden.', 'error');
                         }
-                        app.vorschauAngebotPDF(offerId, mitKunde, fenster);
                     };
-                    document.querySelector('#pdfVorschauMit')?.addEventListener('click', () => vorschau(true));
-                    document.querySelector('#pdfVorschauOhne')?.addEventListener('click', () => vorschau(false));
-                    document.querySelector('#pdfWithCustomer')?.addEventListener('click', () => {
-                        document.querySelector('.modal-overlay')?.remove();
-                        this.exportOfferWaehlen(offerId, true);
-                    });
-                    document.querySelector('#pdfWithoutCustomer')?.addEventListener('click', () => {
-                        document.querySelector('.modal-overlay')?.remove();
-                        this.exportOfferWaehlen(offerId, false);
-                    });
-                }, 80);
+                    ids.forEach((id, i) => overlay.querySelector(id)?.addEventListener('click', e => {
+                        if (e.currentTarget.disabled || (confirm && !confirm.checked)) return;
+                        buttons.forEach(b => { b.disabled = true; });
+                        void run(i < 2, i % 2 === 0);
+                    }));
+                } catch (error) {
+                    console.error('Angebotscheck fehlgeschlagen:', error);
+                    showToast('Angebot konnte nicht geprüft werden.', 'error');
+                } finally {
+                    this.offerPdfPromptPending = false;
+                }
             },
 
             // Weiche zwischen dem neuen Angebotslayout (Standard) und dem
@@ -3188,18 +3296,18 @@
                 if (typeof window.jspdf === 'undefined') { showToast('PDF-Bibliothek konnte nicht geladen werden.', 'error'); return; }
                 let layout = 'neu';
                 try { layout = await getSetting('angebotLayout', 'neu'); } catch (e) { /* Standard */ }
-                if (layout === 'alt' || typeof app.exportOfferPDFneu !== 'function') return this.exportOfferPDF(offerId, false, withCustomer);
+                if (layout === 'alt' || typeof app.exportOfferPDFneu !== 'function') return this.exportOfferPDF(offerId, false, withCustomer, true);
                 try {
                     await app.exportOfferPDFneu(offerId, false, withCustomer);
                 } catch (e) {
                     // Lieber das alte Layout ausgeben als gar kein Angebot.
                     console.error('Neues Angebotslayout fehlgeschlagen:', e);
                     showToast('Neues Layout fehlgeschlagen – altes Layout wird verwendet.', 'info');
-                    return this.exportOfferPDF(offerId, false, withCustomer);
+                    return this.exportOfferPDF(offerId, false, withCustomer, true);
                 }
             },
 
-            async exportOfferPDF(offerId, share = false, withCustomer = true) {
+            async exportOfferPDF(offerId, share = false, withCustomer = true, download = false) {
                 if (typeof window.jspdf === 'undefined') { showToast('PDF-Bibliothek konnte nicht geladen werden.', 'error'); return; }
                 const offer = await db.get('offers', offerId);
                 if (!offer) { showToast('Angebot nicht gefunden.', 'error'); return; }
@@ -3427,6 +3535,8 @@
                 const offerFileName = `${offer.offerNumber || ('Angebot_' + offer.id)}_${customer?.lastName || 'Kunde'}.pdf`;
                 if (share) {
                     await sharePdfDoc(doc, offerFileName, 'Angebot ' + (offer.offerNumber || ''));
+                } else if (download) {
+                    doc.save(offerFileName);
                 } else {
                     this._showPdfPreview(doc, offerFileName, 'Angebot ' + (offer.offerNumber || ''));
                 }
