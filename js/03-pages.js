@@ -607,19 +607,7 @@
                                 ${D.brand ? 'für ' + escapeHtml(D.brand) : ''} bildbar.
                             </div>
                         </div>`;
-                    })().catch(e => {
-                // Ohne diesen Fang blieb die Seite bei einem Fehler einfach leer -
-                // ohne jede Meldung, weil abgelehnte Promises hier niemand auffing.
-                console.error('Fehler beim Aufbau der Ansicht:', e);
-                if (typeof contentArea !== 'undefined' && contentArea) {
-                    contentArea.innerHTML = `<div class="empty-note" style="padding:30px;">
-                        <strong>Diese Ansicht konnte nicht geladen werden.</strong><br>
-                        <span style="font-size:12px;color:var(--text-muted);">${(e && e.message) ? String(e.message).slice(0, 200) : 'Unbekannter Fehler'}</span><br>
-                        <button class="btn btn-sm btn-primary" style="margin-top:12px;" onclick="app.navigate(app.currentPage, app.currentProjectId)">Erneut versuchen</button>
-                    </div>`;
-                }
-                if (typeof showToast === 'function') showToast('Ansicht konnte nicht geladen werden.', 'error');
-            });
+                    })();
 
                     contentArea.innerHTML = `<div class="calc-wrap">
                         <div class="calc-mode-tabs">
@@ -2048,7 +2036,7 @@
                         <button class="btn btn-outline btn-sm" onclick="app.exportOffersExcel()">Excel Export</button>
                         <button class="btn btn-primary" onclick="app.createOfferFlow()">${icon('plus')} Neues Angebot</button>
                     </div>
-                    <div class="table-container">
+                    <div class="table-container frost-offer-cards">
                         <table>
                             <thead><tr><th>Nummer</th><th>Kunde / Projekt</th><th>Datum</th><th>Gesamtbetrag</th><th>🔒 Gewinn</th><th>Status</th><th style="text-align:right;">Aktionen</th></tr></thead>
                             <tbody>
@@ -2059,9 +2047,9 @@
                                     const profitCell = p.hasData
                                         ? `<td><div class="mg-badge ${p.complete ? marginColor(p.margin) : 'mg-yellow'}" onclick="event.stopPropagation(); app.showOfferDiagnosis(${idJS(o.id)})" title="Klick für Details">${p.profit >= 0 ? '+' : ''}${formatCurrency(p.profit)}<span class="mg-pct">${p.margin.toFixed(1)}%</span></div>${!p.complete ? `<div class="mg-note mg-note--click" onclick="event.stopPropagation(); app.showMissingEkQuick(${idJS(o.id)})" title="Klick: fehlende Einkaufspreise direkt eintragen">⚠️ ${p.missingCount} × EK fehlt ›</div>` : ''}</td>`
                                         : `<td><span class="mg-na">–</span></td>`;
-                                    return `<tr class="offer-row" style="cursor:pointer;" title="Klick: Angebot bearbeiten" onclick="app.openOfferEdit(${idJS(o.id)})">
-                                        <td><strong>${escapeHtml(o.offerNumber || 'Angebot')}</strong><div style="font-size:10.5px;color:var(--text-muted);">✎ bearbeiten</div></td>
-                                        <td>${escapeHtml(cust ? customerDisplayName(cust) : '-')}${proj ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(proj.title || '')}</div>` : ''}</td>
+                                    return `<tr class="offer-row">
+                                        <td><button type="button" class="btn btn-sm btn-outline" onclick="app.openOfferEdit(${idJS(o.id)})" title="Angebot bearbeiten">${escapeHtml(o.offerNumber || 'Angebot')}</button></td>
+                                        <td>${escapeHtml(cust ? customerDisplayName(cust) : '-')}${proj ? `<div><button type="button" class="btn btn-sm btn-outline frost-project-link" onclick="app.navigate('projects', ${idJS(proj.id)})" title="Projekt öffnen">${escapeHtml(proj.title || 'Projekt öffnen')}</button></div>` : ''}</td>
                                         <td>${formatDate(o.createdAt)}</td>
                                         ${(() => {
                                             // Immer neu rechnen: der gespeicherte totalPrice stammt aus dem
@@ -2073,17 +2061,19 @@
                                         })()}${(Number(o.depositAmount) > 0) ? `<div style="font-size:11px;color:var(--success);">Anz. ${formatCurrency(o.depositAmount)} · Rest ${formatCurrency(Math.max(0, ((o.agreedPrice != null && o.agreedPrice !== '') ? Number(o.agreedPrice) : ((typeof recomputeOffer === 'function' ? recomputeOffer(o).total : Number(o.totalPrice || 0)))) - Number(o.depositAmount)))}</div>` : ''}</td>
                                         ${profitCell}
                                         <td><span class="status-badge ${getStatusClass(o.status || 'Angebot offen')}">${escapeHtml(o.status || 'Angebot offen')}</span></td>
-                                        <td style="text-align:right;white-space:nowrap;" onclick="event.stopPropagation();">
+                                        <td style="text-align:right;" onclick="event.stopPropagation();">
+                                            <details class="frost-row-actions"><summary>Aktionen</summary>
                                             <button class="btn btn-sm btn-primary" onclick="app.promptExportOfferPDF(${idJS(o.id)})">${icon('pdf')} PDF</button>
                                             <button class="btn btn-sm btn-outline" onclick="app.promptExportOfferPDF(${idJS(o.id)})" title="Per WhatsApp, E-Mail o. Ä. teilen">📤 Teilen</button>
                                             <button class="btn btn-sm btn-outline" title="Variante mit anderer Klimamarke – alles andere bleibt gleich" onclick="app.createOfferVariant(${idJS(o.id)})">⇄ Variante</button>
                                             <button class="btn btn-sm btn-outline" title="Anzahlung & vereinbarter Preis" onclick="app.openOfferPayment(${idJS(o.id)})">💶 Zahlung</button>
                                             <button class="btn btn-sm btn-outline" title="Material aus diesem Angebot bestellen" onclick="app.createOrderFromOffer(${idJS(o.id)})">🛒 Bestellen</button>
                                             <button class="btn btn-sm btn-outline" title="Rechnung aus diesem Angebot erzeugen" onclick="app.createInvoiceFromOffer(${idJS(o.id)})">🧾 Rechnung</button>
-                                            <button class="btn btn-sm btn-danger" onclick="app.deleteOffer(${idJS(o.id)})">${icon('trash')}</button>
+                                            <button class="btn btn-sm btn-danger" onclick="app.deleteOffer(${idJS(o.id)})">${icon('trash')} Löschen</button>
+                                            </details>
                                         </td>
                                     </tr>`;
-                                }).join('') || `<tr><td colspan="6" style="padding:0;"><div class="empty-state"><div style="font-size:40px;">📄</div><p>Noch keine Angebote.<br>Angebote erstellst du aus einem Projekt – oder direkt über den Schnellrechner.</p><button class="btn btn-primary" onclick="app.navigate('calc')">🔢 Zum Schnellrechner</button></div></td></tr>`}
+                                }).join('') || `<tr><td colspan="7" style="padding:0;"><div class="empty-state"><div style="font-size:40px;">📄</div><p>Noch keine Angebote.<br>Angebote erstellst du aus einem Projekt – oder direkt über den Schnellrechner.</p><button class="btn btn-primary" onclick="app.navigate('calc')">🔢 Zum Schnellrechner</button></div></td></tr>`}
                             </tbody>
                         </table>
                     </div>

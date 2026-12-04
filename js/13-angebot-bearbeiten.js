@@ -29,6 +29,7 @@
                 const entwurf = JSON.parse(JSON.stringify(offer));
                 entwurf.positions = entwurf.positions || [];
 
+                const original = JSON.stringify(entwurf);
                 const zeichnen = () => {
                     const R = recomputeOffer(entwurf);
                     const box = document.querySelector('#aeInhalt');
@@ -37,6 +38,7 @@
                         <div class="ae-kopf">
                             <div><strong>${escapeHtml(entwurf.offerNumber || 'Angebot')}</strong>
                             <span style="color:var(--text-muted);"> · ${escapeHtml(customer ? customerDisplayName(customer) : 'kein Kunde')}${project ? ' · ' + escapeHtml(project.title || '') : ''}</span></div>
+                            ${project ? '<button type="button" class="btn btn-sm btn-outline" id="aeOpenProject">Zum Projekt</button>' : ''}
                         </div>
 
                         <div class="ae-tabelle">
@@ -116,10 +118,10 @@
                             ${!entwurf.netMode ? `<div style="font-size:11px;color:var(--text-muted);"><span>darin enthaltene USt.</span><span>${formatCurrency(R.vatAmount)}</span></div>` : ''}
                         </div>
                     `;
-                    binden();
+                    binden(box);
                 };
 
-                const binden = () => {
+                const binden = (box) => {
                     document.querySelectorAll('.ae-f').forEach(el => {
                         el.addEventListener('change', () => {
                             const p = entwurf.positions[Number(el.dataset.i)];
@@ -148,6 +150,18 @@
                         const n = parseFloat(dr.value.replace(',', '.'));
                         if (!Number.isFinite(n) || n < 0 || n >= 100) { showToast('Rabatt muss zwischen 0 und 100 % liegen.', 'error'); return; }
                         entwurf.discountRate = n / 100; zeichnen();
+                    });
+                    box.querySelector('#aeOpenProject')?.addEventListener('click', async (event) => {
+                        const overlay = event.currentTarget.closest('.modal-overlay');
+                        if (!overlay || overlay.querySelector('.save-btn')?.disabled) return;
+                        const notes = box.querySelector('#aeNotes')?.value ?? '';
+                        const changed = JSON.stringify(entwurf) !== original || notes !== (entwurf.notes || '');
+                        if (changed && !(await showConfirm(
+                            'Ungespeicherte Änderungen gehen verloren, wenn du zum Projekt wechselst.',
+                            { title: 'Zum Projekt wechseln?', okText: 'Änderungen verwerfen', cancelText: 'Weiter bearbeiten' }
+                        ))) return;
+                        overlay.remove();
+                        app.navigate('projects', project.id);
                     });
                     const nt = document.querySelector('#aeNotes');
                     if (nt) nt.addEventListener('change', () => { entwurf.notes = nt.value; });

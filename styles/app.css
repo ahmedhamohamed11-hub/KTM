@@ -1997,3 +1997,56 @@
 /* ---- Pruefbuch / Anlagenbuch ---- */
 .pb-stamm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .pb-faellig { margin-top: 10px; }
+
+/* KTM Frost Pro: graphite, ice blue and teal; existing light/dark switch retained. */
+:root {
+    --bg-primary:#e8eff5; --bg-content:#edf3f8; --bg-tertiary:#e8f1f7;
+    --text-primary:#182b3c; --text-secondary:#3f596d; --text-muted:#536c80;
+    --border:#d7e3ed; --accent:#086e7c; --accent-hover:#075a65;
+    --accent-light:#e1f3f5; --frost-graphite:#182737; --frost-ice:#b8e4f7;
+}
+[data-theme="dark"] {
+    --bg-content:#101a24; --bg-primary:#101820; --bg-secondary:#192838;
+    --bg-secondary-solid:#192838; --bg-tertiary:#223547; --text-primary:#e9f4fc;
+    --text-secondary:#b9cede; --text-muted:#a4bed1; --border:#31495c;
+    --accent:#55c2d0; --accent-hover:#8adddf; --accent-light:#244959;
+}
+.sidebar, .bottom-nav { background:var(--frost-graphite); color:var(--frost-ice); border-color:#385064; }
+.sidebar .sidebar-logo small, .sidebar .nav-item, .sidebar .nav-group-head, .bottom-nav button { color:#c8e0ef; }
+.sidebar .nav-group:has(.nav-item.active) .nav-group-head { color:#c2f3f4; }
+.sidebar button.nav-item, .sidebar button.nav-group-head { cursor:pointer; font:inherit; width:100%; text-align:left; border:0; background:transparent; }
+.sidebar button.nav-item:hover, .sidebar button.nav-group-head:hover { color:#fff; background:#2b4358; }
+.sidebar button.nav-item.active, .bottom-nav button.active { background:#234f60; color:#e4fbff; }
+.sidebar .sidebar-footer { border-color:#385064; }
+.topbar { background:var(--bg-secondary); }
+.topbar-title { letter-spacing:-.03em; }
+.stat-card, .panel, .quick-card, .nav-card { border-radius:17px; }
+.stat-card { box-shadow:none; border-color:var(--border); }
+.dash-calc-btn { background:linear-gradient(112deg,#18374e,#075c69); border:1px solid #42869a; border-radius:18px; box-shadow:none; }
+[data-theme="dark"] .btn-primary { background:#277d89; color:white; }
+[data-theme="dark"] .btn-primary:hover { background:#286e79; color:white; }
+:focus-visible { outline:2px solid #37a8c0 !important; outline-offset:3px; }
+.frost-search-toggle { display:none; }
+.frost-row-actions summary { cursor:pointer; font-weight:650; }
+.frost-row-actions .btn { margin:3px; }
+.frost-project-link { margin-top:4px; white-space:normal; text-align:left; }
+@media (max-width:768px) {
+  .bottom-nav button { border-radius:12px; min-height:46px; }
+  .bottom-nav { padding-inline:8px; }
+  .dash-calc-btn { min-height:73px; }
+}
+@media (max-width:520px) {
+  .topbar { position:relative; gap:5px; }
+  .topbar-actions { gap:3px; }
+  .topbar-actions .icon-btn { width:42px; height:42px; }
+  .frost-search-toggle { display:flex; }
+  .topbar .search-box { display:none; }
+  .topbar.frost-search-open .search-box { display:block; position:absolute; inset:100% 10px auto; width:auto; z-index:12; padding:6px; border-radius:16px; background:var(--bg-secondary); box-shadow:var(--shadow-md); }
+  .frost-offer-cards { overflow:visible; border:0; background:transparent; box-shadow:none; }
+  .frost-offer-cards table,.frost-offer-cards tbody { display:block; min-width:0; }
+  .frost-offer-cards thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .frost-offer-cards tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; background:var(--bg-secondary); border:1px solid var(--border); border-radius:15px; padding:9px; margin-bottom:9px; }
+  .frost-offer-cards td { display:block; border:0; min-width:0; overflow-wrap:anywhere; white-space:normal !important; padding:4px; }
+  .frost-offer-cards td:last-child,.frost-offer-cards td[colspan] { grid-column:1 / -1; text-align:left !important; }
+  .frost-offer-cards .btn { min-height:38px; }
+}

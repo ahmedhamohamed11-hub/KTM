@@ -84,7 +84,7 @@
                     const currentLines = currentText.split('\n').map(l => l.trim()).filter(Boolean);
                     const isEditing = !!order || currentLines.length > 0;
                     const rows = lineList.map((p, idx) => {
-                        const checked = isEditing ? currentLines.some(cl => cl === p.full || cl === p.line) : true;
+                        const checked = isEditing ? currentLines.some(cl => cl === p.full || cl === p.line) : p.selected !== false;
                         const roomInfo = p.full.slice(p.line.length);
                         return `<label class="ord-mat-row">
                             <input type="checkbox" class="ord-mat-cb" ${checked ? 'checked' : ''} data-idx="${idx}">
@@ -535,18 +535,25 @@
                 if (!offer) { showToast('Angebot nicht gefunden.', 'error'); return; }
                 const positions = offer.positions || [];
                 if (positions.length === 0) { showToast('Dieses Angebot hat keine Positionen.', 'info'); return; }
-                const fmtQty = q => (Math.round((Number(q) || 0) * 100) / 100).toString().replace('.', ',');
-                // Nur echte Material-Positionen (Arbeit/Leistung überspringen wir für die Bestellung nicht zwingend – wir nehmen alle)
+                const materials = await db.getAll('materials');
                 const lines = positions.map(p => {
-                    const qty = fmtQty(p.quantity);
-                    const unit = p.unit || 'Stk';
-                    const name = p.name || 'Position';
-                    const size = p.size ? ' ' + p.size : '';
-                    const line = `${qty} ${unit} ${name}${size}`.trim();
-                    return { line, full: line };
-                });
+                    const m = materials.find(x => String(x.id) === String(p.materialId));
+                    const qty = Number(p.quantity) || 0;
+                    const unit = p.unit || m?.unit || 'Stk';
+                    const name = p.name || m?.name || 'Position';
+                    const size = p.size || m?.size;
+                    const sku = m?.articleNumber || p.articleNumber || '';
+                    const bundle = Number(m?.bundleLength);
+                    const byLength = ['m','lfm'].includes(unit.toLowerCase());
+                    const service = isLaborPos({...p, category: p.category || m?.category}) || /^(std\.?|h|stunde[n]?)$/i.test(unit) ||
+                        /montagestund|montagearbeit/i.test(name);
+                    const pack = byLength && bundle > 0 ? ` · Bedarf; Liefergebinde ${bundle} m (vor Bestellung prüfen)` : '';
+                    const line = `${qty} ${unit} ${name}${size ? ' ' + size : ''}${sku ? ' [Art.-Nr. ' + sku + ']' : ''}`;
+                    return { line, full: line + pack + (service ? ' · Leistung (optional)' : ''), selected: !service };
+                }).filter((_, i) => Number(positions[i].quantity) > 0);
+                if (!lines.length) { showToast('Keine Position mit positiver Bestellmenge.', 'info'); return; }
                 const projId = offer.projectId || null;
-                this.openOrderModal(null, projId, '', lines);
+                return this.openOrderModal(null, projId, '', lines);
             },
 
             async createOrderFromProject(projectId) {
@@ -5696,7 +5703,7 @@
                         const v = parseFloat(ov.querySelector('#qpPrice').value);
                         if (!(v >= 0)) { showToast('Bitte einen gültigen Preis eingeben.', 'error'); return; }
                         const ekRaw = ov.querySelector('#qpEk').value.trim();
-                        await db.put('materials', { ...m, sellingPrice: Math.round(v * 100) / 100,
+                        await db.put('materials', { ...m, sellingPrice: Math.round(v * 100) / 100, priceIncludesVat: false,
                             purchasePrice: ekRaw === '' ? 0 : (parseFloat(ekRaw) || 0) });
                         ov.remove();
                         showToast(`Preis für „${m.name}" gespeichert.`, 'success');
@@ -5706,7 +5713,7 @@
                 const info = overlay.querySelector('#qpInfo');
                 const upd = () => {
                     const v = parseFloat(inp.value) || 0;
-                    const brutto = m.priceIncludesVat ? v : v * (1 + MAT_VAT);
+                    const brutto = matBrutto({ sellingPrice: v });
                     info.innerHTML = `Endpreis für den Kunden: <strong>${formatCurrency(brutto)}</strong>`
                         + (isPack ? ` · <strong>${formatCurrency(brutto / bl)}</strong> je Meter` : '');
                 };
