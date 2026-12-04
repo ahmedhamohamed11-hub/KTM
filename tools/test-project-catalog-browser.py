@@ -147,6 +147,28 @@ with sync_playwright() as pw:
     page.locator('#katBrandOk').click()
     page.get_by_role('link',name='Test-Tecno.pdf').wait_for()
     assert page.evaluate("async()=> (await db.getAll('catalogPages')).some(x=>x.brand==='Tecno'&&x.kind==='pdf')")
+    page.evaluate("""async()=>{
+      await db.addLocalOnly('materials',{id:'ek-m',name:'Isolierung',unit:'m',sellingPrice:2});
+      await db.addLocalOnly('materials',{id:'ek-duplicate',name:'Isolierung',unit:'Rolle',bundleLength:20,sellingPrice:40});
+      await db.addLocalOnly('offers',{id:'ek-offer',offerNumber:'TEST-EK',positions:[
+        {name:'Material',description:'Saugleitung',quantity:68,unit:'m',price:10},
+        {name:'Material',description:'Ablauf',quantity:12,unit:'m',price:10},
+        {name:'Isolierung',materialId:'ek-m',quantity:5,unit:'m',price:3}]});
+      await app.showMissingEkQuick('ek-offer');
+    }""")
+    quick=page.locator('.modal-overlay').filter(has_text='Fehlende Einkaufspreise')
+    quick.get_by_text('Saugleitung',exact=True).wait_for()
+    quick.locator('#mek0').fill('2.25')
+    quick.locator('[data-mek="0"]').click()
+    quick.get_by_text('Pos. 1 · Saugleitung · EK gespeichert').wait_for()
+    quick.locator('#mek2').fill('1.50')
+    quick.locator('#mekCatalog2').check()
+    quick.locator('[data-mek="2"]').click()
+    quick.get_by_text('Pos. 3 · Isolierung · EK gespeichert').wait_for()
+    costs=page.evaluate("""async()=>[...(await db.get('offers','ek-offer')).positions.map(p=>p.purchasePriceNet),
+     (await db.get('materials','ek-m')).purchasePrice,(await db.get('materials','ek-duplicate')).purchasePrice]""")
+    assert costs==[2.25,None,1.5,1.5,None],costs
+    quick.get_by_role('button',name='Abbrechen').click()
     assert not errors,errors
     page.evaluate("app.navigate('calc')")
     page.get_by_role('heading',name='Schnellberechnung · Standardmontage',exact=True).wait_for()

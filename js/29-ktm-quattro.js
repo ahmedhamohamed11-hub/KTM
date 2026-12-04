@@ -25,15 +25,29 @@
     rooms:suggested.map(name=>({name,model:'AA09SP.NS1',length:'',comm:'',drain:'',duct:''})),
     mains:'',mount:'bracket',materials:{},confirmed:false
   };}
+  const normDim=v=>size(v).replace(/⁄/g,'/').replace(/,/,'.').replace(/(?:mm|zoll)$/,'');
+  const fractions=/\b(?:1\/4|3\/8|1\/2|5\/8|3\/4|7\/8)\b/g;
+  function matchedPipe(m,expected){
+    const value=normDim(m.size);
+    const target=expected==='1/4'?['1/4','6.35']:['3/8','9.52'];
+    if(value)return target.includes(value);
+    // Fall back only to a single explicit known dimension; never infer from a name alone.
+    const normalized=clean(m.name).normalize('NFKC').replace(/⁄/g,'/');
+    const dimensions=[...new Set(normalized.match(fractions)||[])];
+    return dimensions.length===1&&dimensions[0]===expected;
+  }
   function eligible(m,[id,,cat,want]){
-    if(key(m.category)!==key(cat))return false;
+    const path=key(m.category).split('/').map(x=>x.trim());
+    const categoryOK=path.includes(key(cat))||(id==='duct'&&path.some(c=>/^kabelkanal|^kabelkanäl|^montagekanal/.test(c)))
+      ||((id==='liquid'||id==='gas')&&path.some(c=>/^kupferrohr|^rohrsystem/.test(c)));
+    if(!categoryOK)return false;
     if(want==='m'&&!meter(m)||want==='Stk'&&!['stk','set'].includes(root.ktmCatalogUnit(m.unit)))return false;
-    if(id==='liquid')return ['1/4','¼','1⁄4','6,35','6.35','6,35mm','6.35mm'].includes(size(m.size));
-    if(id==='gas')return ['3/8','⅜','3⁄8','9,52','9.52','9,52mm','9.52mm'].includes(size(m.size));
+    if(id==='liquid')return matchedPipe(m,'1/4');
+    if(id==='gas')return matchedPipe(m,'3/8');
     if(id==='comm')return /kommunikation|verbindungsleitung|steuerleitung/.test(key(m.name));
     if(id==='mains')return /zuleitung|installationskabel|\bnym\b/.test(key(m.name))&&!/kommunikation|verbindungsleitung|steuerleitung/.test(key(m.name));
     if(id==='drain')return /kondensat.*schlauch|schlauch/.test(key(m.name));
-    if(id==='duct')return /kanal/.test(key(m.name))&&!/bogen|deckel|endstuck|endstück|abschluss|verbinder/.test(key(m.name));
+    if(id==='duct')return /kanal|duct/.test(key(m.name))&&!/bogen|deckel|endstuck|endstück|abschluss|verbinder|abzweig|kappe|winkel/.test(key(m.name));
     if(id==='bracket')return /konsole|standfuss|big foot|bodenkonsole/.test(key(m.name));
     return false;
   }
@@ -243,7 +257,7 @@
       '<section class="panel"><h3>2. Vier Räume und Leitungswege</h3><p>Die Vorschläge sind frei änderbar. Die Streckenlänge wird für beide Kupferrohre und als Vorschlag für Kabel, Schlauch und Kanal verwendet. Andere Wege kannst du je Raum anpassen.</p><div class="kq-rooms"></div></section>'+
       '<section class="panel"><h3>3. Außengerät · LG '+ODU+'</h3><p>Eigene Gruppe: Gerät, Zuleitung und Konsole. Kabeltyp und Montageart nach Baustelle wählen.</p><div class="form-row"><div class="form-group"><label>Länge der Zuleitung zum Außengerät (m)</label><input type="number" min="0.01" step="any" data-kq="mains" inputmode="decimal"></div><div class="form-group"><label>Aufstellung</label><select data-kq="mount"><option value="bracket">Konsole / Aufstellung aus Katalog</option><option value="skip">Keine Konsole erforderlich / separat</option></select></div></div>'+
       '<p><a href="'+manufacturer+'" target="_blank" rel="noopener noreferrer">LG-Montageunterlage: Grenzen der Leitungswege</a> · <a href="https://www.lg.com/content/dam/channel/wcms/es/business/climatizacion/buscador-documentacion/pdf/Tarifa_LG_2025_DIGITAL_baja.pdf#page=52" target="_blank" rel="noopener noreferrer">LG: Anschlüsse der Innengeräte</a></p></section>'+
-      '<section class="panel"><h3>4. Standardmaterial und Preise</h3><details class="kq-template"><summary>Montagevorlagen</summary><p>Vorlagen gelten in diesem Browser. Sie speichern Artikel und Montageart, keine Kunden, Räume, Längen oder Preise.</p><div class="kq-materials"><label>Vorlage auswählen<select data-kq="template"></select></label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="templateUse">Vorlage anwenden</button><button type="button" class="btn btn-outline" data-kq="templateDelete">Löschen</button></div><label>Name für neue Vorlage<input data-kq="templateName" maxlength="60" placeholder="z. B. LG Quattro mit Wandkonsole"></label><div><button type="button" class="btn btn-outline" data-kq="templateSave">Als Vorlage speichern</button></div></div></details><div class="kq-materials"></div><p data-kq="status" aria-live="polite"></p><div class="kq-prices"></div><div class="kq-duct"></div><div class="kq-preview"></div>'+
+      '<section class="panel"><h3>4. Standardmaterial und Preise</h3><details class="kq-template"><summary>Montagevorlagen</summary><p>Vorlagen gelten in diesem Browser. Sie speichern Artikel und Montageart, keine Kunden, Räume, Längen oder Preise.</p><div class="kq-materials"><label>Vorlage auswählen<select data-kq="template"></select></label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="templateUse">Vorlage anwenden</button><button type="button" class="btn btn-outline" data-kq="templateDelete">Löschen</button></div><label>Name für neue Vorlage<input data-kq="templateName" maxlength="60" placeholder="z. B. LG Quattro mit Wandkonsole"></label><div><button type="button" class="btn btn-outline" data-kq="templateSave">Als Vorlage speichern</button></div></div></details><div class="kq-materials"></div><p data-kq="status" aria-live="polite"></p><div class="kq-blockers" aria-live="polite"></div><div class="kq-prices"></div><div class="kq-duct"></div><div class="kq-preview"></div>'+
       '<label class="ktm-std-confirm"><input type="checkbox" data-kq="confirm"> Gerätekombination, Leitungslängen, Höhenunterschiede, Material und Montage vor Ort geprüft.</label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="draft">Projekt als Entwurf speichern</button><button type="button" class="btn btn-primary" data-kq="commit">Material ins Projekt übernehmen</button></div></section>';
     const f=k=>host.querySelector('[data-kq='+k+']');
     const select=f('customerId');select.add(new Option('Kunden wählen …',''));
@@ -384,8 +398,21 @@
         current.compatible?.ok?'LG-Tabellenwert für diese Größenkombination: '+current.compatible.rated.toLocaleString('de-AT')+' kW gesamt. Keine Aussage zur Leistung je Raum.':'',
         ...current.warnings
       ].filter(Boolean).join(' ');
+      if(!committed){
+        const blocked=new Map();
+        for(const row of current.lines)if(row.problem)blocked.set(row.label,row.problem);
+        const box=host.querySelector('.kq-blockers');
+        box.innerHTML=blocked.size?'<p><strong>Vor der Übernahme fehlt:</strong></p><ul>'+[...blocked].map(([label,reason])=>'<li>'+E(label)+' · '+E(reason)+'</li>').join('')+'</ul><p>Artikel mit Stückeinheit brauchen für die Meterberechnung eine bestätigte Gebindeart und Länge. Preise und Einheiten werden nicht geschätzt.</p>':'';
+      }
       for(const [id,x] of Object.entries(pickFields)){
-        const value=String(current.pick[id].selected?.id||'');
+        const {opts,selected}=current.pick[id];
+        const ids=JSON.stringify(opts.map(m=>[m.id,m.name,m.size,m.articleNumber]));
+        if(x.dataset.options!==ids){
+          x.replaceChildren(new Option(opts.length?'Artikel wählen …':'Kein passender Artikel mit geeigneter Einheit', ''),
+            ...opts.map(m=>new Option([m.name,m.articleNumber,m.size].filter(Boolean).join(' · '),String(m.id))));
+          x.dataset.options=ids;
+        }
+        const value=String(selected?.id||'');
         if(x.value!==value)x.value=value;
       }
       if(!committed){
@@ -424,6 +451,6 @@
     });
     draw();
   }
-  root.ktmQuattro={render,open,eligible,evaluate,suggested,manufacturer,priceChange,ductPlan,rodCount};
+  root.ktmQuattro={render,open,eligible,evaluate,suggested,manufacturer,priceChange,ductPlan,rodCount,isDuct:m=>eligible(m,partDefs[4])};
   if(typeof module!=='undefined')module.exports=root.ktmQuattro;
 })(globalThis);

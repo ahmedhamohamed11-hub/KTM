@@ -27,11 +27,11 @@ with sync_playwright() as pw:
     const rows=[
       ['out','LG Außengerät','MU4R27.U42','Klimageräte','Stk','',100],
       ['in','LG Innengerät','AA09SP.NS1','Klimageräte','Stk','',0],
-      ['f','Flüssigkeitsrohr','F','Kupfer & Rohrsysteme','m','1/4″',2],
+      ['f','Kupferrohr isoliert 1/4″','F','Kupfer & Rohrsysteme/Isoliert','m','',2],
       ['g','Gasrohr','G','Kupfer & Rohrsysteme','m','3/8″',3],
       ['c','Kommunikationskabel','C','Elektroinstallation','m','',4],
       ['d','Kondensatschlauch','D','Kondensat','m','',5],
-      ['k','Kabelkanal','K','Kabelkanäle','Stange','80x60',6,2],
+      ['k','Kabelkanal','K','Kabelkanäle/Montage','Stange','80x60',6,2],
       ['z','Zuleitung','Z','Elektroinstallation','m','',7],
       ['b','Wandkonsole','B','Befestigung & Montage','Stk','',8]
     ];
@@ -49,6 +49,7 @@ with sync_playwright() as pw:
  f('mains').fill('15')
  assert page.locator('.kq-duct').inner_text().find('Angebot: 26 m Bedarf · Bestellung: 13 Stangen à 2 m')>=0
  assert page.locator('.kq-prices form').count()==1  # four identical rooms, one missing SKU
+ assert 'Vor der Übernahme fehlt:' in page.locator('.kq-blockers').inner_text()
  f('confirm').check()
  assert f('commit').is_disabled()
  f('draft').click()

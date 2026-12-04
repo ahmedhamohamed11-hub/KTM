@@ -141,7 +141,7 @@
                         const unit = x.unit || mat?.unit || 'Stk';
                         const key = `${String(x.materialId)}|${size}|${unit}`;
                         if (!agg.has(key)) agg.set(key, { name: mat?.name || x.name || 'Material', size, unit, qty: 0, rooms: new Set(),
-                            rod:qReady&&unit==='m'&&mat?.category==='Kabelkanäle'&&ktmCatalogUnit(mat.unit)==='stange'&&Number(mat.bundleLength)>0?Number(mat.bundleLength):null });
+                            rod:qReady&&unit==='m'&&mat&&window.ktmQuattro.isDuct(mat)&&ktmCatalogUnit(mat.unit)==='stange'&&Number(mat.bundleLength)>0?Number(mat.bundleLength):null });
                         const a = agg.get(key);
                         a.qty += Number(x.quantity) || 0;
                         const room = rooms.find(r => String(r.id) === String(x.roomId));
@@ -5976,108 +5976,62 @@
                 // ekPerSalesUnit auf einen evtl. leeren Cache zurueck und meldet
                 // Positionen faelschlich als "EK fehlt".
                 const dd = (typeof getDealerDiscounts === 'function') ? await getDealerDiscounts() : {};
-                const C = (typeof offerProfitCore === 'function') ? offerProfitCore(offer, materials, dd) : null;
-                if (!C) return;
-                const fehlend = C.lines.filter(l => !l.known && !l.labor).map(l => {
-                    const m = materials.find(x => String(x.id) === String(l.it.materialId));
-                    return { it: l.it, qty: l.qty, m };
+                if(typeof offerProfitCore!=='function')return;
+                const fehlend=(offer.positions||[]).flatMap((it,index)=>{
+                    if(!it||!(Number(it.quantity)>0)||isLaborPos(it))return [];
+                    const m=materials.find(x=>it.materialId!=null&&String(x.id)===String(it.materialId));
+                    const row=offerProfitCore({...offer,positions:[it]},materials,dd).lines[0];
+                    return row&&!row.known?[{it,index,m,qty:Number(it.quantity)}]:[];
                 });
-                if (!fehlend.length) { showToast('Bei diesem Angebot fehlt kein Einkaufspreis mehr.', 'success'); return; }
-
-                const modal = showModal(`Fehlende Einkaufspreise – ${escapeHtml(offer.offerNumber || '')}`, `
-                    <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
-                        ${fehlend.length} Position${fehlend.length > 1 ? 'en' : ''} ohne Einkaufspreis. Betrag eintragen und speichern –
-                        du wirst gefragt, ob der Wert nur für dieses Angebot gilt oder als Standard in den Katalog kommt.
-                    </div>
-                    ${fehlend.map((f, i) => `
-                        <div class="mek-row">
-                            <div class="mek-info">
-                                <div class="mek-name">${escapeHtml(f.it.name || '(ohne Namen)')}</div>
-                                <div class="mek-sub">${[f.m?.manufacturer, f.m?.articleNumber].filter(Boolean).map(escapeHtml).join(' · ') || 'kein Katalogeintrag'} · Menge: ${f.qty} ${escapeHtml(f.it.unit || 'Stk')}</div>
-                            </div>
-                            <div class="mek-eingabe">
-                                <input type="number" step="0.01" min="0" id="mek${i}" placeholder="EK netto je ${escapeHtml(f.it.unit || 'Stk')}">
-                                <button type="button" class="btn btn-sm btn-primary" data-mek="${i}">✓</button>
-                            </div>
-                        </div>`).join('')}`,
-                    null, null);
-
-                modal.querySelectorAll('button[data-mek]').forEach(btn => {
-                    btn.addEventListener('click', async () => {
-                        const i = parseInt(btn.dataset.mek, 10);
-                        const f = fehlend[i];
-                        const val = parseFloat(String(modal.querySelector(`#mek${i}`).value).replace(',', '.'));
-                        if (!(val >= 0)) { showToast('Bitte einen gültigen Betrag eingeben.', 'info'); return; }
-
-                        // Problem 5b: bewusst fragen, wie weit der Wert gelten soll.
-                        const alsStandard = f.m ? await showConfirm(
-                            `Einkaufspreis <strong>${formatCurrency(val)}</strong> für „${escapeHtml(f.it.name)}“:<br><br>` +
-                            `<strong>Als Standard</strong> speichert ihn im Katalogeintrag – er gilt dann für alle künftigen Angebote.<br>` +
-                            `<strong>Nur dieses Angebot</strong> lässt den Katalog unverändert.`,
-                            { title: 'Wie weit soll der Wert gelten?', okText: 'Als Standard im Katalog', cancelText: 'Nur dieses Angebot' }) : false;
-
-                        // Immer: Snapshot in dieses Angebot
-                        const off = await db.get('offers', offerId);
-                        const norm = (v) => String(v || '').toLowerCase()
-                            .replace(/[äöüß]/g, c => ({ 'ä':'ae','ö':'oe','ü':'ue','ß':'ss' }[c]))
-                            .replace(/[^a-z0-9]/g, '');
-                        let nPos = 0;
-                        for (const pp of (off.positions || [])) {
-                            if (String(pp.materialId) === String(f.it.materialId) || norm(pp.name) === norm(f.it.name)) {
-                                pp.purchasePriceNet = val; nPos++;
-                            }
-                        }
-                        if (nPos) await db.put('offers', off);
-
-                        if (alsStandard && f.m) {
-                            let nMat = 0;
-                            for (const mm of await db.getAll('materials')) {
-                                if (norm(mm.name) !== norm(f.m.name)) continue;
-                                const bl = Number(mm.bundleLength) || 0;
-                                const isPack = ['Rolle', 'Bund', 'Stange'].includes(mm.unit || '') && bl > 0;
-                                await db.put('materials', { ...mm, purchasePrice: isPack ? Math.round(val * bl * 100) / 100 : val });
-                                nMat++;
-                            }
-                            showToast(`Als Standard gespeichert${nMat > 1 ? ` (${nMat} Datensätze)` : ''} – gilt ab jetzt für alle neuen Angebote.`, 'success');
-
-                            // Problem 5c: optional auch RUECKWIRKEND in bestehende
-                            // Angebote. Bereits angenommene/abgerechnete Angebote werden
-                            // dabei nie angefasst - deren Kalkulation ist abgeschlossen.
-                            const GESCHUETZT = ['Auftrag erhalten', 'Rechnung erstellt', 'Bezahlt'];
-                            const alleOffers = await db.getAll('offers');
-                            const betroffen = [];
-                            for (const oo of alleOffers) {
-                                if (String(oo.id) === String(offerId)) continue;
-                                if (GESCHUETZT.includes(oo.status)) continue;
-                                const treffer = (oo.positions || []).filter(pp =>
-                                    (String(pp.materialId) === String(f.it.materialId) || norm(pp.name) === norm(f.m.name))
-                                    && (pp.purchasePriceNet == null || pp.purchasePriceNet === '' || Math.abs(Number(pp.purchasePriceNet) - val) > 0.005));
-                                if (treffer.length) betroffen.push({ o: oo, treffer });
-                            }
-                            if (betroffen.length) {
-                                const uebernehmen = await showConfirm(
-                                    `In <strong>${betroffen.length}</strong> weiteren offenen Angebot(en) kommt „${escapeHtml(f.m.name)}“ ebenfalls vor:<br><br>` +
-                                    betroffen.slice(0, 12).map(b => `• ${escapeHtml(b.o.offerNumber || b.o.id)}${b.o.status ? ` <em>(${escapeHtml(b.o.status)})</em>` : ''}`).join('<br>') +
-                                    (betroffen.length > 12 ? `<br>… und ${betroffen.length - 12} weitere` : '') +
-                                    `<br><br>Dort ebenfalls auf ${formatCurrency(val)} setzen?<br>` +
-                                    `<em>Angenommene und abgerechnete Angebote bleiben unverändert.</em>`,
-                                    { title: 'Auch in bestehende Angebote übernehmen?', okText: 'Ja, übernehmen', cancelText: 'Nein, nur ab jetzt' });
-                                if (uebernehmen) {
-                                    let n = 0;
-                                    for (const b of betroffen) {
-                                        for (const pp of b.treffer) pp.purchasePriceNet = val;
-                                        await db.put('offers', b.o); n++;
+                if(!fehlend.length){showToast('Bei diesem Angebot fehlt kein Einkaufspreis mehr.','success');return;}
+                const name=f=>f.it.name&&f.it.name!=='Material'?f.it.name:f.m?.name||f.it.description||f.it.articleNumber||'Position '+(f.index+1);
+                const forCatalog=f=>f.m&&f.it.materialId!=null&&ktmCatalogUnit(f.m.unit)&&ktmCatalogUnit(f.m.unit)===ktmCatalogUnit(f.it.unit);
+                const modal=showModal(`Fehlende Einkaufspreise – ${escapeHtml(offer.offerNumber||'')}`,`
+                    <p>${fehlend.length} Position(en) ohne EK. Jeder Wert gilt nur für die gewählte Position, außer du markierst den Katalog ausdrücklich.</p>
+                    ${fehlend.map((f,i)=>`<div class="mek-row">
+                      <div class="mek-info"><div class="mek-name">${escapeHtml(name(f))}</div>
+                        <div class="mek-sub">Pos. ${f.index+1} · ${escapeHtml([f.it.articleNumber||f.m?.articleNumber,f.it.size||f.m?.size,f.it.roomName].filter(Boolean).join(' · ')||'Kein eindeutiger Artikelcode')} · ${f.qty} ${escapeHtml(f.it.unit||'')}</div></div>
+                      <label>EK netto je ${escapeHtml(f.it.unit||'Einheit')}<input type="number" step="0.01" min="0" inputmode="decimal" id="mek${i}"></label>
+                      ${forCatalog(f)?`<label><input type="checkbox" id="mekCatalog${i}"> Auch als Standard für genau diesen Artikel speichern</label>`:''}
+                      <button type="button" class="btn btn-sm btn-primary" data-mek="${i}">Speichern</button>
+                    </div>`).join('')}`,null,null);
+                let busy=false;
+                modal.querySelectorAll('button[data-mek]').forEach(btn=>btn.addEventListener('click',async ()=>{
+                    if(busy)return;
+                    const i=Number(btn.dataset.mek),f=fehlend[i],input=modal.querySelector('#mek'+i),val=input.valueAsNumber;
+                    if(!Number.isFinite(val)||val<0||!input.validity.valid){showToast('Bitte einen gültigen Netto-Einkaufspreis eingeben.','info');return;}
+                    const remember=Boolean(modal.querySelector('#mekCatalog'+i)?.checked);
+                    busy=true;btn.disabled=true;
+                    try{
+                        await new Promise((resolve,reject)=>{
+                            const tx=db.db.transaction(remember?['offers','materials']:['offers'],'readwrite');
+                            const off=tx.objectStore('offers'), read=off.get(offerId), mats=remember?tx.objectStore('materials'):null, mat=mats?.get(f.m.id);
+                            let error;
+                            tx.oncomplete=resolve;
+                            tx.onabort=()=>reject(error||tx.error||Error('Einkaufspreis konnte nicht gespeichert werden.'));
+                            (mat||read).onsuccess=()=>{
+                                try{
+                                    const latest=read.result,line=latest?.positions?.[f.index];
+                                    if(!line||JSON.stringify(line)!==JSON.stringify(f.it))throw Error('Das Angebot wurde geändert. Bitte nochmals öffnen.');
+                                    const stamp=new Date().toISOString();
+                                    if(remember){
+                                        const m=mat.result;
+                                        if(!m||JSON.stringify(m)!==JSON.stringify(f.m)||ktmCatalogUnit(m.unit)!==ktmCatalogUnit(line.unit))
+                                            throw Error('Der Katalogeintrag wurde geändert. Bitte nochmals prüfen.');
+                                        mats.put({...m,purchasePrice:val,updatedAt:stamp,_synced:false});
                                     }
-                                    showToast(`In ${n} weiteren Angebot(en) übernommen.`, 'success');
-                                }
-                            }
-                        } else {
-                            showToast(`Gespeichert – gilt nur für ${offer.offerNumber || 'dieses Angebot'}.`, 'success');
-                        }
-                        modal.remove();
-                        app.navigate('offers');
-                    });
-                });
+                                    line.purchasePriceNet=val;
+                                    off.put({...latest,updatedAt:stamp,_synced:false});
+                                }catch(e){error=e;tx.abort();}
+                            };
+                        });
+                        backgroundSyncPush().catch(console.warn);
+                        const row=btn.closest('.mek-row');
+                        row.replaceChildren(document.createTextNode('Pos. '+(f.index+1)+' · '+name(f)+' · EK gespeichert'));
+                        showToast(remember?'Position und genau dieser Katalogartikel aktualisiert.':'EK für diese Position gespeichert.','success');
+                    }catch(e){showToast(e.message,'error');btn.disabled=false;}
+                    finally{busy=false;}
+                }));
             },
 
             // Problem 6c: einen EK-Wert als den richtigen markieren, alle anderen
