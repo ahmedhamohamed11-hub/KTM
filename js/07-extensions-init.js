@@ -4218,6 +4218,7 @@
                     case 'dashboard': renderDashboard(); break;
                     case 'calc': renderKtmStandard(false,param).catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
                     case 'produktkatalog': openKtmProjectCatalog(); break;
+                    case 'team': ktmTeam.render(param).catch(e=>showToast(e.message,'error')); break;
                     case 'customers': renderCustomers(); break;
                     case 'projects': renderProjects(param); break;
                     case 'calendar': renderCalendar(param); break;

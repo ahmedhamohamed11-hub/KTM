@@ -1170,6 +1170,7 @@
                                         <button class="btn btn-sm btn-primary" onclick="app.createOffer(${idJS(project.id)})">${icon('file')} Angebot</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.openOrderModal(null, ${idJS(project.id)})">${icon('cart')} Bestellung</button>
                                         <details class="project-more"><summary class="btn btn-sm btn-outline">Weitere Aktionen</summary><div>
+                                        <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('team', ${idJS(project.id)})">Materialstand fürs Team</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.exportProjectOverviewPDF(${idJS(project.id)})">${icon('pdf')} Übersicht-PDF</button>
                                         <button class="btn btn-sm btn-danger" onclick="app.deleteProject(${idJS(project.id)})">${icon('trash')} Projekt löschen</button></div></details>
                                     </div>

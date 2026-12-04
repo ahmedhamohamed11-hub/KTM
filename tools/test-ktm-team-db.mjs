@@ -1,0 +1,58 @@
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import assert from 'node:assert/strict';
+const {PGlite}=await import(process.env.KTM_PGLITE || '@electric-sql/pglite');
+const db=new PGlite();
+const A='00000000-0000-4000-8000-000000000001', B='00000000-0000-4000-8000-000000000002', C='00000000-0000-4000-8000-000000000003', P='00000000-0000-4000-8000-000000000100';
+await db.exec(`
+create role authenticated; create role anon;
+create schema auth;
+create table auth.users(id uuid primary key);
+insert into auth.users values ('${A}'),('${B}'),('${C}');
+create function auth.uid() returns uuid language sql stable as $$
+ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
+$$;
+grant usage on schema auth to authenticated,anon;
+grant execute on function auth.uid() to authenticated,anon;`);
+await db.exec(await readFile(resolve('supabase/migrations/20261204191000_ktm_team.sql'),'utf8'));
+async function session(u,role='authenticated'){await db.exec(`reset role; set role ${role}; select set_config('request.jwt.claim.sub','${u}',false);`);}
+const rows=async(sql,params=[]) => (await db.query(sql,params)).rows;
+const feed=(date,net)=>JSON.stringify({date,excluded:2,rows:[['TEST-BOSCH','Bosch Testgerät','Geräte',net,1,'PCE','070','TEST']]});
+const version=(team,prev,date,net)=>rows('insert into public.ktm_team_catalog_versions(team_id,previous_id,price_date,payload) values ($1,$2,$3,$4) returning id',[team,prev,date,feed(date,net)]);
+const positions=JSON.stringify([{article:'TEST-BOSCH',name:'Bosch Testgerät',qty:1,unit:'Stk',gross:120},{article:'TEST-PIPE',name:'Testleitung',qty:5,unit:'m',gross:12}]);
+await session(A);
+const [{id:team}]=await rows("insert into public.ktm_teams(name) values ('KTM-Test') returning id");
+await rows('insert into public.ktm_team_members(team_id,member_id) values ($1,$2)',[team,B]);
+await rows('update public.ktm_teams set ek_basis_points=3000 where id=$1',[team]);
+const [{id:v1}]=await version(team,null,'2026-10-09',10000);
+await rows('insert into public.ktm_team_project_versions(team_id,project_key,previous_id,label,positions) values ($1,$2,null,$3,$4)',[team,P,'Bosch 5 m',positions]);
+await session(B);
+assert.equal((await rows('select * from public.ktm_teams')).length,1);
+assert.equal((await rows('select * from public.ktm_team_catalog_versions'))[0].payload.rows[0][3],10000);
+assert.deepEqual((await rows('select * from public.ktm_team_project_versions'))[0].positions,JSON.parse(positions));
+await assert.rejects(version(team,v1,'2026-10-10',20000),/Schreibzugriff|row-level/i);
+await assert.rejects(rows('insert into public.ktm_team_members(team_id,member_id) values ($1,$2)',[team,C]),/foreign key|row-level/i);
+assert.equal((await rows('update public.ktm_teams set ek_basis_points=0 where id=$1 returning *',[team])).length,0);
+assert.equal((await rows('delete from public.ktm_team_members where team_id=$1 returning *',[team])).length,0);
+await session(C);
+assert.deepEqual(await rows('select * from public.ktm_teams'),[]);
+assert.deepEqual(await rows('select * from public.ktm_team_catalog_versions'),[]);
+assert.deepEqual(await rows('select * from public.ktm_team_project_versions'),[]);
+await session('', 'anon');
+await assert.rejects(rows('select * from public.ktm_team_catalog_versions'),/permission denied/i);
+await session(A);
+const [{id:v2}]=await version(team,v1,'2026-10-10',12500);
+await assert.rejects(version(team,v1,'2026-10-11',15000),/Preisstand geändert/);
+await assert.rejects(version(team,v2,'2026-10-08',10000),/älter/);
+const dup={date:'2026-10-11',excluded:0,rows:JSON.parse(feed('2026-10-11',10000)).rows};
+dup.rows.push([...dup.rows[0]]);
+await assert.rejects(rows('insert into public.ktm_team_catalog_versions(team_id,previous_id,price_date,payload) values ($1,$2,$3,$4)',[team,v2,dup.date,JSON.stringify(dup)]),/Doppelte Artikelnummer/);
+await assert.rejects(rows('insert into public.ktm_team_project_versions(team_id,project_key,previous_id,label,positions) values($1,$2,null,$3,$4)',[team,C,'Test',JSON.stringify([{article:'X',name:'Test',qty:1,unit:'Stk',gross:1,customer:'unzulässig'}])]),/Ungültige Materialposition/);
+assert.equal((await rows('select * from public.ktm_team_project_versions'))[0].positions[0].gross,120);
+assert.equal((await rows('select * from public.ktm_team_catalog_versions order by ordinal desc'))[0].payload.rows[0][3],12500);
+await rows('delete from public.ktm_team_members where team_id=$1 and member_id=$2',[team,B]);
+await session(B);
+assert.deepEqual(await rows('select * from public.ktm_team_catalog_versions'),[]);
+assert.deepEqual(await rows('select * from public.ktm_team_project_versions'),[]);
+await db.close();
+console.log('OK PostgreSQL: Inhaber, Kollege, Außenstehender, anonym, Widerruf, unveränderlicher Bosch-5-m-Stand, Parallelversionsschutz und Null-/Dubletten-Schutz.');

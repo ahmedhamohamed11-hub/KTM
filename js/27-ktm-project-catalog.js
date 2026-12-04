@@ -240,10 +240,13 @@
         if(overlay) overlay.querySelector('.pc-host').append(shell);
         else contentArea.replaceChildren(shell);
         shell.innerHTML='<p>Katalog wird geladen …</p>';
-        const [catalog,discounts,raw,saved,rooms]=await Promise.all([
+        const [catalog,discounts,localFeed,saved,rooms,teamRead]=await Promise.all([
             db.getAll('materials'),getDealerDiscounts(),ktmPrivatePrices.get('feed').catch(()=>null),ktmPrivatePrices.get('rebate').catch(()=>null),
-            projectId==null?[]:db.getByIndex('rooms','projectId',projectId)
+            projectId==null?[]:db.getByIndex('rooms','projectId',projectId),
+            typeof ktmTeam==='undefined'?null:ktmTeam.active().catch(error=>({error:true}))
         ]);
+        const team=teamRead&&!teamRead.error?teamRead:null;
+        const raw=team?team.data:teamRead?.error?null:localFeed;
         const supplier=raw?{...raw,rows:raw.rows.map(row=>fromSupplier(row,raw.date))}:{rows:[],date:null,excluded:null};
         const date=supplier.date?supplier.date.split('-').reverse().join('.'):'nicht geladen';
         if(!shell.isConnected)return;
@@ -258,6 +261,7 @@
         const isSet = m => /\b(?:set|komplett|kombination)\b/i.test([m.bauart,m.name].join(' '))&&!/innengerät allein|außengerät allein/i.test(m.name);
         shell.innerHTML = '<div class="km-head"><div><div class="km-eyebrow">Interner Material- und Gerätekatalog</div><h2>Produktkatalog</h2><p>Artikel mit Preis · Single-Split als Set · Multi-Split prüfen</p></div></div>'+
           (projectId==null?'<div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">Katalogunterlagen</button><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button><button class="btn btn-sm btn-outline" type="button" data-pc="review">Preisprüfung / Materialbedarf</button></div><details class="pc-import"><summary>Schiessl-Datei verwalten · '+escapeHtml(date)+'</summary><p>Datei DNEU5.zip oder DATANORM.001 auswählen. Die Liste bleibt in diesem Browser. Keine Änderung an bestehenden Materialien, Angeboten oder Projekten.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p></details>':'')+
+          (team?'<p class="km-guide"><strong>Aktive Quelle: Team '+escapeHtml(team.name)+'</strong>. Team-Stand '+escapeHtml(date)+'.</p>':teamRead?.error?'<p class="km-guide">Teamkatalog nicht abrufbar. Es werden nur eigene Materialien gezeigt, keine alten Team-Preise.</p>':'')+
           '<div class="km-filters pc-controls"><label>Bereich<select data-pc="mode"><option value="materials">Material &amp; Artikel</option><option value="single">Single-Split Sets</option><option value="multi">Multi-Split prüfen</option><option value="components">Klimageräte-Komponenten ansehen</option></select></label>'+
           '<label>Schiessl-Einkaufsrabatt % <input data-pc="ek" type="number" min="0" max="100" step="any" placeholder="z. B. 10"><button class="btn btn-sm btn-outline" type="button" data-pc="save">Als Standard merken</button></label>'+
           '<label>Kundenrabatt % (Vorschau)<input data-pc="vk" type="number" min="0" max="100" step="any" value="0"></label>'+
@@ -268,7 +272,9 @@
           '<label>Warengruppe<select data-pc="category"></select></label></div>'+
           '<p class="km-results" aria-live="polite"></p><div class="km-items"></div><button type="button" class="btn btn-outline km-more">Weitere Artikel</button><div class="pc-multi" hidden></div>';
         const f=k=>shell.querySelector('[data-pc='+k+']'), q=shell.querySelector('[data-km=q]');
-        f('ek').value=saved??'';
+        f('ek').value=(team?team.ek:saved)??'';
+        if(team){f('save').textContent='Teamstandard im Team-Menü pflegen';f('save').disabled=true;}
+        if(team||teamRead?.error){const importBox=shell.querySelector('.pc-import'); if(importBox)importBox.hidden=true;}
         for(const r of rooms) f('room')?.add(new Option(r.name||'Raum',String(r.id)));
         f('documents')?.addEventListener('click',()=>app.navigate('katalog'));
         f('manage')?.addEventListener('click',()=>app.navigate('materials'));
@@ -312,6 +318,7 @@
             return ownMatches.length===1?ownMatches[0]:null;
         };
         const saveToProject=projectId==null?null:async(lines,description)=>{
+            if(team&&lines.some(l=>l.m._dn))await ktmTeam.checkActiveVersion(team.teamId,team.revision);
             const target=roomId??(f('room')?.value?parseId(f('room').value):null);
             await addLines(projectId,target,lines,description);
             showToast('Zum Projekt hinzugefügt.','success');
