@@ -1,0 +1,18 @@
+.ktm-evap-hero{position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;min-height:180px;padding:24px 30px;margin:0 0 16px;border-radius:20px;border:1px solid #226494;background:linear-gradient(112deg,#061f39 2%,#083d70 68%,#087ba7);color:#f5fbff;box-shadow:0 12px 28px #081e3625}
+.ktm-evap-hero::before{content:"";position:absolute;inset:0 0 0 38%;z-index:-1;background:url('../assets/ktm-verdampfer.svg') right center/auto 115% no-repeat;pointer-events:none}
+.ktm-evap-hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#061e38 0%,#061e3800 75%);pointer-events:none}
+.ktm-evap-copy{max-width:60%;text-wrap:balance}
+.ktm-evap-kicker{color:#a7eaff;font-size:.68rem;font-weight:800;letter-spacing:.14em;margin-bottom:8px}
+.ktm-evap-hero h2{color:#fff;font-size:clamp(1.35rem,3vw,2.4rem);line-height:1.04;margin:0 0 8px}
+.ktm-evap-hero p{color:#d2edff;font-size:.91rem;margin:0;line-height:1.4}
+.content-scroll:has(.ktm-evap-hero) .dash-calc-btn{background:linear-gradient(112deg,#073761,#0a6090);border-color:#3997ba}
+.content-scroll:has(.ktm-evap-hero) .stat-card{border:1px solid #d5e5f4;background:linear-gradient(160deg,#fff,#eaf5ff)}
+.content-scroll:has(.ktm-evap-hero) .stat-card:nth-child(4n+2){background:linear-gradient(160deg,#fff,#e5f6ef)}
+.content-scroll:has(.ktm-evap-hero) .stat-card:nth-child(4n+3){background:linear-gradient(160deg,#fff,#fff0e2)}
+.content-scroll:has(.ktm-evap-hero) .stat-card:nth-child(4n+4){background:linear-gradient(160deg,#fff,#eeedfc)}
+[data-theme="dark"] .content-scroll:has(.ktm-evap-hero) .stat-card:nth-child(n){border-color:#294b64;background:linear-gradient(155deg,#17374e,#132834)}
+[data-theme="dark"] .content-scroll:has(.ktm-evap-hero) .stat-card:nth-child(4n+2){background:linear-gradient(155deg,#194336,#162f37)}
+[data-theme="dark"] .content-scroll:has(.ktm-evap-hero) .stat-card:nth-child(4n+3){background:linear-gradient(155deg,#49362f,#20313d)}
+[data-theme="dark"] .content-scroll:has(.ktm-evap-hero) .stat-card:nth-child(4n+4){background:linear-gradient(155deg,#343754,#1c2b42)}
+.ktm-standard p{margin:8px 0;color:var(--text-secondary)}
+@media (max-width:650px){.ktm-evap-hero{padding:18px 16px;min-height:142px;border-radius:16px}.ktm-evap-copy{max-width:65%}.ktm-evap-hero::before{left:36%;background-size:auto 103%;background-position:82% center}.ktm-evap-hero::after{background:linear-gradient(90deg,#061e38 4%,#061e38e6 39%,#061e3810 82%)}.ktm-evap-kicker{font-size:.64rem;letter-spacing:.10em}}

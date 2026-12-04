@@ -852,6 +852,7 @@
                 if (openDeposits.length) todos.push({ cls: 'info', icon: '💶', title: `${openDeposits.length} offene${openDeposits.length !== 1 ? '' : 'r'} Restbetrag${openDeposits.length !== 1 ? '¨e' : ''}`.replace('¨e', 'e'), sub: `noch ${formatCurrency(openDepositsSum)} ausständig · tippen`, link: 'offers' });
 
                 contentArea.innerHTML = `
+                    <section class="ktm-evap-hero"><div class="ktm-evap-copy"><div class="ktm-evap-kicker">KTM · KÄLTETECHNIK MANAGER</div><h2>Deine Kältetechnik im Überblick</h2><p>Projekte, Berechnungen und Material an einem Ort.</p></div></section>
                     <button type="button" class="dash-calc-btn" onclick="app.navigate('calc')">
                         <span class="dash-calc-ico">🔢</span>
                         <span class="dash-calc-txt">
