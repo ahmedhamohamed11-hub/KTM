@@ -67,3 +67,7 @@
 .project-more summary{list-style:none}
 .project-more summary::-webkit-details-marker{display:none}
 .project-more>div{display:grid;min-width:12rem;gap:.4rem;padding:.45rem;background:var(--bg-secondary);border:1px solid var(--border);border-radius:.6rem;position:absolute;z-index:5;right:0;box-shadow:var(--shadow-md)}
+.ktm-auth-locked .app-shell,.ktm-auth-locked .bottom-nav,.ktm-auth-locked #splash{display:none!important}
+.ktm-team-only .sidebar,.ktm-team-only #sidebarOverlay,.ktm-team-only .bottom-nav,.ktm-team-only #menuToggle,.ktm-team-only #globalSearch,.ktm-team-only .search-box,.ktm-team-only #frostSearchToggle,.ktm-team-only #userAvatar{display:none!important}
+.ktm-team-only .main-area{margin-left:0!important}
+#ktmAuthPrivate[hidden],#ktmAuthPrivate button[hidden]{display:none!important}

@@ -145,7 +145,7 @@ function toSnake(o) {
                         done(reject, new Error('Datenbank antwortet nicht (Zeitüberschreitung).'));
                     }, 6000);
 
-                    const req = indexedDB.open('KTM_DB', 10);
+                    const req = indexedDB.open(window.__ktmPrivateDbName || 'KTM_DB', 10);
                     req.onupgradeneeded = (e) => {
                         const db = e.target.result;
                         const tx = e.target.transaction;

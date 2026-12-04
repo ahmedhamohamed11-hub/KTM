@@ -235,6 +235,8 @@
         host.addEventListener('input',check);check();return check;
     }
     async function open(projectId=null,roomId=null) {
+        if(root.__ktmAuth?.role==='technician'&&projectId!=null)return;
+        const teamOnly=root.__ktmAuth?.role==='technician';
         const shell=document.createElement('section');shell.className='ktm-market pc';
         const overlay=projectId!=null?showModal('Aus dem Produktkatalog wählen','<div class="pc-host"></div>',null,null,{wide:true}):null;
         if(overlay) overlay.querySelector('.pc-host').append(shell);
@@ -260,7 +262,7 @@
         const okOwn=own.filter(m=>{const g=groups.get(ktmCatalogKey(m));return g[0]===m&&!ktmCatalogConflicts(g,discounts).size;});
         const isSet = m => /\b(?:set|komplett|kombination)\b/i.test([m.bauart,m.name].join(' '))&&!/innengerät allein|außengerät allein/i.test(m.name);
         shell.innerHTML = '<div class="km-head"><div><div class="km-eyebrow">Interner Material- und Gerätekatalog</div><h2>Produktkatalog</h2><p>Artikel mit Preis · Single-Split als Set · Multi-Split prüfen</p></div></div>'+
-          (projectId==null?'<div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">Katalogunterlagen</button><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button><button class="btn btn-sm btn-outline" type="button" data-pc="review">Preisprüfung / Materialbedarf</button></div><details class="pc-import"><summary>Schiessl-Datei verwalten · '+escapeHtml(date)+'</summary><p>Datei DNEU5.zip oder DATANORM.001 auswählen. Die Liste bleibt in diesem Browser. Keine Änderung an bestehenden Materialien, Angeboten oder Projekten.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p></details>':'')+
+          (projectId==null&&!teamOnly?'<div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">Katalogunterlagen</button><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button><button class="btn btn-sm btn-outline" type="button" data-pc="review">Preisprüfung / Materialbedarf</button></div><details class="pc-import"><summary>Schiessl-Datei verwalten · '+escapeHtml(date)+'</summary><p>Datei DNEU5.zip oder DATANORM.001 auswählen. Die Liste bleibt in diesem Browser. Keine Änderung an bestehenden Materialien, Angeboten oder Projekten.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p></details>':'')+
           (team?'<p class="km-guide"><strong>Aktive Quelle: Team '+escapeHtml(team.name)+'</strong>. Team-Stand '+escapeHtml(date)+'.</p>':teamRead?.error?'<p class="km-guide">Teamkatalog nicht abrufbar. Es werden nur eigene Materialien gezeigt, keine alten Team-Preise.</p>':'')+
           '<div class="km-filters pc-controls"><label>Bereich<select data-pc="mode"><option value="materials">Material &amp; Artikel</option><option value="single">Single-Split Sets</option><option value="multi">Multi-Split prüfen</option><option value="components">Klimageräte-Komponenten ansehen</option></select></label>'+
           '<label>Schiessl-Einkaufsrabatt % <input data-pc="ek" type="number" min="0" max="100" step="any" placeholder="z. B. 10"><button class="btn btn-sm btn-outline" type="button" data-pc="save">Als Standard merken</button></label>'+

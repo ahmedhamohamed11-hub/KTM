@@ -29,9 +29,9 @@
 
     <link rel="stylesheet" href="styles/app.css?v=frost-pro-1">
     <link rel="stylesheet" href="styles/ktm-verdampfer.css?v=1">
-    <link rel="stylesheet" href="styles/ktm-marketplace.css?v=projektkatalog-1">
+    <link rel="stylesheet" href="styles/ktm-marketplace.css?v=login-stage-1">
 </head>
-<body data-theme="light">
+<body data-theme="light" class="ktm-auth-locked">
 
     <div class="splash-screen" id="splash">
         <img src="logo-192.png" alt="" class="splash-logo-img" onerror="this.style.display='none'">
@@ -71,7 +71,7 @@
     <div class="toast-container" id="toastContainer"></div>
 
     <!-- ===== Login / Registrierung ===== -->
-    <div class="auth-screen" id="authScreen" style="display:none;">
+    <div class="auth-screen" id="authScreen" style="display:flex;">
         <div class="auth-card">
             <img src="logo-192.png" alt="KTM" class="auth-logo" onerror="this.style.display='none'">
             <div class="auth-title">KTM</div>
@@ -85,8 +85,8 @@
                     <input type="text" id="authName" autocomplete="organization" placeholder="z. B. Kältetechnik Muster">
                 </div>
                 <div class="auth-field">
-                    <label>E-Mail</label>
-                    <input type="email" id="authEmail" autocomplete="email" placeholder="name@firma.at">
+                    <label for="authUsername">Benutzername</label>
+                    <input type="text" id="authUsername" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="32" placeholder="Dein KTM-Benutzername">
                 </div>
                 <div class="auth-field" id="authPassWrap">
                     <label>Passwort</label>
@@ -96,11 +96,7 @@
 
             <button class="auth-btn" id="authSubmit">Anmelden</button>
 
-            <div class="auth-links">
-                <a href="#" id="authToRegister">Neu hier? Konto erstellen</a>
-                <a href="#" id="authToLogin" style="display:none;">Zurück zum Login</a>
-                <a href="#" id="authToReset">Passwort vergessen?</a>
-            </div>
+            <p class="auth-links">Das Passwort wird intern gesetzt. Kein Versand an eine E-Mail-Adresse.</p>
         </div>
     </div>
 
@@ -196,6 +192,11 @@
                 </button>
                 <h1 class="topbar-title" id="pageTitle">Dashboard</h1>
                 <div class="topbar-actions">
+                    <div id="ktmAuthPrivate" hidden>
+                      <button type="button" class="btn btn-sm btn-outline" id="ktmTechTeam" hidden>Team</button>
+                      <button type="button" class="btn btn-sm btn-outline" id="ktmTechCatalog" hidden>Katalog</button>
+                      <button type="button" class="btn btn-sm btn-outline" id="ktmAuthLogout">Abmelden</button>
+                    </div>
                     <button class="icon-btn frost-search-toggle" id="frostSearchToggle" type="button" aria-label="Suche öffnen" aria-controls="globalSearch" aria-expanded="false">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
                     </button>
@@ -236,14 +237,14 @@
     <div id="modalContainer"></div>
 
     <script defer src="js/23-frost-pro.js?v=1"></script>
-    <script defer src="js/00-auth.js"></script>
+    <script defer src="js/00-ktm-username-auth.js?v=login-stage-1"></script>
     <script defer src="js/24-ktm-prices.js?v=projektkatalog-1"></script>
     <script defer src="js/26-ktm-standard.js?v=team-beta-1"></script>
     <script defer src="js/27-ktm-private-prices.js?v=projektkatalog-1"></script>
-    <script defer src="js/27-ktm-project-catalog.js?v=team-beta-1"></script>
+    <script defer src="js/27-ktm-project-catalog.js?v=login-stage-1"></script>
     <script defer src="js/28-ktm-price-review.js?v=1"></script>
     <script defer src="js/28-ktm-team.js?v=team-beta-1"></script>
-    <script defer src="js/01-core-db-sync.js?v=projektkatalog-1"></script>
+    <script defer src="js/01-core-db-sync.js?v=login-stage-1"></script>
     <script defer src="js/02-ui-helpers.js?v=team-beta-1"></script>
     <script defer src="js/03-pages.js?v=team-beta-1"></script>
     <script defer src="js/04-projekt-technik.js?v=3417fc442f"></script>
