@@ -104,6 +104,17 @@ with sync_playwright() as pw:
     offer.wait_for(state='detached')
     saved=page.evaluate("async()=>{const [o]=await db.getAll('offers');return o.positions.find(x=>x.articleNumber==='723.6168')}")
     assert saved['purchasePriceNet']==14 and saved['price']==24 and saved['priceIncludesVat'] is True,saved
+    page.evaluate("""async(projectId)=>{
+      const [x]=(await db.getByIndex('projectMaterials','projectId',projectId)).filter(p=>p._ktmCatalogEkNet===14);
+      await db.add('projectMaterials',{...x,id:generateUUID(),quantity:1});
+      await app.updateProjectMaterial(x.id,'price','27');
+    }""",PID)
+    safe=page.evaluate("""async()=>{
+      const material=(await db.getAll('materials')).find(m=>m.articleNumber==='723.6168');
+      const [offer]=await db.getAll('offers');
+      return [material.sellingPrice,(await db.getAll('projectMaterials')).filter(x=>x.materialId===material.id).map(x=>x.price).sort(),offer.positions.find(x=>x.articleNumber==='723.6168').price]
+    }""")
+    assert safe==[20,[24,27],24],safe
     assert not errors,errors
     page.evaluate("app.navigate('calc')")
     page.get_by_role('heading',name='Schnellberechnung · Standardmontage',exact=True).wait_for()

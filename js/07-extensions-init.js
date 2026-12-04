@@ -475,33 +475,21 @@
                     pm[field] = isNaN(v) || v < 0 ? 0 : v;
                 } else if (field === 'roomId') {
                     pm.roomId = value ? parseId(value) : null;
-                } else {
-                    pm[field] = value;
-                }
-                await db.put('projectMaterials', pm);
-
-                // PREIS-ÜBERNAHME: gleicher Preis für alle Positionen desselben Materials
-                // (gleiche Einheit) im Projekt + Katalog-VK aktualisieren, wenn Einheit passt
-                if (field === 'price') {
-                    const siblings = ((await db.getByIndex('projectMaterials', 'projectId', pm.projectId)) || [])
-                        .filter(x => String(x.id) !== String(pm.id)
-                            && String(x.materialId) === String(pm.materialId)
-                            && (x.unit || 'Stk') === (pm.unit || 'Stk'));
-                    for (const s of siblings) { s.price = pm.price; await db.put('projectMaterials', s); }
-                    const mat = await db.get('materials', pm.materialId);
-                    if (mat && (mat.unit || 'Stk') === (pm.unit || 'Stk')) {
-                        // Positionspreise sind Endpreise inkl. 20 %, sellingPrice ist der
-                        // Netto-Listenpreis. Ohne Ruecknahme der USt wuerde der Artikel bei
-                        // jeder Preiskorrektur um 20 % teurer werden.
-                        const netto = (typeof matNetto === 'function')
-                            ? matNetto({ sellingPrice: pm.price }) : (Number(pm.price) || 0) / 1.2;
-                        if (Math.abs(Number(mat.sellingPrice) - netto) > 0.005) {
-                            mat.sellingPrice = Math.round(netto * 100) / 100;
-                            await db.put('materials', mat);
+                } else if (field === 'note' || field === 'unit') {
+                    if (field === 'unit' && pm.unit !== value) {
+                        const mat = await db.get('materials', pm.materialId);
+                        if (pm._ktmCatalogEkNet !== undefined || /^Schiessl DATANORM /i.test(mat?.notes || '')) {
+                            showToast('Einheit kann den Preis ändern. Position mit korrekter Einheit neu aus dem Katalog übernehmen.', 'info');
+                            app.reloadProject(pm.projectId);
+                            return;
                         }
                     }
-                    if (siblings.length) showToast(`Preis für ${siblings.length + 1} Position(en) übernommen.`, 'success');
+                    pm[field] = value;
+                } else {
+                    return;
                 }
+                // Preisänderungen hier gelten nur für diese Projektposition.
+                await db.put('projectMaterials', pm);
 
                 // Neu rendern OHNE nach oben zu springen
                 if (field === 'quantity' || field === 'price' || field === 'roomId') {
