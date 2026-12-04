@@ -92,7 +92,7 @@ function toSnake(o) {
         // _pushedAt fehlte hier: das lokale Meta-Feld ging an Supabase, die Spalte
         // existiert dort nicht, und die Selbstheilung musste sie bei JEDEM Push
         // erneut entfernen - ein unnoetiger zusaetzlicher Server-Roundtrip pro Satz.
-        if (['_synced', '_remote', '_pushedAt', '_ktmCatalogEkNet', 'rooms', 'images', 'offers'].includes(k)) continue;
+        if (['_synced', '_remote', '_pushedAt', '_ktmSyncMissing', '_ktmCatalogEkNet', 'rooms', 'images', 'offers'].includes(k)) continue;
         // Aeltere Angebote koennen fuer einen fehlenden Fixpreis Leertext enthalten.
         // Die NUMERIC-Spalte erwartet null; eine echte Null muss erhalten bleiben.
         const value = o[k];
@@ -108,12 +108,101 @@ function toSnake(o) {
             return r;
         }
 
-        function updateSyncStatus(status, text) {
-            const el = document.getElementById('syncStatus');
-            if(el) {
-                el.textContent = text;
-                el.style.color = status === 'online' ? 'var(--success)' : (status === 'syncing' ? 'var(--warning)' : 'var(--text-muted)');
+        // The socket only signals connectivity. Data confirmation is derived
+        // from the latest completed checks and the local upload/delete queues.
+        const ktmSyncState = {busy:false, uploadBusy:false, pulled:false, pullProblem:0,
+            pushProblem:0, localAhead:0, localError:false, realtime:'unchecked', inventory:null, lastChecked:null};
+        let ktmSyncRefreshTimer=null;
+        let ktmSyncRefreshTag=0;
+        function getKtmSyncStatus() {
+            const state=ktmSyncState;
+            const inv=state.inventory;
+            const pending=(inv?.writes ?? 0)+(inv?.deletes ?? 0);
+            let mode='unknown', text='Cloud-Abgleich noch nicht geprüft';
+            const parts=[];
+            if(inv?.writes) parts.push(inv.writes+' Upload'+(inv.writes===1?'':'s')+' offen');
+            if(inv?.deletes) parts.push(inv.deletes+' Löschung'+(inv.deletes===1?'':'en')+' offen');
+            if(inv?.partial) parts.push(inv.partial+' Datensätze mit nur lokal gespeicherten Feldern');
+            if(state.pullProblem) parts.push('Cloud-Antwort für '+state.pullProblem+' Bereiche unvollständig');
+            if(state.localAhead) parts.push(state.localAhead+' lokal neuere Fassungen ohne bestätigten Abgleich');
+            if(state.pushProblem) parts.push('Letzter Upload nicht vollständig bestätigt');
+            if(state.localError) parts.push('Lokalen Datenstand nicht vollständig lesbar');
+            if(state.realtime==='degraded') parts.push('Live-Verbindung gestört');
+            if(state.lastChecked) parts.push('Letzte Prüfung: '+new Date(state.lastChecked).toLocaleString('de-AT'));
+            if(state.busy||state.uploadBusy) { mode='checking'; text='Cloud-Abgleich läuft …'; }
+            else if(!navigator.onLine || !supabaseAvailable) {
+                mode='local'; text=(!navigator.onLine?'Offline':'Cloud nicht verfügbar')+(pending?' · lokale Änderungen offen':' · nur dieses Gerät');
+            } else if(state.localError || state.pushProblem || state.pullProblem || state.localAhead || inv?.partial) {
+                mode='error'; text='Cloud-Abgleich unvollständig';
+            } else if(pending) {
+                mode='pending'; text=pending+' Änderungen nur lokal / ausstehend';
+            } else if(state.pulled&&inv) {
+                if(state.realtime==='degraded') { mode='pending'; text='Abgleich erfolgt · Live-Verbindung gestört'; }
+                else { mode='synced'; text='Synchronisiert · nichts lokal ausstehend'; }
             }
+            return {mode,text,detail:parts.join(' · ')};
+        }
+        function publishKtmSyncStatus() {
+            const state=getKtmSyncStatus();
+            const el=document.getElementById('syncStatus');
+            if(el) {
+                el.textContent=state.text;
+                el.dataset.state=state.mode;
+                el.title=state.detail || state.text;
+                el.style.color=state.mode==='synced'?'var(--success)':state.mode==='error'?'var(--danger)':
+                    ['checking','pending'].includes(state.mode)?'var(--warning)':'var(--text-muted)';
+            }
+            window.dispatchEvent(new Event('ktm-sync-status-change'));
+            return state;
+        }
+        function eligibleKtmSyncRow(table,row) {
+            return !(table==='settings' && typeof row.key==='string' && row.key.startsWith('_'));
+        }
+        function ktmSyncMissing(row) { return Array.isArray(row?._ktmSyncMissing) && row._ktmSyncMissing.length>0; }
+        async function readKtmSyncInventory() {
+            let writes=0,partial=0,deletes=0;
+            const tx=db.db.transaction(SYNC_STORES,'readonly');
+            const completed=new Promise((resolve,reject)=>{
+                tx.oncomplete=resolve;
+                tx.onabort=()=>reject(tx.error || Error('Lokaler Status nicht lesbar.'));
+            });
+            for(const table of SYNC_STORES) {
+                const cursor=tx.objectStore(table).openCursor();
+                cursor.onsuccess=()=>{
+                    const next=cursor.result;
+                    if(!next)return;
+                    const row=next.value;
+                    if(eligibleKtmSyncRow(table,row)) {
+                        if(!row._synced) writes++;
+                        if(ktmSyncMissing(row)) partial++;
+                    } else if (table==='settings'&&row.key===PENDING_DELETES_KEY) {
+                        try {
+                            const queue=JSON.parse(row.value||'[]');
+                            if(!Array.isArray(queue)) throw Error('Löschwarteschlange ungültig.');
+                            deletes=queue.length;
+                        } catch { tx.abort(); return; }
+                    }
+                    next.continue();
+                };
+            }
+            await completed;
+            return {writes,deletes,partial};
+        }
+        async function refreshKtmSyncStatus() {
+            if(ktmSyncRefreshTimer!=null) clearTimeout(ktmSyncRefreshTimer);
+            ktmSyncRefreshTimer=null;
+            const tag=++ktmSyncRefreshTag;
+            try {
+                const inv=await readKtmSyncInventory();
+                if(tag===ktmSyncRefreshTag){ktmSyncState.inventory=inv;ktmSyncState.localError=false;}
+            } catch {
+                if(tag===ktmSyncRefreshTag){ktmSyncState.localError=true;}
+            }
+            return publishKtmSyncStatus();
+        }
+        function scheduleKtmSyncRefresh() {
+            if(ktmSyncRefreshTimer!=null)return;
+            ktmSyncRefreshTimer=setTimeout(()=>{ refreshKtmSyncStatus(); },240);
         }
 
         // EINE Liste aller lokalen Stores - Grundlage fuer Anlegen, Backup und
@@ -377,43 +466,19 @@ async put(storeName, data) {
     };
 }
 
-            // KRITISCHER FIX: Export und Import liefen frueher ueber zwei getrennte,
-            // handgepflegte Listen. Der Import LEERTE 15 Stores, stellte aber nur 11
-            // wieder her - equipment, maintenance, refrigerantLog und catalogPages
-            // wurden bei jeder Wiederherstellung unwiederbringlich geloescht (der
-            // Export hatte sie nie mitgesichert). Beide Wege nutzen jetzt DIESELBE
-            // Liste ALL_STORES, damit das nicht wieder auseinanderlaufen kann.
             async exportAllData() {
-                const out = { exportDate: new Date().toISOString(), version: '2.1' };
-                for (const s of ALL_STORES) out[s] = await this.getAll(s);
-                return out;
+                return ktmReadSnapshot(this.db);
             }
-
-            async importAllData(data) {
-                // Nur Stores anfassen, die im Backup ueberhaupt vorkommen. Ein
-                // aelteres Backup (Version 2.0) enthaelt z.B. keine Anlagen - deren
-                // vorhandene Daten duerfen dann NICHT geleert werden.
-                const vorhanden = ALL_STORES.filter(s => Array.isArray(data[s]));
-                for (const s of vorhanden) await this.clear(s);
-                for (const s of vorhanden) {
-                    for (const rec of data[s]) {
-                        if (s === 'settings') await this.putLocalOnly(s, rec);
-                        else await this.addLocalOnly(s, rec);
-                    }
-                }
-                const fehlend = ALL_STORES.filter(s => !Array.isArray(data[s]));
-                if (fehlend.length) {
-                    console.warn('Backup enthielt diese Bereiche nicht (bestehende Daten bleiben erhalten):', fehlend.join(', '));
-                }
-                backgroundSyncPush().catch(e => console.warn('Sync nach Import:', e));
-                return { wiederhergestellt: vorhanden, uebersprungen: fehlend };
+            async importAllData() {
+                throw Error('Nur Wiederherstellungsprobe unter Einstellungen → Backup. Die aktive Datenbank wird nicht überschrieben.');
             }
         }
 
         const db = new DatabaseManager();
 
         function softRefreshCurrentPage() {
-    if (app.currentPage === 'produktkatalog') return; // Datei-/Suchdialog nicht durch Realtime ersetzen.
+    if(app.currentPage === 'quattro') return; // Laufende Berechnung nicht durch Sync zurücksetzen.
+    if (['produktkatalog','backup'].includes(app.currentPage)) return; // Datei- und Prüfansichten nicht durch Realtime ersetzen.
     if (app.currentPage === 'projects' && app.currentProjectId && typeof app.reloadProject === 'function') {
         app.reloadProject(app.currentProjectId);
     } else {
@@ -425,6 +490,7 @@ async function handleRemoteChange(payload) {
           try {
             const { eventType, new: newRec, old: oldRec } = payload;
             const table = localStore(payload.table);
+            if(!SYNC_STORES.includes(table))return;
 
 
             if (eventType === 'DELETE') {
@@ -436,11 +502,20 @@ async function handleRemoteChange(payload) {
                     console.warn('DELETE-Ereignis ohne Schlüssel - lokal nichts entfernt:', table, oldRec);
                     return;
                 }
+                const row=await db.get(table,delId);
+                if(row&&(!row._synced || ktmSyncMissing(row))){
+                    scheduleKtmSyncRefresh();
+                    return; // Local or locally-only fields are not discarded by Realtime.
+                }
                 await db.deleteLocalOnly(table, delId);
             } else {
                const localData = toCamel(newRec);
 
 const existing = await db.get(table, localData.id ?? localData.key);
+if(existing&&!existing._synced) {
+    scheduleKtmSyncRefresh();
+    return; // A remote timestamp is not an acknowledgement of this local edit.
+}
 
 if (
     existing &&
@@ -470,35 +545,35 @@ await db.putLocalOnly(table, merged);
                 sb.channel('public-changes')
                     .on('postgres_changes', { event: '*', schema: 'public' }, handleRemoteChange)
                     .subscribe((status) => {
-                        if (status === 'SUBSCRIBED') {
-                            updateSyncStatus('online', '🟢 Live');
-                        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-                            updateSyncStatus('offline', '🟡 Live-Sync gestört');
-                        }
+                        if (status === 'SUBSCRIBED') ktmSyncState.realtime='connected';
+                        else if (['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)) ktmSyncState.realtime='degraded';
+                        publishKtmSyncStatus();
                     });
             } catch (e) {
                 console.warn('Realtime konnte nicht gestartet werden:', e);
             }
         }
 
-        async function initialFullSync() {
-            if (!supabaseAvailable) {
-                updateSyncStatus('offline', '⚪ Lokal (kein Supabase)');
-                return;
-            }
-            updateSyncStatus('syncing', '🔄 Syncing...');
-            if (!navigator.onLine) {
-                updateSyncStatus('offline', '🔴 Offline');
-                return;
-            }
+        let ktmFullSync = null;
+        function initialFullSync() {
+            if(ktmFullSync) return ktmFullSync;
+            ktmFullSync=runKtmFullSync().finally(()=>{ktmFullSync=null;});
+            return ktmFullSync;
+        }
+        async function runKtmFullSync() {
+            if(!supabaseAvailable||!navigator.onLine) return refreshKtmSyncStatus();
+            ktmSyncState.busy=true;
+            publishKtmSyncStatus();
             try {
-                await backgroundSyncPush();
+                // Pending rows preserve the local version if the upload failed.
+                await backgroundSyncPush(true);
 
                 const failedTables = [];
+                let localAhead=0;
                 let konflikte = 0;   // lokale Fassungen, die Vorrang behalten haben
                 for (const t of SYNC_STORES) {
-                    const { data, error } = await sb.from(sbTable(t)).select('*');
-                    if (!error && data) {
+                    const { data, error, count } = await sb.from(sbTable(t)).select('*',{count:'exact'});
+                    if (!error && Array.isArray(data)) {
                         const remoteIds = new Set(data.map(r => String(t === 'settings' ? r.key : r.id)));
                         for (const row of data) {
                             const remoteData = toCamel(row);
@@ -522,13 +597,14 @@ await db.putLocalOnly(table, merged);
                             // endgueltig verloren.
                             const lokalNeuer = existing && existing.updatedAt && remoteData.updatedAt
                                 && new Date(existing.updatedAt) > new Date(remoteData.updatedAt);
-                            const lokalUngepusht = existing && existing._synced === false;
+                            const lokalUngepusht = existing && !existing._synced;
 
                             if (lokalNeuer || lokalUngepusht) {
                                 // Lokale Fassung behalten und weiterhin als ungepusht
                                 // markieren, damit der naechste Push sie hochlaedt.
                                 console.warn(`Sync: lokale Fassung von "${t}" ${key} ist neuer bzw. noch nicht gepusht – Server-Version NICHT uebernommen.`);
                                 konflikte++;
+                                if(lokalNeuer&&!lokalUngepusht&&!ktmSyncMissing(existing)) localAhead++;
                                 continue;
                             }
 
@@ -552,7 +628,9 @@ await db.putLocalOnly(table, merged);
                         //   3. nur Datensaetze mit _synced === true, die also nachweislich
                         //      schon einmal auf dem Server waren. Lokal neu angelegte,
                         //      noch nicht hochgeladene Daten bleiben immer erhalten.
-                        if (t !== 'settings') {
+                        const complete=Number.isInteger(count)&&count===data.length;
+                        if (!complete) failedTables.push({table:t});
+                        if (t !== 'settings' && complete) {
                             const lokal = await db.getAll(t);
                             const nurLokalNeu = lokal.filter(r => !r._synced).length;
                             const darfAufraeumen = data.length > 0 || lokal.length === nurLokalNeu;
@@ -560,40 +638,38 @@ await db.putLocalOnly(table, merged);
                                 for (const r of lokal) {
                                     const rid = String(r.id ?? '');
                                     if (!rid || remoteIds.has(rid)) continue;
-                                    if (!r._synced) continue;   // noch nie hochgeladen -> behalten
+                                    if (!r._synced || ktmSyncMissing(r)) continue; // Nicht bestätigte lokale Daten behalten.
                                     await db.deleteLocalOnly(t, r.id);
                                     console.log(`Sync: "${t}" ${rid} wurde auf einem anderen Gerät gelöscht – lokal entfernt.`);
                                 }
                             } else if (lokal.length) {
+                                failedTables.push({table:t});
                                 console.warn(`Sync: "${t}" kam leer vom Server, lokal liegen ${lokal.length} Datensätze – Aufräumen übersprungen (vermutlich Zugriffs- oder Netzproblem).`);
                             }
                         }
-                    } else if (error) {
-                        console.warn(`Sync-Fehler bei Tabelle "${t}":`, error.message);
-                        failedTables.push({ table: t, message: error.message });
+                    } else {
+                        console.warn('Cloud-Abgleich für '+t,error?.message || 'keine bestätigte Tabelle');
+                        failedTables.push({table:t});
                     }
                 }
                 await reconcileOfferCounter();
 
-                if (failedTables.length > 0) {
-                    updateSyncStatus('offline', '🟡 Sync unvollständig');
-                    const details = failedTables.map(f => `${f.table}: ${f.message}`).join(' | ');
-                    console.error('Folgende Tabellen konnten nicht synchronisiert werden:', details);
-                    showToast(`Sync unvollständig (${failedTables.length} Tabelle${failedTables.length > 1 ? 'n' : ''}). Details in der Konsole (F12).`, 'error');
-                } else {
-                    updateSyncStatus('online', '🟢 Online');
-                }
+                ktmSyncState.pulled=failedTables.length===0;
+                ktmSyncState.pullProblem=failedTables.length;
+                ktmSyncState.localAhead=localAhead;
                 if (konflikte > 0) {
-                    // Nicht verschweigen: der Nutzer soll wissen, dass etwas noch aussteht.
-                    console.warn(`${konflikte} Datensatz/Datensätze behielten ihre lokale Fassung und werden beim nächsten Push hochgeladen.`);
-                    backgroundSyncPush().catch(e => console.warn('Nach-Push:', e));
+                    console.warn(`${konflikte} Datensatz/Datensätze behielten ihre lokale Fassung.`);
                 }
                 softRefreshCurrentPage();
             } catch(e) {
-                console.error("Sync Error:", e);
-                updateSyncStatus('offline', '🔴 Sync Fehler');
-                showToast(`Synchronisierung fehlgeschlagen: ${e.message || e}`, 'error');
+                console.error('Cloud-Abgleich fehlgeschlagen:', e);
+                ktmSyncState.pulled=false;
+                ktmSyncState.pullProblem=1;
+            } finally {
+                ktmSyncState.busy=false;
+                ktmSyncState.lastChecked=new Date().toISOString();
             }
+            return refreshKtmSyncStatus();
         }
 
 // ============================================================
@@ -610,7 +686,8 @@ const PENDING_DELETES_KEY = '_pendingDeletes';
 async function getPendingDeletes() {
     try {
         const rec = await db.get('settings', PENDING_DELETES_KEY);
-        return rec?.value ? JSON.parse(rec.value) : [];
+        const parsed=rec?.value ? JSON.parse(rec.value) : [];
+        return Array.isArray(parsed)?parsed:[];
     } catch (e) {
         return [];
     }
@@ -622,12 +699,13 @@ async function addPendingDelete(table, id) {
     if (list.some(item => item.table === table && String(item.id) === String(id))) return;
     list.push({ table, id });
     await db.putLocalOnly('settings', { key: PENDING_DELETES_KEY, value: JSON.stringify(list) });
+    scheduleKtmSyncRefresh();
 }
 
 async function flushPendingDeletes() {
-    if (!navigator.onLine || !supabaseAvailable) return;
+    if (!navigator.onLine || !supabaseAvailable) return 0;
     const list = await getPendingDeletes();
-    if (!list.length) return;
+    if (!list.length) return 0;
     const remaining = [];
     for (const item of list) {
         try {
@@ -641,51 +719,41 @@ async function flushPendingDeletes() {
         }
     }
     await db.putLocalOnly('settings', { key: PENDING_DELETES_KEY, value: JSON.stringify(remaining) });
+    return remaining.length;
 }
 
 const _pushErrorsWarned = new Set();
 
-let isSyncing = false;
-
-let syncQueued = false;
-async function backgroundSyncPush() {
-
-    if (isSyncing) { syncQueued = true; return; }
-    if (!navigator.onLine || !supabaseAvailable) return;
-
-    isSyncing = true;
-
-    try {
-        await backgroundSyncPushInner();
-    } catch(e) {
-        console.warn('Sync Push Fehler:', e);
-    } finally {
-        // KRITISCH: isSyncing muss in JEDEM Fall zurückgesetzt werden - im
-        // Original fehlte dieser Reset komplett, wodurch nach dem allerersten
-        // Push-Vorgang für den Rest der Sitzung *nie wieder* synchronisiert wurde
-        // (jeder weitere Aufruf von db.add()/db.put() wurde durch "if (!isSyncing)"
-        // stillschweigend übersprungen). Das war vermutlich die Hauptursache dafür,
-        // dass Räume, Angebote und Materialien nach einer Weile nicht mehr synchronisierten.
-        isSyncing = false;
-        if (syncQueued) { syncQueued = false; setTimeout(() => backgroundSyncPush(), 60); }
+let ktmPushPromise=null;
+let syncQueued=false;
+function backgroundSyncPush(includePartial=false) {
+    if (ktmPushPromise) { syncQueued=true; return ktmPushPromise; }
+    if (!navigator.onLine || !supabaseAvailable) {
+        scheduleKtmSyncRefresh();
+        return Promise.resolve();
     }
+    ktmSyncState.uploadBusy=true;
+    publishKtmSyncStatus();
+    ktmPushPromise=(async ()=>{
+        try {
+            ktmSyncState.pushProblem=await backgroundSyncPushInner(includePartial);
+        } catch(e) {
+            ktmSyncState.pushProblem=1;
+            console.warn('Cloud-Upload fehlgeschlagen:',e);
+        } finally {
+            ktmPushPromise=null;
+            ktmSyncState.uploadBusy=false;
+            await refreshKtmSyncStatus();
+            if(syncQueued){syncQueued=false;setTimeout(()=>backgroundSyncPush(),60);}
+        }
+    })();
+    return ktmPushPromise;
 }
 
-async function backgroundSyncPushInner() {
-        // Zuerst offline aufgelaufene Löschungen nachholen, bevor neue/geänderte
-        // Datensätze gepusht werden (sonst könnte ein gelöschter Datensatz durch
-        // einen späteren Push versehentlich wieder auftauchen).
-        await flushPendingDeletes();
-
+async function backgroundSyncPushInner(includePartial=false) {
+        let failures=await flushPendingDeletes();
         for (const t of SYNC_STORES) {
-
-            const unsynced = (await db.getAll(t)).filter(r => {
-                if (r._synced) return false;
-                // Rein lokale Meta-Einträge (Schlüssel beginnt mit "_") nie synchronisieren -
-                // z.B. die Pending-Delete-Queue, die pro Gerät unterschiedlich ist.
-                if (t === 'settings' && typeof r.key === 'string' && r.key.startsWith('_')) return false;
-                return true;
-            });
+            const unsynced=(await db.getAll(t)).filter(r=>eligibleKtmSyncRow(t,r)&&(!r._synced || (includePartial&&ktmSyncMissing(r))));
 
             const handled = new Set();
 
@@ -801,18 +869,22 @@ async function backgroundSyncPushInner() {
                     if (same) {
                         current._synced = true;
                         current._remote = true;
-                        current._pushedAt = new Date().toISOString();   // Nachweis: erfolgreich zum Server gepusht
+                        current._pushedAt = new Date().toISOString();
+                        if(entfernteFelder.length) current._ktmSyncMissing=[...new Set(entfernteFelder)];
+                        else delete current._ktmSyncMissing;
                         await db.putLocalOnly(t, current);
                     }
-                } else if (error) {
-                    console.warn(`Sync-Push-Fehler bei Tabelle "${t}":`, error.message);
+                } else {
+                    failures++;
+                    console.warn(`Sync-Push-Fehler bei Tabelle "${t}":`,error?.message || 'Server hat den Datensatz nicht bestätigt.');
                     if (!_pushErrorsWarned.has(t)) {
                         _pushErrorsWarned.add(t);
-                        showToast(`"${t}" konnte nicht synchronisiert werden: ${error.message}`, 'error');
+                        showToast('Nicht alle Änderungen konnten übertragen werden. Der lokale Stand bleibt erhalten.', 'error');
                     }
                 }
             }
         }
+        return failures;
 }
 
         // Richtwerte Kuehllast je Raumtyp. Frueher mitten in der Funktion hartcodiert -
@@ -826,6 +898,7 @@ async function backgroundSyncPushInner() {
             const details = [];
 
             for (const room of rooms) {
+                if (room.tech?.ktmQuattroOutdoor) continue;
                 const area = (room.length || 0) * (room.width || 0);
                 const volume = area * (room.height || 2.5);
 

@@ -380,6 +380,10 @@
         more.addEventListener('click',()=>{shown+=36;draw();});
         filters();draw();
     }
+    root.ktmCheckQuattroCombination = indices => {
+        const result=limits(models.find(row=>row[0]==='MU4R27.U42'),indices);
+        return {ok:result.state==='verified',rated:result.rated??null,source:quadDoc};
+    };
     root.openKtmProjectCatalog = (...args) => open(...args).catch(e=>{console.error(e);showToast('Katalog konnte nicht geladen werden.','error');});
     if(typeof module!=='undefined')module.exports={limits,prices,models,fromSupplier,singles,recommendQuad};
 })(globalThis);

@@ -4,7 +4,7 @@
             dashboard: 'Dashboard', customers: 'Kunden', projects: 'Projekte',
             calendar: 'Kalender', materials: 'Materialstamm', produktkatalog: 'Produktkatalog', offers: 'Angebote',
             orders: 'Bestellungen', invoices: 'Rechnungen', finanzuebersicht: 'Finanzen – Übersicht', schnellangebot: 'Freies Angebot (Tabelle)', katalogDuplikate: 'Katalog-Dubletten', preiskontrolle: 'Preis-/Rabattkontrolle', katalogpreisCheck: 'Katalogpreise abgleichen', angebotDuplikate: 'Doppelte Angebote', ekUebersicht: 'EK-Übersicht', settings: 'Einstellungen', backup: 'Backup', fields: 'Felder & Kategorien',
-            calc: 'Schnellberechnung', equipment: 'Anlagen', maintenance: 'Wartung', katalog: 'Katalogunterlagen', kaelte: 'Kälteanlagen-Auslegung'
+            calc: 'Schnellberechnung', quattro: 'Schnellberechnung · Quattro', equipment: 'Anlagen', maintenance: 'Wartung', katalog: 'Katalogunterlagen', kaelte: 'Kälteanlagen-Auslegung'
         };
         function setPageTitle(page) {
             const el = document.getElementById('pageTitle');
@@ -14,7 +14,7 @@
         }
         function updateBottomNav(page) {
             document.querySelectorAll('#bottomNav button[data-bnav]').forEach(b => {
-                b.classList.toggle('active', b.dataset.bnav === page);
+                b.classList.toggle('active', b.dataset.bnav === (page==='quattro'?'calc':page));
             });
         }
         async function refreshAvatar() {

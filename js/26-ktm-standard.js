@@ -108,6 +108,51 @@
             };
         });
     }
+    async function newCustomerProject(customers,onCreated){
+        const modal=showModal('Kunde und Projekt',`
+            <div class="form-group"><label>Kunde</label><select id="stdCustomerMode"><option value="existing">Bestehender Kunde</option><option value="new">Neuer Kunde</option></select></div>
+            <div class="form-group" id="stdCustomerExisting"><label>Bestehenden Kunden wählen</label><select id="stdCustomerId"><option value="">Bitte wählen</option>
+            ${customers.map(c=>`<option value="${escapeHtml(String(c.id))}">${escapeHtml(customerDisplayName(c))}</option>`).join('')}</select></div>
+            <div class="form-row" id="stdCustomerNew" hidden><label>Vorname <input id="stdCustomerFirst" maxlength="80"></label><label>Nachname <input id="stdCustomerLast" maxlength="80"></label></div>
+            <p>Der Projektname wird „Klima – Kundenname“. Deine bisherige Kalkulation bleibt erhalten.</p>
+        `,async overlay=>{
+            const get=k=>overlay.querySelector('#'+k).value.trim();
+            const mode=get('stdCustomerMode'),first=get('stdCustomerFirst'),last=get('stdCustomerLast');
+            if(mode==='new'&&(!first||!last)){showToast('Bitte Vor- und Nachname eingeben.','error');return;}
+            let pid;
+            try{
+                await new Promise((resolve,reject)=>{
+                    const tx=db.db.transaction(['customers','projects'],'readwrite'),st=tx.objectStore('customers');
+                    const read=st.getAll(),now=new Date().toISOString();
+                    let failure;
+                    tx.oncomplete=resolve;tx.onabort=()=>reject(failure||tx.error||Error('Speichern abgebrochen.'));
+                    read.onsuccess=()=>{
+                        try{
+                            let c;
+                            if(mode==='new'){
+                                if(read.result.some(c=>lower(c.firstName)===lower(first)&&lower(c.lastName)===lower(last)))throw Error('Diesen Namen gibt es bereits. Bitte als bestehenden Kunden auswählen.');
+                                c={id:generateUUID(),firstName:first,lastName:last,createdAt:now,updatedAt:now,_synced:false};
+                                st.add(c);
+                            }else c=read.result.find(c=>String(c.id)===get('stdCustomerId'));
+                            if(!c)throw Error('Bitte einen Kunden wählen.');
+                            pid=generateUUID();
+                            tx.objectStore('projects').add({id:pid,title:'Klima – '+customerDisplayName(c),customerId:c.id,status:'Besichtigung',
+                                createdAt:now,updatedAt:now,_synced:false});
+                        }catch(e){failure=e;tx.abort();}
+                    };
+                });
+            }catch(e){showToast(e.message||'Projekt konnte nicht angelegt werden.','error');return;}
+            overlay.remove();backgroundSyncPush().catch(e=>console.warn(e));onCreated(pid);
+        });
+        if(!modal)return;
+        const mode=modal.querySelector('#stdCustomerMode');
+        const update=()=>{
+            modal.querySelector('#stdCustomerNew').hidden=mode.value!=='new';
+            modal.querySelector('#stdCustomerExisting').hidden=mode.value==='new';
+        };
+        if(!customers.length)mode.value='new';
+        mode.addEventListener('change',update);update();
+    }
     async function renderKtmStandard(reset=false,presetProject=null) {
         const turn=++generation;
         if(reset) S=initial();
@@ -141,9 +186,9 @@
         const calc=ready?recomputeOffer({positions:pos,vatEnabled:true,vatRate:0.20}):null;
         const opt=(value,label,current)=>`<option value="${E(String(value))}" ${comp(value,current)?'selected':''}>${E(String(label))}</option>`;
         target.innerHTML=`<section class="ktm-standard">
-          <div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Marke, Meter und Leistung wählen. Das passende Katalog-Set kommt danach.</p></div><button type="button" class="btn btn-outline" id="ktmLegacyCalc">Kühllast &amp; Multi-Split</button></div>
+          <div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Marke, Meter und Leistung wählen. Das passende Katalog-Set kommt danach.</p></div><div class="ktm-std-actions"><button type="button" class="btn btn-primary" id="ktmQuattroCalc">Multi-Split · Quattro</button><button type="button" class="btn btn-outline" id="ktmLegacyCalc">Kühllast (Überschlag)</button></div></div>
           <div class="ktm-std-inputs panel">
-            <label>Projekt / Kunde<select id="ktmStdProject">${opt('','Projekt wählen …',S.project)}${projects.map(p=>{const c=customers.find(x=>comp(x.id,p.customerId));return opt(p.id,(p.title||'Projekt')+(c?' · '+customerDisplayName(c):''),S.project);}).join('')}</select></label>
+            <div><label>Projekt / Kunde<select id="ktmStdProject">${opt('','Projekt wählen …',S.project)}${projects.map(p=>{const c=customers.find(x=>comp(x.id,p.customerId));return opt(p.id,(p.title||'Projekt')+(c?' · '+customerDisplayName(c):''),S.project);}).join('')}</select></label><button type="button" class="btn btn-sm btn-outline" id="ktmStdNewProject">Neues Projekt für Kunden</button></div>
             ${projectRooms.length?`<label>Raum<select id="ktmStdRoom">${opt('','Ganzes Projekt',S.room)}${projectRooms.map(r=>opt(r.id,r.name||'Raum',S.room)).join('')}</select></label>`:''}
             <label>1. Marke<select id="ktmStdBrand">${opt('','Marke wählen …',S.brand)}${brands.map(b=>opt(b,b,S.brand)).join('')}</select></label>
             <label>2. Leitungslänge in m<input id="ktmStdLength" type="number" step="0.1" min="0.1" inputmode="decimal" value="${E(S.length)}"></label>
@@ -173,7 +218,9 @@
             for (const id of ['ktmStdSave','ktmStdAddProject','ktmStdConfirm']) if(q(id)) q(id).disabled=true;
             return renderKtmStandard().catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error'));
         };
+        q('ktmStdNewProject').onclick=()=>newCustomerProject(customers,id=>{S.project=String(id);S.room='';S.confirmed=false;redraw();});
         q('ktmLegacyCalc').onclick=()=>renderCalc();
+        q('ktmQuattroCalc').onclick=()=>app.navigate('quattro',S.project?parseId(S.project):null);
         const bind=(id,field,action)=>{const el=q(id);if(el)el.onchange=()=>{S[field]=el.value;S.confirmed=false;action?.();redraw();};};
         bind('ktmStdBrand','brand',()=>{S.capacity='';S.model='';});bind('ktmStdKW','capacity',()=>S.model='');
         bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';});bind('ktmStdRoom','room');bind('ktmStdDiscount','discount');bind('ktmStdSet','model');

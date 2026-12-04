@@ -1,0 +1,92 @@
+"""Quattro new + existing customer, draft recovery and validated materials. All external traffic blocked."""
+from pathlib import Path
+from os import environ
+from urllib.parse import urlsplit
+import mimetypes
+from playwright.sync_api import sync_playwright
+ROOT=Path(__file__).resolve().parents[1]
+CID='00000000-0000-4000-8000-000000000075'
+with sync_playwright() as pw:
+ b=pw.chromium.launch(executable_path=environ.get('KTM_CHROMIUM','/usr/bin/chromium'), args=['--no-sandbox','--disable-dev-shm-usage','--no-zygote'])
+ page=b.new_page(viewport={'width':390,'height':844})
+ errors=[]
+ page.on('pageerror',lambda e: errors.append(str(e)))
+ def route(r):
+  u=urlsplit(r.request.url)
+  if u.netloc!='127.0.0.1:8765': r.abort();return
+  f=ROOT/(u.path.lstrip('/') or 'index.html')
+  if not f.is_file():r.fulfill(status=404,body='not found');return
+  r.fulfill(path=f,content_type=mimetypes.guess_type(f.name)[0] or 'application/octet-stream')
+ page.route('**/*',route);page.set_default_timeout(12000)
+ page.goto('http://127.0.0.1:8765/')
+ page.locator('.ktm-evap-hero').wait_for()
+ assert page.evaluate('() => !supabaseAvailable')
+ page.evaluate("""async cid=>{
+    for(const t of ['projects','customers','rooms','materials','projectMaterials','offers','orders']) await db.clear(t);
+    await db.addLocalOnly('customers',{id:cid,firstName:'Kunde',lastName:'Bestand'});
+    const rows=[
+      ['out','LG Außengerät','MU4R27.U42','Klimageräte','Stk','',100],
+      ['in','LG Innengerät','AA09SP.NS1','Klimageräte','Stk','',0],
+      ['f','Flüssigkeitsrohr','F','Kupfer & Rohrsysteme','m','1/4″',2],
+      ['g','Gasrohr','G','Kupfer & Rohrsysteme','m','3/8″',3],
+      ['c','Kommunikationskabel','C','Elektroinstallation','m','',4],
+      ['d','Kondensatschlauch','D','Kondensat','m','',5],
+      ['k','Kabelkanal','K','Kabelkanäle','Stange','80x60',6,2],
+      ['z','Zuleitung','Z','Elektroinstallation','m','',7],
+      ['b','Wandkonsole','B','Befestigung & Montage','Stk','',8]
+    ];
+    for(const [id,name,articleNumber,category,unit,size,sellingPrice,bundleLength] of rows)
+       await db.addLocalOnly('materials',{id,name,articleNumber,category,unit,size,sellingPrice,bundleLength,manufacturer:category==='Klimageräte'?'LG':'Muster'});
+    app.navigate('calc');
+ }""",CID)
+ page.get_by_role('button',name='Multi-Split · Quattro',exact=True).click()
+ def f(k):return page.locator('[data-kq='+k+']')
+ f('mode').select_option('new')
+ f('first').fill('Anna');f('last').fill('Test')
+ assert f('title').get_attribute('placeholder')=='Klima – Anna Test'
+ for i,value in enumerate([5,6,7,8]):
+  page.locator('[data-kr=length]').nth(i).fill(str(value))
+ f('mains').fill('15')
+ f('confirm').check()
+ assert f('commit').is_disabled()
+ f('draft').click()
+ page.get_by_text('Quattro-Entwurf gespeichert.',exact=False).wait_for()
+ page.locator('#projectDetail').get_by_role('heading',name='Klima – Anna Test').wait_for()
+ assert page.evaluate("async()=> (await db.getAll('projectMaterials')).length")==0
+ pid=page.evaluate("async()=> (await db.getAll('projects'))[0].id")
+ page.evaluate("async()=>{const m=await db.get('materials','in');m.sellingPrice=90;await db.putLocalOnly('materials',m);}")
+ page.get_by_role('button',name='Quattro weiterbearbeiten').click()
+ assert f('mains').input_value()=='15'
+ assert page.locator('[data-kr=length]').nth(2).input_value()=='7'
+ f('confirm').check()
+ f('commit').click()
+ page.get_by_text('Quattro-Material im Projekt gespeichert.',exact=False).wait_for()
+ panel=page.locator('#projectDetail')
+ panel.get_by_role('heading',name='Außengerät · LG MU4R27.U42').wait_for()
+ assert panel.get_by_role('heading',name='🚪 Räume (4)').is_visible()
+ groups=page.evaluate("""async p=>{
+   const rs=await db.getByIndex('rooms','projectId',p),pm=await db.getByIndex('projectMaterials','projectId',p);
+   return Object.fromEntries(rs.map(r=>[r.name,pm.filter(x=>x.roomId===r.id).map(x=>[x.materialId,x.quantity]).sort()]));
+ }""",pid)
+ assert groups['Außengerät']==[['b',1],['out',1],['z',15]],groups
+ assert ['g',5] in groups['Wohnzimmer'] and ['c',7] in groups['Kinderzimmer 1']
+ assert len(groups)==5
+ assert page.evaluate("async()=> (await db.getAll('customers')).length")==2
+ panel.get_by_role('button',name='Bestellung',exact=True).click()
+ page.wait_for_function("document.querySelector('#ordItems')?.value.includes('13 Stangen')")
+ assert page.evaluate("async()=> (await db.getAll('orders')).length")==0
+ page.evaluate("document.querySelector('.modal-overlay')?.remove(); app.navigate('quattro');")
+ f('customerId').select_option(CID)
+ f('draft').click()
+ page.get_by_text('Quattro-Entwurf gespeichert.',exact=False).wait_for()
+ page.locator('#projectDetail').get_by_role('heading',name='Klima – Kunde Bestand').wait_for()
+ assert page.evaluate("async()=> (await db.getAll('customers')).length")==2
+ page.evaluate("app.navigate('calc')")
+ page.get_by_role('button',name='Neues Projekt für Kunden',exact=True).click()
+ page.locator('#stdCustomerId').select_option(CID)
+ page.locator('.modal-overlay').get_by_role('button',name='Speichern',exact=True).click()
+ page.locator('.modal-overlay').wait_for(state='detached')
+ page.wait_for_function("""()=>document.querySelector('#ktmStdProject option:checked')?.textContent.includes('Klima – Kunde Bestand')""")
+ assert not errors,errors
+ print('OK 390 px: neuer/bestehender Kunde, Entwurf bei Nullpreis, Wiederaufnahme, vier Räume, korrekt getrennte Zuleitung/Konsole, Bestellung nach Gebinde.')
+ b.close()

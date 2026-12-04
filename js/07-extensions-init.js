@@ -8,6 +8,10 @@
             async openOrderModal(id = null, presetProjectId = null, presetItems = '', presetLines = null) {
                 const order = id ? await db.get('orders', id) : null;
                 const projects = await db.getAll('projects');
+                const isQuattroDraft = id => projects.some(p => String(p.id)===String(id)&&p.calcData?.quattro?.status==='draft');
+                if(!order&&presetProjectId&&isQuattroDraft(presetProjectId)){
+                    showToast('Quattro-Entwurf: Erst Geräte und Material übernehmen, dann bestellen.','info');return;
+                }
                 const materials = await db.getAll('materials');
                 await loadLearned();
                 const suppliers = [...new Set([...learnedList('supplier'), ...(await db.getAll('orders')).map(o => o.supplier).filter(Boolean)])];
@@ -45,6 +49,9 @@
                         </div>
                     `,
                     async (overlay) => {
+                        if(!order&&isQuattroDraft(overlay.querySelector('#ordProject').value)){
+                            showToast('Erst die Quattro-Materialliste übernehmen.','error');return;
+                        }
                         const supplier = overlay.querySelector('#ordSupplier').value.trim();
                         const items = overlay.querySelector('#ordItems').value.trim();
                         if (!items) { showToast('Bitte mindestens einen Artikel angeben.', 'error'); return; }
@@ -126,13 +133,15 @@
                     const pm = (await db.getByIndex('projectMaterials', 'projectId', parseId(projId))) || [];
                     if (pm.length === 0) { matBox.innerHTML = '<div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px;">Für dieses Projekt ist noch kein Material erfasst – trag die Artikel unten von Hand ein.</div>'; if (lbl0) lbl0.textContent = 'Artikel *'; return; }
                     const rooms = (await db.getByIndex('rooms', 'projectId', parseId(projId))) || [];
+                    const qReady=projects.some(p=>String(p.id)===String(projId)&&p.calcData?.quattro?.status==='ready');
                     const agg = new Map();
                     for (const x of pm) {
                         const mat = materials.find(m => String(m.id) === String(x.materialId));
                         const size = x.size || mat?.size || '';
                         const unit = x.unit || mat?.unit || 'Stk';
                         const key = `${String(x.materialId)}|${size}|${unit}`;
-                        if (!agg.has(key)) agg.set(key, { name: mat?.name || x.name || 'Material', size, unit, qty: 0, rooms: new Set() });
+                        if (!agg.has(key)) agg.set(key, { name: mat?.name || x.name || 'Material', size, unit, qty: 0, rooms: new Set(),
+                            rod:qReady&&unit==='m'&&mat?.category==='Kabelkanäle'&&ktmCatalogUnit(mat.unit)==='stange'&&Number(mat.bundleLength)>0?Number(mat.bundleLength):null });
                         const a = agg.get(key);
                         a.qty += Number(x.quantity) || 0;
                         const room = rooms.find(r => String(r.id) === String(x.roomId));
@@ -140,7 +149,8 @@
                     }
                     const fmtQty = q => (Math.round(q * 100) / 100).toString().replace('.', ',');
                     const projLineList = [...agg.values()].map(a => {
-                        const line = `${fmtQty(a.qty)} ${a.unit} ${a.name}${a.size ? ' ' + a.size : ''}`;
+                        const quantity=a.rod?`${Math.ceil(a.qty/a.rod-1e-8)} Stangen à ${fmtQty(a.rod)} m (Bedarf ${fmtQty(a.qty)} m)`:`${fmtQty(a.qty)} ${a.unit}`;
+                        const line = `${quantity} ${a.name}${a.size ? ' ' + a.size : ''}`;
                         const roomInfo = a.rooms.size ? ` [${[...a.rooms].join(', ')}]` : '';
                         return { line, full: line + roomInfo };
                     });
@@ -4121,11 +4131,8 @@
                 } catch (e) { /* Reparatur optional */ }
                 try { await loadLearned(); if (typeof KTM_LOGO_DEFAULT !== 'undefined') { const curLogo = await getSetting('companyLogo', ''); if (!curLogo || (typeof KTM_LOGO_OLD_PREFIX !== 'undefined' && curLogo.startsWith(KTM_LOGO_OLD_PREFIX))) { await setSetting('companyLogo', KTM_LOGO_DEFAULT); } } } catch (e) { /* optional */ }
 
-                if (navigator.onLine) {
-                    initialFullSync().then(initRealtime);
-                } else {
-                    updateSyncStatus('offline', '🔴 Offline');
-                }
+                if (navigator.onLine) initialFullSync().then(initRealtime);
+                else refreshKtmSyncStatus();
             },
 
             hideSplash() {
@@ -4167,18 +4174,15 @@
                     });
                 });
 
-                document.getElementById('syncBtn')?.addEventListener('click', async () => {
-                    if (!navigator.onLine) {
-                        showToast('Keine Internetverbindung.', 'error');
-                        return;
-                    }
-                    if (!supabaseAvailable) {
-                        showToast('Supabase ist nicht verbunden.', 'error');
-                        return;
-                    }
-                    showToast('Synchronisiere...', 'info');
-                    await initialFullSync();
-                    showToast('Synchronisierung abgeschlossen.', 'success');
+                window.addEventListener('offline',()=>{ktmSyncState.pulled=false;publishKtmSyncStatus();scheduleKtmSyncRefresh();});
+                window.addEventListener('online',()=>{publishKtmSyncStatus();scheduleKtmSyncRefresh();});
+                document.getElementById('syncBtn')?.addEventListener('click', async (event) => {
+                    const button=event.currentTarget;
+                    button.disabled=true;
+                    try {
+                        const state=await initialFullSync();
+                        showToast(state.text,state.mode==='synced'?'success':state.mode==='error'?'error':'info');
+                    } finally { button.disabled=false; }
                 });
             },
 
@@ -4216,6 +4220,7 @@
 
                 switch (page) {
                     case 'dashboard': renderDashboard(); break;
+                    case 'quattro': ktmQuattro.render(param).catch(e=>showToast(e.message||'Quattro nicht verfügbar.','error')); break;
                     case 'calc': renderKtmStandard(false,param).catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
                     case 'produktkatalog': openKtmProjectCatalog(); break;
                     case 'customers': renderCustomers(); break;
@@ -7127,6 +7132,7 @@
       async createOffer(projectId) {
     const project = await db.getProjectWithDetails(projectId);
     if (!project) { showToast('Projekt nicht gefunden.', 'error'); return; }
+    if (project.calcData?.quattro?.status==='draft') {showToast('Quattro-Entwurf: Erst Geräte und Material übernehmen.','info');return;}
     const customer = project.customerId ? await db.get('customers', project.customerId) : null;
     if (!customer) { showToast('Kein Kunde zugewiesen.', 'error'); return; }
 
@@ -8011,73 +8017,24 @@
             },
 
             async importAllExcel() {
-                const input = document.createElement('input');
-                input.type = 'file';
-                input.accept = '.xlsx,.xls';
-                input.onchange = async (e) => {
-                    if (!confirm('Achtung: Alle vorhandenen Daten werden überschrieben! Fortfahren?')) return;
-                    const file = e.target.files[0];
-                    if (!file) return;
-                    const data = await file.arrayBuffer();
-                    const wb = XLSX.read(data);
-                    const importData = { customers: [], projects: [], materials: [] };
-
-                    if (wb.SheetNames.includes('Kunden')) {
-                        const rows = XLSX.utils.sheet_to_json(wb.Sheets['Kunden'], { header: 1 });
-                        for (let i = 1; i < rows.length; i++) {
-                            const [id, firstName, lastName, company, street, zip, city, phone, status] = rows[i];
-                            importData.customers.push({ id, firstName, lastName, company, street, zip, city, phone, status, createdAt: new Date().toISOString() });
-                        }
-                    }
-                    if (wb.SheetNames.includes('Materialien')) {
-                        const rows = XLSX.utils.sheet_to_json(wb.Sheets['Materialien'], { header: 1 });
-                        for (let i = 1; i < rows.length; i++) {
-                            const [id, name, manufacturer, articleNumber, category, unit, purchasePrice, sellingPrice] = rows[i];
-                            importData.materials.push({ name, manufacturer, articleNumber, category, unit, purchasePrice: parseFloat(purchasePrice)||0, sellingPrice: parseFloat(sellingPrice)||0, createdAt: new Date().toISOString() });
-                        }
-                    }
-                    await db.clear('customers');
-                    await db.clear('materials');
-                    for (const c of importData.customers) await db.add('customers', c);
-                    for (const m of importData.materials) await db.add('materials', m);
-                    showToast('Daten importiert.', 'success');
-                    this.navigate('dashboard');
-                };
-                input.click();
+                showToast('Der alte Excel-Komplettimport ist deaktiviert, damit keine gemeinsamen Daten überschrieben werden.', 'info');
+                this.navigate('backup');
             },
 
-            async createBackup() {
-                const data = await db.exportAllData();
-                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `KTM_Backup_${new Date().toISOString().slice(0,10)}.json`;
-                a.click();
-                URL.revokeObjectURL(url);
-                showToast('Backup erstellt.', 'success');
+            async createBackup(notify = true) {
+                try {
+                    const filename=ktmBackupDownload(await db.exportAllData());
+                    if(notify) showToast('Backup-Download gestartet. Datei in Downloads prüfen.', 'success');
+                    return filename;
+                } catch(err) {
+                    if(notify) { showToast('Backup konnte nicht angeboten werden.', 'error'); return null; }
+                    throw err;
+                }
             },
 
             async restoreBackup() {
-                const input = document.createElement('input');
-                input.type = 'file';
-                input.accept = '.json';
-                input.onchange = async (e) => {
-                    if (!confirm('Achtung: Alle vorhandenen Daten werden überschrieben! Fortfahren?')) return;
-                    const file = e.target.files[0];
-                    if (!file) return;
-                    try {
-                        const text = await file.text();
-                        const data = JSON.parse(text);
-                        await db.importAllData(data);
-                        showToast('Backup wiederhergestellt.', 'success');
-                        this.navigate('dashboard');
-                    } catch (err) {
-                        console.error('Backup-Wiederherstellung fehlgeschlagen:', err);
-                        showToast('Ungültige Backup-Datei.', 'error');
-                    }
-                };
-                input.click();
+                this.navigate('backup');
+                showToast('Die Wiederherstellungsprobe prüft nur eine getrennte lokale Kopie.', 'info');
             },
 
             async openCompanySettings() {

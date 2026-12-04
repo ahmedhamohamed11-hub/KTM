@@ -1143,7 +1143,21 @@
                     const project = await db.getProjectWithDetails(selectedProjectId);
                     if (project) {
                         const customer = customers.find(c => String(c.id) === String(project.customerId));
-                        const cooling = calculateCoolingCapacity(project.rooms || []);
+                        const quattro=project.calcData?.quattro;
+                        const exteriorId=quattro?.outdoorRoomId;
+                        if(quattro&&window.__ktmQuattroGroupProject!==String(project.id)){
+                            window.__ktmQuattroGroupProject=String(project.id);
+                            const v=window.__pmView=window.__pmView||{sort:'',dir:1};
+                            v.groupBy='raum';
+                        }
+                        const orderedRooms=[...(project.rooms||[])];
+                        if(quattro){
+                            const order=[...(quattro.roomIds||[]),exteriorId].map(String);
+                            const rank=r=>{const i=order.indexOf(String(r.id));return i===-1?999:i;};
+                            orderedRooms.sort((a,b)=>rank(a)-rank(b));
+                        }
+                        const indoorRooms=orderedRooms.filter(r=>!exteriorId||String(r.id)!==String(exteriorId));
+                        const cooling = calculateCoolingCapacity(indoorRooms);
                         const pm = allPM.filter(x => String(x.projectId) === String(project.id));
                         const survey = project.survey || {};
                         const surveyFilled = Object.keys(survey).some(k => survey[k] !== '' && survey[k] !== null && survey[k] !== undefined && survey[k] !== false);
@@ -1165,7 +1179,7 @@
                                             ${statusOptions(project.status).map(s => `<option value="${s}" ${project.status === s ? 'selected' : ''}>${s}</option>`).join('')}
                                         </select>
                                         <button type="button" class="btn btn-sm btn-primary" onclick="openKtmProjectCatalog(${idJS(project.id)})">Produktkatalog</button>
-                                        <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('calc', ${idJS(project.id)})">Klima kalkulieren</button>
+                                        ${quattro?`<button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('quattro', ${idJS(project.id)})">${quattro.status==='draft'?'Quattro weiterbearbeiten':'Quattro ansehen'}</button>`:`<button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('calc', ${idJS(project.id)})">Klima kalkulieren</button>`}
                                         <button class="btn btn-sm btn-outline" onclick="app.openProjectModal(${idJS(project.id)})">${icon('edit')} Bearbeiten</button>
                                         <button class="btn btn-sm btn-primary" onclick="app.createOffer(${idJS(project.id)})">${icon('file')} Angebot</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.openOrderModal(null, ${idJS(project.id)})">${icon('cart')} Bestellung</button>
@@ -1215,17 +1229,22 @@
                                     : '<div class="empty-note" style="padding:14px;">Noch keine Besichtigung erfasst – Termin, Kontakt, Objekt & Zugang. Technische Daten erfasst du je Raum.</div>'}
                                 </div>
 
+                                ${quattro?`<div class="detail-section kq-exterior">
+                                    <div class="detail-section-head"><h4>Außengerät · LG ${escapeHtml(quattro.model||'')}</h4>
+                                    ${quattro.status==='ready'&&exteriorId?`<button class="btn btn-sm btn-outline" type="button" onclick="openKtmProjectCatalog(${idJS(project.id)},${idJS(exteriorId)})">Material fürs Außengerät</button>`:''}</div>
+                                    <p>${quattro.status==='draft'?'Entwurf: Raumplanung gespeichert. Die Materialliste ist noch nicht übernommen.':'Zuleitung und Konsole sind dem Außengerät zugeordnet.'}</p>
+                                </div>`:''}
                                 <!-- ===== Räume ===== -->
                                 <div class="detail-section">
                                     <div class="detail-section-head">
-                                        <h4>🚪 Räume (${(project.rooms||[]).length})</h4>
+                                        <h4>🚪 Räume (${indoorRooms.length})</h4>
                                         <button class="btn btn-sm btn-primary" onclick="app.openRoomModal(${idJS(project.id)})">${icon('plus')} Raum</button>
                                     </div>
                                     <div class="table-container">
                                         <table>
                                             <thead><tr><th>Raum</th><th>L (m)</th><th>B (m)</th><th>H (m)</th><th>Fläche</th><th>Volumen</th><th>Empf. kW</th><th></th></tr></thead>
                                             <tbody>
-                                                ${(project.rooms||[]).map(r => {
+                                                ${indoorRooms.map(r => {
                                                     const area = ((r.length||0)*(r.width||0)).toFixed(1);
                                                     const volume = (area*(r.height||2.5)).toFixed(1);
                                                     const roomKW = ((area*80)/1000).toFixed(1);
@@ -1237,15 +1256,15 @@
                                                     ].filter(Boolean).join(' · ');
                                                     return `<tr>
                                                         <td><strong>${escapeHtml(r.name||'Unbenannt')}</strong>${techBits ? `<div style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(techBits)}</div>` : ''}</td>
-                                                        <td>${r.length||0}</td><td>${r.width||0}</td><td>${r.height||2.5}</td>
-                                                        <td>${area} m²</td><td>${volume} m³</td><td>${roomKW} kW</td>
+                                                        <td>${r.length||(quattro?'–':0)}</td><td>${r.width||(quattro?'–':0)}</td><td>${r.height||(quattro?'–':2.5)}</td>
+                                                        <td>${quattro&&!Number(area)?'–':area+' m²'}</td><td>${quattro&&!r.height?'–':volume+' m³'}</td><td>${quattro&&!Number(area)?'–':roomKW+' kW'}</td>
                                                         <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="app.openRoomModal(${idJS(project.id)}, ${idJS(r.id)})">${icon('edit')}</button> <button class="btn btn-sm btn-danger" onclick="app.deleteRoom(${idJS(r.id)},${idJS(project.id)})">${icon('trash')}</button></td>
                                                     </tr>`;
                                                 }).join('') || '<tr><td colspan="8" class="empty-note">Keine Räume</td></tr>'}
                                             </tbody>
                                         </table>
                                     </div>
-                                    ${cooling.details.length > 0 ? `
+                                    ${cooling.details.some(d=>d.area>0) ? `
                                     <div style="background:var(--accent-light);border-radius:var(--radius-sm);padding:12px 16px;margin-top:10px;font-size:13.5px;">
                                         <strong>❄ Kälteleistungs-Empfehlung:</strong> <span style="font-size:19px;font-weight:700;color:var(--accent);">${cooling.recommendation} kW</span>
                                         &nbsp;<small style="color:var(--text-muted);">(Gesamtlast ${cooling.totalKW} kW · Faustformel 80 W/m²)</small>
@@ -1343,7 +1362,7 @@
                                                         for (const x of pm) { const k = matOf(x)?.manufacturer || 'Ohne Hersteller'; (g.get(k) || g.set(k, []).get(k)).push(x); }
                                                         groupDefs = [...g.keys()].sort((a, b) => a.localeCompare(b)).map(k => ({ label: '🏭 ' + escapeHtml(k), list: g.get(k) }));
                                                     } else {
-                                                        const roomOrder = [...(project.rooms || []).map(r => String(r.id)), null];
+                                                        const roomOrder = [...orderedRooms.map(r => String(r.id)), null];
                                                         const g = new Map();
                                                         for (const x of pm) {
                                                             const key = x.roomId != null && roomOrder.includes(String(x.roomId)) ? String(x.roomId) : null;
@@ -1352,7 +1371,7 @@
                                                         groupDefs = roomOrder.filter(k => g.has(k)).map(k => {
                                                             const room = (project.rooms || []).find(r => String(r.id) === k);
                                                             return {
-                                                                label: room ? '🏠 ' + escapeHtml(room.name || 'Raum') : '📦 Projekt gesamt',
+                                                                label: room ? (String(exteriorId)===k?'❄ ':'🏠 ') + escapeHtml(room.name || 'Raum') : '📦 Projekt gesamt',
                                                                 roomId: k,
                                                                 list: g.get(k)
                                                             };
@@ -2330,12 +2349,21 @@
                 });
 
                 const st = document.getElementById('stgSyncState');
-                if (st) st.textContent = supabaseAvailable ? (navigator.onLine ? '🟢 aktiv' : '🔴 offline') : '⚪ nicht verbunden';
+                if(st) {
+                    const status=()=>{
+                        if(!st.isConnected) { window.removeEventListener('ktm-sync-status-change',status); return; }
+                        const state=getKtmSyncStatus();
+                        st.textContent=state.text; st.title=state.detail || state.text;
+                    };
+                    window.addEventListener('ktm-sync-status-change',status);
+                    status();
+                    refreshKtmSyncStatus();
+                }
 
                 const logoutBtn = document.getElementById('stgLogoutBtn');
                 if (logoutBtn) logoutBtn.addEventListener('click', () => {
                     showModal('Abmelden?',
-                        '<div style="font-size:13.5px;line-height:1.5;">Möchtest du dich wirklich abmelden? Deine Daten bleiben sicher in der Cloud gespeichert und sind nach dem nächsten Login wieder da.</div>',
+                        '<div style="font-size:13.5px;line-height:1.5;">Möchtest du dich wirklich abmelden? Prüfe den Abgleichstatus und sichere noch nicht übertragene Änderungen zuerst mit einem lokalen Backup.</div>',
                         async () => {
                             if (window.__ktmAuth && window.__ktmAuth.signOut) {
                                 await window.__ktmAuth.signOut();
@@ -2471,24 +2499,24 @@
             lines.push(row(navigator.onLine, 'Internetverbindung', navigator.onLine ? '' : 'Gerät ist offline.'));
             lines.push(row(supabaseAvailable, 'Supabase-SDK geladen', supabaseAvailable ? '' : 'CDN-Script konnte nicht geladen werden (Netzwerk/Adblocker?).'));
 
-            if (!navigator.onLine || !supabaseAvailable) {
-                resultEl.innerHTML = lines.join('');
-                return;
-            }
+            try {
+                const state=await refreshKtmSyncStatus();
+                lines.push(row(state.mode==='synced',state.text,state.detail));
+            } catch { /* Kein Status verfügbar */ }
 
             // 2) Jede Tabelle einzeln testen
-            const tables = ['customers','projects','rooms','images','materials','offers','orders','events','settings'];
-            for (const t of tables) {
+            const tables = SYNC_STORES;
+            if(navigator.onLine && supabaseAvailable) for (const t of tables) {
                 try {
                     const { error } = await sb.from(sbTable(t)).select(t === 'settings' ? 'key' : 'id').limit(1);
                     if (error) {
                         let hint = error.message;
                         if (/does not exist|Could not find the table|schema cache/i.test(error.message)) hint = 'Tabelle fehlt in Supabase → SQL-Skript im Supabase SQL-Editor ausführen.';
                         else if (/bigint|invalid input syntax/i.test(error.message)) hint = 'ID-Typ passt nicht (bigint statt text/uuid) → Migrations-SQL nötig. Original: ' + error.message;
-                        else if (/permission|policy|row-level/i.test(error.message)) hint = 'RLS-Policy blockiert Zugriff → Policy für diese Tabelle anlegen. Original: ' + error.message;
+                        else if (/permission|policy|row-level/i.test(error.message)) hint = 'Cloud-Zugriff blockiert. Die Diagnose ändert keine Berechtigungen.';
                         lines.push(row(false, 'Tabelle "' + t + '"', hint));
                     } else {
-                        lines.push(row(true, 'Tabelle "' + t + '"', ''));
+                        lines.push(row(true, 'Tabelle "' + t + '"', 'Lesetest; keine Bestätigung der Synchronisierung.'));
                     }
                 } catch (e) {
                     lines.push(row(false, 'Tabelle "' + t + '"', e.message || String(e)));
@@ -2506,20 +2534,6 @@
                 lines.push(row(legacy === 0, 'Alt-IDs (nicht UUID)', legacy === 0 ? '' : legacy + ' Datensätze mit alter Nummern-ID – App neu laden, dann werden sie automatisch repariert.'));
             } catch (e) { /* ignorieren */ }
 
-            // 4) Lokale Warteschlangen
-            try {
-                const pending = await getPendingDeletes();
-                lines.push(row(pending.length === 0, 'Offene Lösch-Warteschlange', pending.length === 0 ? '' : pending.length + ' Löschung(en) warten auf Sync.'));
-            } catch (e) { /* ignorieren */ }
-            try {
-                let unsynced = 0;
-                for (const t of tables) {
-                    const rows = await db.getAll(t);
-                    unsynced += rows.filter(r => !r._synced && !(t === 'settings' && typeof r.key === 'string' && r.key.startsWith('_'))).length;
-                }
-                lines.push(row(true, 'Noch nicht gepushte Datensätze', unsynced + ' lokal ausstehend' + (unsynced > 0 ? ' (werden beim nächsten Sync übertragen)' : '')));
-            } catch (e) { /* ignorieren */ }
-
             resultEl.innerHTML = lines.join('');
         }
 
@@ -2527,26 +2541,12 @@
         // ============ BACKUP ========================================
         // ============================================================
         function renderBackup() {
-            contentArea.innerHTML = `
-                <div class="card-grid">
-                    <div class="nav-card" onclick="app.createBackup()">
-                        <div class="card-icon blue">💾</div>
-                        <div><div class="card-title">Backup erstellen</div><div class="card-subtitle">Alle Daten als Datei speichern</div></div>
-                    </div>
-                    <div class="nav-card" onclick="app.restoreBackup()">
-                        <div class="card-icon green">📥</div>
-                        <div><div class="card-title">Backup wiederherstellen</div><div class="card-subtitle">Daten aus Datei laden</div></div>
-                    </div>
-                    <div class="nav-card" onclick="app.exportAllExcel()">
-                        <div class="card-icon purple">📊</div>
-                        <div><div class="card-title">Komplett-Export</div><div class="card-subtitle">Alle Daten als Excel</div></div>
-                    </div>
-                    <div class="nav-card" onclick="app.importAllExcel()">
-                        <div class="card-icon amber">📤</div>
-                        <div><div class="card-title">Komplett-Import</div><div class="card-subtitle">Daten aus Excel importieren</div></div>
-                    </div>
-                </div>
-            `;
+            return renderKtmBackupReview(contentArea,{
+                download:()=>app.createBackup(false),
+                excel:()=>app.exportAllExcel(),
+                sync:getKtmSyncStatus,
+                refreshSync:refreshKtmSyncStatus
+            });
         }
 
         // ============================================================
