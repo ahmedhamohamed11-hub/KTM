@@ -39,7 +39,7 @@ with sync_playwright() as pw:
        await db.addLocalOnly('materials',{id,name,articleNumber,category,unit,size,sellingPrice,bundleLength,manufacturer:category==='Klimageräte'?'LG':'Muster'});
     app.navigate('calc');
  }""",CID)
- page.get_by_role('button',name='Multi-Split · Quattro',exact=True).click()
+ page.get_by_label('Anlagentyp').select_option('multi')
  def f(k):return page.locator('[data-kq='+k+']')
  f('mode').select_option('new')
  f('first').fill('Anna');f('last').fill('Test')
@@ -56,7 +56,7 @@ with sync_playwright() as pw:
  page.locator('#projectDetail').get_by_role('heading',name='Klima – Anna Test').wait_for()
  assert page.evaluate("async()=> (await db.getAll('projectMaterials')).length")==0
  pid=page.evaluate("async()=> (await db.getAll('projects'))[0].id")
- page.get_by_role('button',name='Quattro weiterbearbeiten').click()
+ page.get_by_role('button',name='Berechnung weiterbearbeiten').click()
  assert f('mains').input_value()=='15'
  assert page.locator('[data-kr=length]').nth(2).input_value()=='7'
  price=page.locator('.kq-prices form')

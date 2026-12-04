@@ -84,8 +84,6 @@
     const clean = x => String(x??'').trim();
     const searchKey = x => clean(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ß/g,'ss').replace(/([\d])[,](?=\d)/g,'$1.').replace(/\s*[×x]\s*(?=\d)/g,'x');
     const textCode = x => clean(x).toUpperCase();
-    const climate = m => /klimager.t|innen(?:ger.t|einheit)|au(?:ß|ss)en(?:ger.t|einheit)|multi.?split|single.?split|klimaset/i.test([m.category,m.bauart,m.name].join(' '))
-        || /\b(?:MU[2-5]R\d+|AA(?:09|12|18)SP|CL3000I(?:U)?|CL5000M)\b/i.test([m.name,m.model,m.articleNumber].join(' '));
     const valid = m => (n(m.sellingPrice)||0)>0 && clean(m.name) && !/import[ -]?(notiz|hinweis)/i.test([m.name,m.category].join(' '));
     const fromSupplier = ([sku,name,category,cents,basis,unit,rebate,model], date) => {
         const knownSet=singles.find(r=>r[0]===sku);
@@ -97,7 +95,7 @@
     };
     const isSchiessl = m => m?._dn===true || m?.supplier==='Schiessl' || /^Schiessl DATANORM /i.test(m?.notes||'');
     const priceLabel = x => x == null ? 'nicht hinterlegt' : formatCurrency(x);
-    async function addLines(pid,room,lines,quote) {
+    async function addLines(pid,room,lines,quote,discounts) {
         if (lines.some(l=>l.m.priceBasis===100)) throw Error('Bitte Gebinde und Stückpreis zuerst im Materialstamm prüfen.');
         if (!lines.length || lines.some(l=>!l.p || l.p.s<=0 || !Number.isFinite(l.qty) || l.qty<=0)) throw Error('Bitte Menge und einen gültigen Verkaufspreis prüfen.');
         // All parts of a set are saved together. Sync uses the existing record format.
@@ -130,7 +128,9 @@
                             }
                         }else{
                             const stored=catalogue.result.find(x=>x.id===mid);
-                            if(!stored||!valid(stored)||stored.unit!==m.unit||round(matNetto(stored))!==round(p.list))throw Error('Material hat sich geändert. Bitte den Katalog erneut öffnen.');
+                            const same=catalogue.result.filter(x=>ktmCatalogKey(x)===ktmCatalogKey(m));
+                            if(!stored||!valid(stored)||!clean(stored.unit)||ktmCatalogKey(stored)!==ktmCatalogKey(m)||
+                                ktmCatalogConflicts(same,discounts).size||round(matNetto(stored))!==round(p.list))throw Error('Material hat sich geändert. Bitte den Katalog erneut öffnen.');
                         }
                         pm.add({id:generateUUID(),projectId:pid,materialId:mid,roomId:room||null,quantity:qty,
                             unit:m.unit,price:p.sg,priceIncludesVat:true,_ktmCatalogEkNet:p.e,
@@ -236,7 +236,10 @@
     }
     async function open(projectId=null,roomId=null) {
         const shell=document.createElement('section');shell.className='ktm-market pc';
-        const overlay=projectId!=null?showModal('Aus dem Produktkatalog wählen','<div class="pc-host"></div>',null,null,{wide:true}):null;
+        let added=0, adding=false;
+        const overlay=projectId!=null?showModal('Material zum Projekt','<div class="pc-host"></div>',null,()=>{if(added)app.reloadProject(projectId);},{wide:true}):null;
+        const done=overlay?.querySelector('.cancel-btn');
+        if(done)done.textContent='Zurück zum Projekt';
         if(overlay) overlay.querySelector('.pc-host').append(shell);
         else contentArea.replaceChildren(shell);
         shell.innerHTML='<p>Katalog wird geladen …</p>';
@@ -247,30 +250,40 @@
         const supplier=raw?{...raw,rows:raw.rows.map(row=>fromSupplier(row,raw.date))}:{rows:[],date:null,excluded:null};
         const date=supplier.date?supplier.date.split('-').reverse().join('.'):'nicht geladen';
         if(!shell.isConnected)return;
-        const own=catalog.filter(m=>valid(m)&&!isLaborPos(m));
-        const euro = p => 'Liste netto '+priceLabel(p.list)+' · VK netto '+priceLabel(p.s)+' · VK brutto '+priceLabel(p.sg)+' · EK netto '+priceLabel(p.e)+' · EK brutto '+priceLabel(p.eg);
-        const groups = new Map();
-        for(const m of own) {
-            const key=ktmCatalogKey(m);if(!groups.has(key))groups.set(key,[]);
-            groups.get(key).push(m);
+        const isOwn=m=>clean(m.name)&&!isLaborPos(m)&&!/import[ -]?(notiz|hinweis)/i.test([m.name,m.category].join(' '));
+        let own=catalog.filter(isOwn), groups,okOwn;
+        function rebuild(){
+            groups=new Map();
+            for(const m of own){
+                const id=ktmCatalogKey(m);if(!groups.has(id))groups.set(id,[]);
+                groups.get(id).push(m);
+            }
+            okOwn=[...groups.values()].filter(g=>!ktmCatalogConflicts(g,discounts).size&&valid(g[0])).map(g=>g[0]);
         }
-        const okOwn=own.filter(m=>{const g=groups.get(ktmCatalogKey(m));return g[0]===m&&!ktmCatalogConflicts(g,discounts).size;});
+        rebuild();
+        const euro = p => 'Liste netto '+priceLabel(p.list)+' · VK netto '+priceLabel(p.s)+' · VK brutto '+priceLabel(p.sg)+' · EK netto '+priceLabel(p.e)+' · EK brutto '+priceLabel(p.eg);
+        const isLG=m=>clean(m.manufacturer)?textCode(m.manufacturer)==='LG':/^LG\b/i.test(clean(m.name));
         const isSet = m => /\b(?:set|komplett|kombination)\b/i.test([m.bauart,m.name].join(' '))&&!/innengerät allein|außengerät allein/i.test(m.name);
-        shell.innerHTML = '<div class="km-head"><div><div class="km-eyebrow">Interner Material- und Gerätekatalog</div><h2>Produktkatalog</h2><p>Artikel mit Preis · Single-Split als Set · Multi-Split prüfen</p></div></div>'+
-          (projectId==null?'<div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">Katalogunterlagen</button><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button><button class="btn btn-sm btn-outline" type="button" data-pc="review">Preisprüfung / Materialbedarf</button></div><details class="pc-import"><summary>Schiessl-Datei verwalten · '+escapeHtml(date)+'</summary><p>Datei DNEU5.zip oder DATANORM.001 auswählen. Die Liste bleibt in diesem Browser. Keine Änderung an bestehenden Materialien, Angeboten oder Projekten.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p></details>':'')+
-          '<div class="km-filters pc-controls"><label>Bereich<select data-pc="mode"><option value="materials">Material &amp; Artikel</option><option value="single">Single-Split Sets</option><option value="multi">Multi-Split prüfen</option><option value="components">Klimageräte-Komponenten ansehen</option></select></label>'+
-          '<label>Schiessl-Einkaufsrabatt % <input data-pc="ek" type="number" min="0" max="100" step="any" placeholder="z. B. 10"><button class="btn btn-sm btn-outline" type="button" data-pc="save">Als Standard merken</button></label>'+
-          '<label>Kundenrabatt % (Vorschau)<input data-pc="vk" type="number" min="0" max="100" step="any" value="0"></label>'+
-          (projectId!=null&&roomId==null&&rooms.length?'<label>Raum<select data-pc="room"><option value="">Ganzes Projekt</option></select></label>':'')+'</div>'+
-          '<p class="km-guide">Schiessl-Rabatt ändert nur den EK. 0 % = Listeneinkauf; leer = EK unbekannt. Kundenrabatt gilt nur für die Vorschau. Im Angebot kann er gesetzt werden. Preise je angegebener Einheit, jeweils mit getrennten Netto- und Bruttowerten.</p>'+
-          '<div class="km-filters pc-filters"><label class="km-search">Suche<input type="search" data-km="q" placeholder="Name, Artikelnummer oder Maß"></label>'+
-          '<label>Quelle<select data-pc="source"><option value="">Alle Quellen</option><option value="own">Eigener Materialstamm</option><option value="dn">Schiessl · '+escapeHtml(date)+'</option></select></label>'+
-          '<label>Warengruppe<select data-pc="category"></select></label></div>'+
+        shell.innerHTML = (projectId==null?'<div class="km-head"><h2>Produktkatalog</h2><p>Eigenes Material, Geräte und Lieferantenartikel an einem Ort.</p></div>':'<p class="pc-added" aria-live="polite">Raum wählen, Artikel suchen und hinzufügen. Du kannst mehrere Artikel nacheinander übernehmen.</p>')+
+          '<div class="km-filters pc-filters"><label class="km-search">Suche<input type="search" data-km="q" placeholder="Name, Hersteller, Artikelnummer oder Maß"></label>'+
+          (projectId!=null&&roomId==null&&rooms.length?'<label>Raum<select data-pc="room"><option value="">Ganzes Projekt</option></select></label>':'')+
+          '<label>Hersteller<select data-pc="brand"></select></label><label>Warengruppe<select data-pc="category"></select></label>'+
+          '<label>Quelle<select data-pc="source"><option value="own">Eigener Materialstamm</option><option value="">Alle Quellen</option><option value="dn">Schiessl · '+escapeHtml(date)+'</option></select></label>'+
+          '<label>Preisstatus<select data-pc="state"><option value="priced">Mit Preis</option><option value="missing">Ohne Preis / Preis prüfen</option><option value="">Alle Artikel</option></select></label></div>'+
+          '<details class="pc-import"><summary>Sets und Preisoptionen</summary><div class="km-filters"><label>Ansicht<select data-pc="mode"><option value="materials">Alle Artikel</option><option value="single">Single-Split Sets</option><option value="multi">Multi-Split prüfen</option></select></label>'+
+          '<label>Schiessl-Einkaufsrabatt % <input data-pc="ek" type="number" min="0" max="100" step="any"><button class="btn btn-sm btn-outline" type="button" data-pc="save">Als Standard merken</button></label>'+
+          '<label>Kundenrabatt % (Vorschau)<input data-pc="vk" type="number" min="0" max="100" step="any" value="0"></label></div>'+
+          '<p>EK und VK bleiben getrennt. Leerer Einkaufsrabatt bedeutet unbekannter EK.</p></details>'+
+          (projectId==null?'<details class="pc-import"><summary>Katalogunterlagen · LG, Samsung und weitere</summary><p>Produktunterlagen zeigen Modelle, nicht deine aktuellen Preise. Eigene Seiten bleiben in diesem Browser.</p><div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">LG, Samsung und weitere blättern</button><button class="btn btn-sm btn-outline" type="button" data-pc="ownDocs">Eigene Katalogseiten (z. B. Tecno)</button></div><div class="pc-docpages"></div></details><details class="pc-import"><summary>Material und Lieferantenliste verwalten</summary><div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button><button class="btn btn-sm btn-outline" type="button" data-pc="review">Preisprüfung / Materialbedarf</button></div><p>Schiessl-Datei verwalten · '+escapeHtml(date)+' · DNEU5.zip oder DATANORM.001 bleibt in diesem Browser.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p></details>':'')+
           '<p class="km-results" aria-live="polite"></p><div class="km-items"></div><button type="button" class="btn btn-outline km-more">Weitere Artikel</button><div class="pc-multi" hidden></div>';
         const f=k=>shell.querySelector('[data-pc='+k+']'), q=shell.querySelector('[data-km=q]');
         f('ek').value=saved??'';
         for(const r of rooms) f('room')?.add(new Option(r.name||'Raum',String(r.id)));
-        f('documents')?.addEventListener('click',()=>app.navigate('katalog'));
+        f('documents')?.addEventListener('click',()=>{
+            const box=shell.querySelector('.pc-docpages');
+            box.innerHTML='<iframe src="katalog.html?v=44d" class="katalog-frame" title="Herstellerkatalog LG, Samsung und weitere" loading="lazy"></iframe>';
+        });
+        f('ownDocs')?.addEventListener('click',()=>app.renderKatalogUpload(null,shell.querySelector('.pc-docpages')).catch(e=>showToast(e.message,'error')));
         f('manage')?.addEventListener('click',()=>app.navigate('materials'));
         f('review')?.addEventListener('click',()=>root.openKtmPriceReview());
         f('import')?.addEventListener('change',async e=>{
@@ -291,31 +304,45 @@
         const category=m=>clean(m.category)||'Ohne Warengruppe';
         const cn=new Intl.Collator('de',{numeric:true});
         const items=shell.querySelector('.km-items'), more=shell.querySelector('.km-more'), result=shell.querySelector('.km-results'), multi=shell.querySelector('.pc-multi');
-        const listed=new Set(supplier.rows.map(m=>m.articleNumber));
-        const primary=[...okOwn.filter(m=>!(m.supplier==='Schiessl'&&listed.has(textCode(m.articleNumber)))),...supplier.rows];
-        const toRow=m=>({name:m.name,cat:category(m),m,hay:searchKey([m.name,m.articleNumber,m.model,m.manufacturer,m.size].join(' '))});
-        const hiddenCount=catalog.filter(m=>!isLaborPos(m)&&!valid(m)).length;
-        const materialRows=primary.filter(m=>!climate(m)).map(toRow);
-        const componentRows=primary.filter(m=>climate(m)).map(toRow);
-        const sets=singles.map(([id,name,parts,kw,doc])=>{
-            const ownMatches=okOwn.filter(o=>textCode(o.articleNumber)===id&&isSet(o));
-            const exactPrice=supplier.rows.find(x=>x.articleNumber===id)||(ownMatches.length===1?ownMatches[0]:null);
-            const ids=parts.split(' + ');
-            const pair=!exactPrice&&name.startsWith('LG') ? ids.map(i=>{
-                const found=okOwn.filter(o=>[o.articleNumber,o.model].some(x=>textCode(x)===i));return found.length===1?found[0]:null;
-            }) : null;
-            return {name,parts,kw,doc,m:exactPrice,pair:pair?.every(Boolean)?pair:null,cat:name.split(' ')[0],hay:searchKey([name,parts,id].join(' '))};
-        });
+        const toRow=(m,state='priced')=>({name:m.name,cat:category(m),m,state,brand:clean(m.manufacturer),
+            hay:searchKey([m.name,m.articleNumber,m.model,m.manufacturer,m.size,m.category,m.bauart,m.series].join(' '))});
+        let rows,sets;
+        function buildRows(){
+            rows=[
+                ...[...groups.values()].flatMap(g=>{
+                    const conflict=ktmCatalogConflicts(g,discounts).size>0;
+                    return conflict?g.map(m=>toRow(m,'conflict')):[toRow(g[0],valid(g[0])?'priced':'missing')];
+                }),
+                ...supplier.rows.map(m=>toRow(m))
+            ];
+            sets=singles.map(([id,name,parts,kw,doc])=>{
+                const ownMatches=okOwn.filter(o=>textCode(o.articleNumber)===id&&isSet(o));
+                const m=ownMatches.length===1?ownMatches[0]:supplier.rows.find(x=>x.articleNumber===id);
+                const pair=!m&&name.startsWith('LG')?parts.split(' + ').map(i=>{
+                    const found=okOwn.filter(o=>isLG(o)&&[o.articleNumber,o.model].some(x=>textCode(x)===i));return found.length===1?found[0]:null;
+                }):null;
+                const knownPair=pair?.every(Boolean)?pair:null;
+                return {name,parts,kw,doc,m,pair:knownPair,state:m||knownPair?'priced':'missing',brand:name.split(' ')[0],
+                    cat:'Klimageräte',hay:searchKey([name,parts,id].join(' '))};
+            });
+        }
+        buildRows();
         let shown=36,active=[],redrawMulti=null;
         const pickModel=id=>{
-            const ownMatches=okOwn.filter(o=>[o.articleNumber,o.model].some(x=>textCode(x)===id));
+            const ownMatches=okOwn.filter(o=>isLG(o)&&[o.articleNumber,o.model].some(x=>textCode(x)===id));
             return ownMatches.length===1?ownMatches[0]:null;
         };
         const saveToProject=projectId==null?null:async(lines,description)=>{
             const target=roomId??(f('room')?.value?parseId(f('room').value):null);
-            await addLines(projectId,target,lines,description);
-            showToast('Zum Projekt hinzugefügt.','success');
-            overlay.remove();app.reloadProject(projectId);
+            if(adding)throw Error('Die vorherige Auswahl wird noch gespeichert.');
+            adding=true;if(done)done.disabled=true;
+            try{
+                await addLines(projectId,target,lines,description,discounts);
+                added+=lines.length;
+                if(!overlay.isConnected){app.reloadProject(projectId);return;}
+                shell.querySelector('.pc-added').textContent=added+' Position'+(added===1?'':'en')+' hinzugefügt. Wähle weitere Artikel oder geh zurück zum Projekt.';
+                showToast('Zum Projekt hinzugefügt.','success');
+            }finally{adding=false;if(done)done.disabled=false;}
         };
         function apply(m,preview=true) {
             const defaultEk=isSchiessl(m)?pct(f('ek').value):null;
@@ -331,43 +358,63 @@
             return p;
         }
         const source = r=>r.m? r.m._dn?'dn':'own':r.pair?'own':'';
-        const catalogForMode=()=>f('mode').value==='single'?sets:f('mode').value==='components'?componentRows:materialRows;
+        const catalogForMode=()=>f('mode').value==='single'?sets:rows;
+        const sourceRows=()=>catalogForMode().filter(x=>!f('source').value||source(x)===f('source').value||!source(x)&&f('mode').value==='single');
         function filters(){
-            const opts=[...new Set(catalogForMode().filter(x=>!f('source').value||source(x)===f('source').value).map(x=>x.cat))].sort(cn.compare);
-            const keep=f('category').value;
-            f('category').replaceChildren(new Option('Alle Gruppen',''),...opts.map(c=>new Option(c,c)));
-            if(opts.includes(keep))f('category').value=keep;
+            for(const [id,title,prop] of [['category','Alle Gruppen','cat'],['brand','Alle Hersteller','brand']]){
+                const opts=[...new Set(sourceRows().map(x=>x[prop]).filter(Boolean))].sort(cn.compare);
+                const keep=f(id).value;
+                f(id).replaceChildren(new Option(title,''),...opts.map(c=>new Option(c,c)));
+                if(opts.includes(keep))f(id).value=keep;
+            }
         }
         function draw() {
             const isMulti=f('mode').value==='multi';
             multi.hidden=!isMulti;items.hidden=isMulti;result.hidden=isMulti;shell.querySelector('.pc-filters').hidden=isMulti;
             if(isMulti){more.hidden=true;if(!redrawMulti)redrawMulti=multiUI(multi,pickModel,apply,saveToProject,rooms);else redrawMulti();return;}
             const terms=searchKey(q.value).split(/\s+/).filter(Boolean);
-            const matches=catalogForMode().filter(x=>(!f('category').value||x.cat===f('category').value)&&(!f('source').value||source(x)===f('source').value)&&terms.every(t=>x.hay.includes(t)));
+            const base=sourceRows().filter(x=>(!f('category').value||x.cat===f('category').value)&&(!f('brand').value||x.brand===f('brand').value)&&terms.every(t=>x.hay.includes(t)));
+            const matches=base.filter(x=>!f('state').value||(f('state').value==='priced'?x.state==='priced':x.state!=='priced'));
             active=matches.slice(0,shown);
-            result.textContent=active.length+' von '+matches.length+' Treffern'+(supplier.excluded==null?' · Schiessl-Liste im Menü Produktkatalog laden':' · '+Number(supplier.excluded).toLocaleString('de-AT')+' Schiessl-Nullpreise ausgeblendet')+(hiddenCount?' · '+hiddenCount+' eigene Einträge ohne gültigen Preis/Artikelname':'');
+            const checks=base.filter(x=>x.state!=='priced').length;
+            result.textContent=active.length+' von '+matches.length+' Treffern'+(checks&&f('state').value==='priced'?' · '+checks+' ohne Preis / Preis prüfen':'');
             more.hidden=matches.length<=shown;
             items.innerHTML=active.map((r,i)=>{
-                const m=r.m, pp=(m?[m]:r.pair||[]).map(x=>apply(x));
+                const m=r.m, pp=r.state==='priced'?(m?[m]:r.pair||[]).map(x=>apply(x)):[];
                 const p=pp.length&&pp.every(Boolean)?Object.fromEntries(['list','s','sg','e','eg'].map(k=>[k,pp.every(x=>x[k]!=null)?round(pp.reduce((v,x)=>v+x[k],0)):null])):null;
                 const linked=m?.priceBasis===100?'Preis je 100 Stück · Gebinde vor Übernahme prüfen':m?.unit||'Set';
                 const notes=[m?.articleNumber,m?.model,r.parts,m?.bundleLength?'1 Stange = '+m.bundleLength+' m':'',linked].filter(Boolean).join(' · ');
-                return '<article class="km-card"><div class="km-card-head"><span class="km-category">'+escapeHtml(r.cat)+'</span></div><h3>'+escapeHtml(r.name)+'</h3><p class="km-meta">'+escapeHtml(notes)+'</p>'+
-                    '<p>'+escapeHtml(p?euro(p):(pp.length?'Rabatt eingeben (0 bis 100 %).':'Kombination laut Hersteller. Kein bestätigter Setpreis oder beide Einzelpreise fehlen.'))+'</p>'+
+                return '<article class="km-card"><div class="km-card-head"><span class="km-category">'+escapeHtml([r.cat,r.brand].filter(Boolean).join(' · '))+'</span></div><h3>'+escapeHtml(r.name)+'</h3><p class="km-meta">'+escapeHtml(notes)+'</p>'+
+                    '<p>'+escapeHtml(p?euro(p):r.state==='conflict'?'Preiswiderspruch. Vor Übernahme klären.':r.state==='missing'?'Kein bestätigter Preis hinterlegt.':'Preis prüfen.')+'</p>'+
                     (m?.supplier||r.doc?'<p>'+escapeHtml(m?.supplier||'')+(m?.rebate?' · Rabattgruppe '+escapeHtml(m.rebate):'')+(r.doc?' · <a rel="noopener noreferrer" target="_blank" href="'+r.doc+'">Herstellerdaten</a>':'')+'</p>':'')+
-                    (projectId!=null&&p&&m?.priceBasis!==100&&f('mode').value!=='components'?'<div class="pc-add"><label>Menge <input type="number" min="0.01" value="1" step="any" data-pc-qty></label><button type="button" class="btn btn-primary" data-pc-add="'+i+'">Übernehmen</button></div>':'')+'</article>';
-            }).join('')||'<p class="km-empty">Keine passenden Artikel mit Preis.</p>';
+                    (projectId!=null&&p&&m?.priceBasis!==100&&(!m||clean(m.unit))?'<div class="pc-add"><label>Menge <input type="number" min="0.01" value="1" step="any" data-pc-qty></label><button type="button" class="btn btn-primary" data-pc-add="'+i+'">Hinzufügen</button></div>':'')+(r.state!=='priced'&&m&&!m._dn?'<button type="button" class="btn btn-outline" data-pc-price="'+i+'">Preis bearbeiten</button>':'')+'</article>';
+            }).join('')||'<p class="km-empty">Keine passenden Artikel. Suche oder Filter ändern. Artikel ohne Preis findest du unter „Preisstatus“.</p>';
         }
         items.addEventListener('click',async e=>{
-            const b=e.target.closest('[data-pc-add]');if(!b||b.disabled)return;
+            const edit=e.target.closest('[data-pc-price]');
+            if(edit){
+                const m=active[Number(edit.dataset.pcPrice)]?.m;
+                if(m)app.openMaterialModal(m.id,{focusField:'matSellingPrice',skipNavigate:true,onSaved:async()=>{
+                    own=(await db.getAll('materials')).filter(isOwn);
+                    if(!shell.isConnected)return;
+                    rebuild();buildRows();filters();draw();
+                }});
+                return;
+            }
+            const b=e.target.closest('[data-pc-add]');if(!b||b.disabled||adding)return;
             b.disabled=true;
             const r=active[Number(b.dataset.pcAdd)];
             const qty=n(b.closest('article').querySelector('[data-pc-qty]').value);
             const entries=(r.m?[r.m]:r.pair||[]).map(m=>({m,p:apply(m,false),qty}));
             try{
                 if((r.parts||r.m?._dn)&&!Number.isInteger(qty))throw Error('Bitte eine ganze Anzahl an Sets, Stück oder Paketen eingeben.');
-                await saveToProject(entries,r.parts?'Set: '+r.parts:'');
+                await saveToProject(entries,r.parts?'Set: '+r.parts:'');b.textContent='Hinzugefügt ✓';
             }catch(err){showToast(err.message||'Konnte nicht gespeichert werden.','error');b.disabled=false;}
+        });
+        items.addEventListener('input',e=>{
+            if(!e.target.matches('[data-pc-qty]'))return;
+            const b=e.target.closest('article').querySelector('[data-pc-add]');
+            if(b?.textContent==='Hinzugefügt ✓'){b.disabled=false;b.textContent='Hinzufügen';}
         });
         f('save').addEventListener('click',async ()=>{
             const v=f('ek').value;
@@ -375,7 +422,7 @@
             await ktmPrivatePrices.set('rebate',v||null);showToast(v===''?'Einkaufsrabatt zurückgesetzt.':'Schiessl-Standard gespeichert.','success');
         });
         for(const k of ['mode','source']) f(k).addEventListener('change',()=>{shown=36;filters();draw();});
-        for(const k of ['category','ek','vk'])f(k).addEventListener('input',()=>{shown=36;draw();});
+        for(const k of ['category','brand','state','ek','vk'])f(k).addEventListener('input',()=>{shown=36;draw();});
         q.addEventListener('input',()=>{shown=36;draw();});
         more.addEventListener('click',()=>{shown+=36;draw();});
         filters();draw();

@@ -5375,9 +5375,12 @@
 
             // Alte Upload-Katalog-Funktionen (eigene Seitenbilder) bleiben verfügbar,
             // werden aktuell aber nicht über das Menü aufgerufen.
-            async renderKatalogUpload(openBrand) {
-                const area = document.getElementById('contentArea');
-                const pages = (await db.getAll('catalogPages')) || [];
+            async renderKatalogUpload(openBrand, target=null) {
+                const area = target || document.getElementById('contentArea');
+                const all = (await db.getAll('catalogPages')) || [];
+                if(!area?.isConnected)return;
+                const pages=all.filter(p=>p.kind!=='pdf');
+                const pdfs=all.filter(p=>p.kind==='pdf'&&/^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/.test(p.pdf||''));
                 // nach Marke gruppieren, innerhalb nach Reihenfolge/Seitennummer
                 const brands = {};
                 pages.forEach(p => { const b = p.brand || 'Ohne Marke'; (brands[b] = brands[b] || []).push(p); });
@@ -5386,17 +5389,18 @@
 
                 area.innerHTML = `
                     <div class="toolbar" style="gap:8px;flex-wrap:wrap;">
-                        <button class="btn btn-primary" onclick="app.katalogUpload()">${icon('plus')} Seiten hochladen</button>
+                        <button class="btn btn-primary" onclick="app.katalogUpload()">${icon('plus')} PDF oder Seiten hinzufügen</button>
                         ${pages.length ? `<button class="btn btn-outline" onclick="app.katalogExportPdf()">${icon('pdf')} Als PDF</button>` : ''}
                         <span style="flex:1;"></span>
                         <span style="font-size:13px;color:var(--text-muted);align-self:center;">${pages.length} Seite${pages.length !== 1 ? 'n' : ''}</span>
                     </div>
-                    <input type="file" id="katalogFile" accept="image/*" multiple style="display:none;">
+                    <input type="file" id="katalogFile" accept="image/*,.pdf,application/pdf" multiple style="display:none;">
+                    ${pdfs.length?'<ul>'+pdfs.map(p=>'<li><strong>'+escapeHtml(p.brand)+'</strong> · <a download="'+escapeHtml(p.name)+'" href="'+p.pdf+'">'+escapeHtml(p.name)+'</a></li>').join('')+'</ul>':''}
                     ${pages.length === 0 ? `
                         <div class="empty-note" style="padding:40px 20px;text-align:center;">
                             <div style="font-size:40px;margin-bottom:10px;">📖</div>
                             <div style="font-weight:600;margin-bottom:6px;">Noch keine Katalogseiten</div>
-                            <div style="font-size:13px;color:var(--text-muted);max-width:340px;margin:0 auto;">Lade Fotos oder Scans deiner Katalogseiten hoch. Tipp: Mit einer Scanner-App (z. B. in Google Drive) werden die Seiten gerade und der Hintergrund weiß.</div>
+                            <div style="font-size:13px;color:var(--text-muted);max-width:340px;margin:0 auto;">Füge Katalog-PDFs, Fotos oder Scans hinzu. Tipp: Mit einer Scanner-App (z. B. in Google Drive) werden die Seiten gerade und der Hintergrund weiß.</div>
                         </div>` : `
                         <div class="katalog-brands">
                             ${brandNames.map(b => `
@@ -5413,7 +5417,7 @@
                         </div>`}
                 `;
                 const fileInput = document.getElementById('katalogFile');
-                if (fileInput) fileInput.addEventListener('change', (e) => this._katalogHandleFiles(e));
+                if (fileInput) fileInput.addEventListener('change', (e) => this._katalogHandleFiles(e,target));
                 // Falls direkt eine Marke geöffnet werden soll
                 if (openBrand && brands[openBrand] && brands[openBrand][0]) this.katalogOpen(brands[openBrand][0].id);
             },
@@ -5423,7 +5427,7 @@
                 if (inp) inp.click();
             },
 
-            async _katalogHandleFiles(e) {
+            async _katalogHandleFiles(e,target=null) {
                 const files = Array.from(e.target.files || []);
                 if (!files.length) return;
                 // Marke abfragen (einmal für alle hochgeladenen Seiten)
@@ -5432,22 +5436,37 @@
                 showToast(`${files.length} Seite(n) werden verarbeitet…`, 'info');
                 const existing = (await db.getAll('catalogPages')) || [];
                 let maxOrder = existing.filter(p => p.brand === brand).reduce((m, p) => Math.max(m, p.order || 0), 0);
+                let saved=0;
                 for (const file of files) {
                     try {
+                        if(/\.pdf$/i.test(file.name)||file.type==='application/pdf'){
+                            if(file.size>20*1024*1024){showToast('PDF größer als 20 MB: Bitte aufteilen.','error');continue;}
+                            if(await file.slice(0,5).text()!=='%PDF-')throw Error('Kein gültiger PDF-Dateikopf.');
+                            const payload=await new Promise((resolve,reject)=>{
+                                const reader=new FileReader();
+                                reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+                                reader.onerror=reject;
+                                reader.readAsDataURL(file);
+                            });
+                            await db.addLocalOnly('catalogPages',{id:generateUUID(),brand,kind:'pdf',name:file.name,pdf:'data:application/pdf;base64,'+payload,createdAt:Date.now()});
+                            saved++;
+                            continue;
+                        }
                         // hohe Qualität, damit man zoomen kann (max 1600px, 82%)
                         const img = await compressImage(file, 1600, 0.82);
                         maxOrder += 1;
                         await db.add('catalogPages', { brand, image: img, order: maxOrder, createdAt: Date.now() });
+                        saved++;
                     } catch (err) { showToast('Eine Seite konnte nicht verarbeitet werden.', 'error'); }
                 }
                 e.target.value = '';
-                showToast('Katalogseiten hinzugefügt.', 'success');
-                this.renderKatalog();
+                if(saved)showToast('Katalogunterlagen hinzugefügt.', 'success');
+                if(!target||target.isConnected)await this.renderKatalogUpload(null,target);
             },
 
             _katalogAskBrand() {
                 return new Promise((resolve) => {
-                    const brands = ['Samsung', 'LG', 'Daikin', 'Hisense', 'Mitsubishi', 'Panasonic', 'Toshiba', 'Sonstige'];
+                    const brands = ['Samsung', 'LG', 'Tecno', 'Daikin', 'Hisense', 'Mitsubishi', 'Panasonic', 'Toshiba', 'Sonstige'];
                     const overlay = document.createElement('div');
                     overlay.className = 'modal-overlay';
                     overlay.innerHTML = `
@@ -5476,7 +5495,7 @@
             },
 
             async katalogOpen(pageId) {
-                const pages = (await db.getAll('catalogPages')) || [];
+                const pages = ((await db.getAll('catalogPages')) || []).filter(p=>p.kind!=='pdf');
                 const page = pages.find(p => String(p.id) === String(pageId));
                 if (!page) return;
                 // Blätter-Reihenfolge: alle Seiten derselben Marke
@@ -5532,7 +5551,7 @@
 
             async katalogExportPdf() {
                 if (typeof window.jspdf === 'undefined') { showToast('PDF-Bibliothek nicht geladen.', 'error'); return; }
-                const pages = (await db.getAll('catalogPages')) || [];
+                const pages = ((await db.getAll('catalogPages')) || []).filter(p=>p.kind!=='pdf');
                 if (!pages.length) { showToast('Keine Seiten vorhanden.', 'info'); return; }
                 pages.sort((a, b) => (a.brand || '').localeCompare(b.brand || '') || (a.order || 0) - (b.order || 0));
                 showToast('PDF wird erstellt…', 'info');

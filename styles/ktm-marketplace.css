@@ -85,3 +85,6 @@
 .kq-price{border:1px solid var(--border);border-radius:.5rem;padding:.7rem;margin:.5rem 0}
 .kq-price .kq-materials{margin:.5rem 0}
 .kq-duct ul{padding-inline-start:1.25rem}
+
+.pc .pc-docpages:empty{display:none}
+.pc .pc-docpages .katalog-frame{width:100%;height:min(75vh,760px);border:0}

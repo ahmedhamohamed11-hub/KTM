@@ -39,8 +39,9 @@ with sync_playwright() as pw:
       }
       app.navigate('projects',pid);
     }""", PID)
-    page.locator('#projectDetail').get_by_role('button', name='Produktkatalog', exact=True).click()
+    page.locator('#projectDetail').get_by_role('button', name='Material hinzufügen', exact=True).click()
     panel = page.locator('.pc-host .pc')
+    panel.get_by_text('Sets und Preisoptionen',exact=True).click()
     panel.locator('[data-pc=mode]').select_option('multi')
     results = panel.locator('[data-pc-recommendations]')
     results.get_by_text('7 + 7 + 7 + 9', exact=False).first.wait_for()

@@ -236,8 +236,8 @@
     if(project?.customerId)s.customerId=String(project.customerId);
     if(!s.customerId&&customers.length===0)s.mode='new';
     const E=escapeHtml;
-    host.innerHTML='<div class="page-head"><div><h2>Schnellberechnung · Quattro</h2><p>Vier Räume. Ein eigener Materialbereich fürs Außengerät.</p></div><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="back">Single-Split</button>'+(project?'<button type="button" class="btn btn-outline" data-kq="newProject">Neues Quattro-Projekt</button>':'')+'</div></div>'+
-      '<section class="panel"><h3>1. Kunde und Projekt</h3><div class="form-row"><div class="form-group"><label>Kunde</label><select data-kq="mode"><option value="existing">Bestehender Kunde</option><option value="new">Neuer Kunde</option></select></div><div class="form-group" data-kq-section="existing"><label>Bestehenden Kunden wählen</label><select data-kq="customerId"></select></div></div>'+
+    host.innerHTML='<div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Automatische Materialplanung derzeit für die geprüfte LG-Kombination mit vier Räumen. Für andere Anlagen Material direkt im Projekt wählen.</p></div><div class="ktm-std-actions">'+(project?'<button type="button" class="btn btn-outline" data-kq="newProject">Neues Quattro-Projekt</button>':'')+'</div></div>'+
+      '<section class="panel"><label>Anlagentyp<select data-kq="system"><option value="single">Single-Split</option><option value="multi" selected>Multi-Split</option></select></label><h3>1. Kunde und Projekt</h3><div class="form-row"><div class="form-group"><label>Kunde</label><select data-kq="mode"><option value="existing">Bestehender Kunde</option><option value="new">Neuer Kunde</option></select></div><div class="form-group" data-kq-section="existing"><label>Bestehenden Kunden wählen</label><select data-kq="customerId"></select></div></div>'+
       '<div class="form-row" data-kq-section="new"><div class="form-group"><label>Vorname</label><input data-kq="first" autocomplete="given-name" maxlength="80"></div><div class="form-group"><label>Nachname</label><input data-kq="last" autocomplete="family-name" maxlength="80"></div></div>'+
       '<div class="form-group"><label>Projektname (optional)</label><input data-kq="title" maxlength="160" placeholder="Klima – Kundenname"></div></section>'+
       '<section class="panel"><h3>2. Vier Räume und Leitungswege</h3><p>Die Vorschläge sind frei änderbar. Die Streckenlänge wird für beide Kupferrohre und als Vorschlag für Kabel, Schlauch und Kanal verwendet. Andere Wege kannst du je Raum anpassen.</p><div class="kq-rooms"></div></section>'+
@@ -255,7 +255,7 @@
     if(project){f('title').value=project.title||'';f('title').readOnly=true;}
     if(project?.customerId){f('mode').disabled=true;select.disabled=true;}
     f('newProject')?.addEventListener('click',()=>app.navigate('quattro'));
-    f('back').addEventListener('click',()=>app.navigate('calc',currentId));
+    f('system').addEventListener('change',e=>{if(e.target.value==='single')app.navigate('calc',currentId);});
     const zone=host.querySelector('.kq-rooms');
     const names=[...suggested,'Büro','Gästezimmer','Kinderzimmer 3','Zimmer 1','Zimmer 2','Zimmer 3','Zimmer 4'];
     zone.insertAdjacentHTML('beforeend','<datalist id="kqRoomNames">'+names.map(n=>'<option>'+E(n)+'</option>').join('')+'</datalist>');
@@ -401,7 +401,7 @@
       ).join('')+'</ul></details>').join('');
       f('commit').disabled=busy||pending||committed||!current.ready||!s.confirmed;
       f('draft').disabled=busy||pending||committed||!current.namesValid;
-      if(committed)for(const el of host.querySelectorAll('input,select'))el.disabled=true;
+      if(committed)for(const el of host.querySelectorAll('input,select:not([data-kq=system])'))el.disabled=true;
     }
     function change(){s.confirmed=false;f('confirm').checked=false;draw();}
     for(const k of ['mode','customerId','first','last','title','mains','mount'])f(k).addEventListener('input',()=>{s[k]=f(k).value;change();});

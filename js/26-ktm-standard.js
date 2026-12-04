@@ -186,8 +186,9 @@
         const calc=ready?recomputeOffer({positions:pos,vatEnabled:true,vatRate:0.20}):null;
         const opt=(value,label,current)=>`<option value="${E(String(value))}" ${comp(value,current)?'selected':''}>${E(String(label))}</option>`;
         target.innerHTML=`<section class="ktm-standard">
-          <div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Marke, Meter und Leistung wählen. Das passende Katalog-Set kommt danach.</p></div><div class="ktm-std-actions"><button type="button" class="btn btn-primary" id="ktmQuattroCalc">Multi-Split · Quattro</button><button type="button" class="btn btn-outline" id="ktmLegacyCalc">Kühllast (Überschlag)</button></div></div>
+          <div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Marke, Meter und Leistung wählen. Das passende Katalog-Set kommt danach.</p></div><div class="ktm-std-actions"><button type="button" class="btn btn-outline" id="ktmLegacyCalc">Kühllast (Überschlag)</button></div></div>
           <div class="ktm-std-inputs panel">
+            <label>Anlagentyp<select id="ktmSystemType"><option value="single">Single-Split</option><option value="multi">Multi-Split</option></select></label>
             <div><label>Projekt / Kunde<select id="ktmStdProject">${opt('','Projekt wählen …',S.project)}${projects.map(p=>{const c=customers.find(x=>comp(x.id,p.customerId));return opt(p.id,(p.title||'Projekt')+(c?' · '+customerDisplayName(c):''),S.project);}).join('')}</select></label><button type="button" class="btn btn-sm btn-outline" id="ktmStdNewProject">Neues Projekt für Kunden</button></div>
             ${projectRooms.length?`<label>Raum<select id="ktmStdRoom">${opt('','Ganzes Projekt',S.room)}${projectRooms.map(r=>opt(r.id,r.name||'Raum',S.room)).join('')}</select></label>`:''}
             <label>1. Marke<select id="ktmStdBrand">${opt('','Marke wählen …',S.brand)}${brands.map(b=>opt(b,b,S.brand)).join('')}</select></label>
@@ -220,7 +221,7 @@
         };
         q('ktmStdNewProject').onclick=()=>newCustomerProject(customers,id=>{S.project=String(id);S.room='';S.confirmed=false;redraw();});
         q('ktmLegacyCalc').onclick=()=>renderCalc();
-        q('ktmQuattroCalc').onclick=()=>app.navigate('quattro',S.project?parseId(S.project):null);
+        q('ktmSystemType').onchange=e=>{if(e.target.value==='multi')app.navigate('quattro',S.project?parseId(S.project):null);};
         const bind=(id,field,action)=>{const el=q(id);if(el)el.onchange=()=>{S[field]=el.value;S.confirmed=false;action?.();redraw();};};
         bind('ktmStdBrand','brand',()=>{S.capacity='';S.model='';});bind('ktmStdKW','capacity',()=>S.model='');
         bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';});bind('ktmStdRoom','room');bind('ktmStdDiscount','discount');bind('ktmStdSet','model');

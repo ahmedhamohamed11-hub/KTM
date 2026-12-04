@@ -1178,8 +1178,8 @@
                                         <select class="filter-select" onchange="app.setProjectStatus(${idJS(project.id)}, this.value)">
                                             ${statusOptions(project.status).map(s => `<option value="${s}" ${project.status === s ? 'selected' : ''}>${s}</option>`).join('')}
                                         </select>
-                                        <button type="button" class="btn btn-sm btn-primary" onclick="openKtmProjectCatalog(${idJS(project.id)})">Produktkatalog</button>
-                                        ${quattro?`<button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('quattro', ${idJS(project.id)})">${quattro.status==='draft'?'Quattro weiterbearbeiten':'Quattro ansehen'}</button>`:`<button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('calc', ${idJS(project.id)})">Klima kalkulieren</button>`}
+                                        <button type="button" class="btn btn-sm btn-primary" onclick="openKtmProjectCatalog(${idJS(project.id)})">Material hinzufügen</button>
+                                        ${quattro?`<button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('quattro', ${idJS(project.id)})">${quattro.status==='draft'?'Berechnung weiterbearbeiten':'Berechnung ansehen'}</button>`:`<button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('calc', ${idJS(project.id)})">Klima kalkulieren</button>`}
                                         <button class="btn btn-sm btn-outline" onclick="app.openProjectModal(${idJS(project.id)})">${icon('edit')} Bearbeiten</button>
                                         <button class="btn btn-sm btn-primary" onclick="app.createOffer(${idJS(project.id)})">${icon('file')} Angebot</button>
                                         <button class="btn btn-sm btn-outline" onclick="app.openOrderModal(null, ${idJS(project.id)})">${icon('cart')} Bestellung</button>
@@ -1287,7 +1287,6 @@
                                     <div class="detail-section-head">
                                         <h4>📦 Material aller Räume (${pm.length})</h4>
                                         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                            <button class="btn btn-sm btn-primary" onclick="openKtmProjectCatalog(${idJS(project.id)})">${icon('plus')} Aus Katalog</button>
                                             <button type="button" class="btn btn-sm btn-outline" onclick="app.openProjectMaterialModal(null,${idJS(project.id)})">Sonderposition</button>
                                             ${pm.length > 0 ? `<button class="btn btn-sm btn-outline" onclick="app.openMaterialSend(${idJS(project.id)})" title="Materialliste auswählen und an Händler oder Kunde senden">📤 Liste senden</button>` : ''}
                                             ${pm.length > 0 ? `<select class="filter-select" style="padding:6px 8px;" onchange="app.pmSetGroup(this.value)" title="Gruppieren nach">
@@ -1657,8 +1656,12 @@
                 if (F.level === undefined) Object.assign(F, { level: 'cats', cat: '', hersteller: '', splitType: '', leistung: '', serie: '', fav: false, stockF: '' });
                 const q = (F.q || '').toLowerCase().trim();
 
-                // --------- Basis-Filter (Favoriten / Bestand) ---------
+                F.priceState ??= 'priced';
+                const hasPrice=m=>Number(m.sellingPrice)>0&&Number.isFinite(Number(m.sellingPrice));
+                const missingPrices=materials.filter(m=>!hasPrice(m)).length;
+                // Unpriced records stay in the database, outside the daily material list.
                 let pool = materials.filter(m => {
+                    if(F.priceState==='priced'&&!hasPrice(m)||F.priceState==='missing'&&hasPrice(m))return false;
                     if (F.fav && m.favorite !== true) return false;
                     if (F.stockF === 'lager' && !(Number(m.stock) > 0)) return false;
                     if (F.stockF === 'min' && !(m.minStock > 0 && (Number(m.stock) || 0) < Number(m.minStock))) return false;
@@ -1689,7 +1692,7 @@
                     return true;
                 });
 
-                const level = searching ? 'produkte' : F.level;
+                const level = searching || F.priceState==='missing' ? 'produkte' : F.level;
 
                 // --------- Breadcrumb (F.cat kann "Ordner/Unterordner" sein) ---------
                 const catSegs = F.cat ? F.cat.split('/') : [];
@@ -1846,7 +1849,7 @@
                                 <div class="mat-card-sub">${[m.manufacturer, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
                                 ${m.articleNumber ? `<div class="mat-card-art">Art. ${escapeHtml(m.articleNumber)}</div>` : ''}
                                 <div class="mat-card-foot">
-                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${formatCurrency(matBrutto(m))}<small> inkl. 20 % ✎</small>${perM}</div>
+                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${hasPrice(m)?formatCurrency(matBrutto(m))+'<small> inkl. 20 % ✎</small>':'Preis fehlt ✎'}${perM}</div>
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
@@ -1890,7 +1893,7 @@
                                 <div class="mat-card-sub">${[m.manufacturer, m.series, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
                                 ${m.articleNumber ? `<div class="mat-card-art">Art. ${escapeHtml(m.articleNumber)}</div>` : ''}
                                 <div class="mat-card-foot">
-                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${formatCurrency(matBrutto(m))}<small> inkl. 20 % ✎</small>${perM}</div>
+                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${hasPrice(m)?formatCurrency(matBrutto(m))+'<small> inkl. 20 % ✎</small>':'Preis fehlt ✎'}${perM}</div>
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
@@ -1925,6 +1928,11 @@
                             <span class="search-icon">${icon('search')}</span>
                             <input type="text" id="matSearch" placeholder="Modell, Hersteller, Serie, Art.-Nr., Leistung..." value="${escapeHtml(F.q || '')}">
                         </div>
+                        <select class="filter-select" id="matPriceF" aria-label="Preisstatus">
+                            <option value="priced" ${F.priceState==='priced'?'selected':''}>Mit Preis</option>
+                            <option value="missing" ${F.priceState==='missing'?'selected':''}>Ohne Preis (${missingPrices})</option>
+                            <option value="" ${F.priceState===''?'selected':''}>Alle Einträge</option>
+                        </select>
                         <button class="btn btn-sm ${F.fav ? 'btn-primary' : 'btn-outline'}" id="matFav">★ Favoriten</button>
                         <select class="filter-select" id="matStockF">
                             <option value="">Bestand: alle</option>
@@ -1957,6 +1965,10 @@
                     F.q = inp.value;
                     clearTimeout(inp._t);
                     inp._t = setTimeout(() => { renderMaterials(); setTimeout(() => { const el = document.getElementById('matSearch'); el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); }, 0); }, 220);
+                });
+                document.getElementById('matPriceF').addEventListener('change',e=>{
+                    Object.assign(F,{priceState:e.target.value,level:'cats',cat:'',hersteller:'',splitType:'',serie:'',leistung:'',selected:new Set(),selectMode:false});
+                    renderMaterials();
                 });
                 document.getElementById('matFav').addEventListener('click', () => { F.fav = !F.fav; renderMaterials(); });
                 document.getElementById('matStockF').addEventListener('change', (e) => { F.stockF = e.target.value; renderMaterials(); });
