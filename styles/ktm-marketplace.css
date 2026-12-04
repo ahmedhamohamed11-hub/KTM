@@ -79,3 +79,9 @@
 .kq [hidden]{display:none!important}
 .kq-exterior{border-left:3px solid var(--accent);padding-left:.8rem}
 #stdCustomerNew[hidden],#stdCustomerExisting[hidden]{display:none!important}
+
+.kq-template,.kq-prices,.kq-duct{margin:1rem 0}
+.kq-template summary{cursor:pointer;font-weight:600}
+.kq-price{border:1px solid var(--border);border-radius:.5rem;padding:.7rem;margin:.5rem 0}
+.kq-price .kq-materials{margin:.5rem 0}
+.kq-duct ul{padding-inline-start:1.25rem}

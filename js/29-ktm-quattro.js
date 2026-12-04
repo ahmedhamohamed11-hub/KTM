@@ -89,6 +89,57 @@
     if(s.mount==='bracket')line(4,partDefs[6][1],pick.bracket.selected,'Stk',1);
     return {warnings,lines,groups,pick,total,compatible,namesValid,ready:warnings.length===0&&lines.every(l=>!l.problem)};
   }
+  // Keep the offer quantity in metres. Only the purchase preview uses whole rods.
+  function rodCount(need, rod){
+    return need>0&&rod>0?Math.max(1,Math.ceil(need/rod-1e-8)):0;
+  }
+  function ductPlan(lines){
+    const grouped=new Map();
+    for(const l of lines){
+      if(l.label!==partDefs[4][1]||l.unit!=='m'||!l.m||!(l.qty>0))continue;
+      const id=String(l.m.id);
+      if(!grouped.has(id))grouped.set(id,{m:l.m,need:0});
+      grouped.get(id).need+=l.qty;
+    }
+    return [...grouped.values()].map(({m,need})=>{
+      const rod=root.ktmCatalogUnit(m.unit)==='stange'&&Number(m.bundleLength)>0?Number(m.bundleLength):null;
+      return {m,need,rod,count:rod?rodCount(need,rod):null};
+    });
+  }
+  function priceChange(materials,id,expected,raw,reference,dd){
+    const net=number(raw),source=clean(reference);
+    if(!(net>=0.01&&net<=99999999.99)||!/^\d+(?:[.,]\d{1,2})?$/.test(clean(raw)))
+      throw Error('Einen positiven Netto-Listenpreis mit maximal zwei Nachkommastellen eingeben.');
+    if(!source||source.length>180||/[\r\n]/.test(source))throw Error('Eine Preisquelle angeben, z. B. Lieferant, Preisliste und Stand.');
+    const m=materials.find(x=>String(x.id)===id);
+    if(!m||root.ktmCatalogKey(m)!==expected||!key(m.unit)||root.ktmCatalogPrice(m,dd).known)
+      throw Error('Der Artikel oder Preis hat sich geändert. Bitte nochmals prüfen.');
+    if(materials.filter(x=>root.ktmCatalogKey(x)===expected).length!==1)
+      throw Error('Mehrere gleiche Artikel gefunden. Preis zuerst im Materialstamm klären.');
+    const now=new Date().toISOString();
+    return {...m,sellingPrice:net,priceIncludesVat:false,_synced:false,updatedAt:now,
+      notes:[m.notes,'Netto-Listenpreis: '+source+' (erfasst '+now.slice(0,10)+')'].filter(Boolean).join('\n')};
+  }
+  function saveMissingPrice(id,expected,raw,source,dd){
+    return new Promise((resolve,reject)=>{
+      const tx=db.db.transaction('materials','readwrite'), store=tx.objectStore('materials');
+      const read=store.getAll();
+      let error;
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(error||tx.error||Error('Der Preis konnte nicht gespeichert werden.'));
+      read.onsuccess=()=>{
+        try{store.put(priceChange(read.result,id,expected,raw,source,dd));}
+        catch(e){error=e;tx.abort();}
+      };
+    }).then(()=>{backgroundSyncPush().catch(e=>console.warn(e));});
+  }
+  const templateKey='_ktmQuattroTemplates';
+  async function loadTemplates(){
+    try{
+      const data=JSON.parse(await getSetting(templateKey,'[]'));
+      return Array.isArray(data)?data.filter(t=>t&&typeof t.name==='string'&&t.materials):[];
+    }catch{return [];}
+  }
   function publicState(s){return {rooms:s.rooms.map(({name,model,length,comm,drain,duct})=>({name:clean(name),model,length,comm,drain,duct})),
     mains:s.mains,mount:s.mount,materials:{...s.materials}};}
   const planSignature=p=>JSON.stringify(p.lines.map(l=>[l.group,l.m?.id,l.qty,l.unit,l.price?.saleGross,l.price?.ekNet,l.problem]));
@@ -177,7 +228,7 @@
     const host=document.createElement('section');host.className='ktm-standard kq';
     contentArea.replaceChildren(host);
     host.innerHTML='<p>Projekt und Katalog werden geladen …</p>';
-    let [customers,materials,dd,project]=await Promise.all([db.getAll('customers'),db.getAll('materials'),getDealerDiscounts(),currentId?db.get('projects',currentId):null]);
+    let [customers,materials,dd,project,templates]=await Promise.all([db.getAll('customers'),db.getAll('materials'),getDealerDiscounts(),currentId?db.get('projects',currentId):null,loadTemplates()]);
     if(!host.isConnected)return;
     const existing=project?.calcData?.quattro;
     const base=fresh();
@@ -192,7 +243,7 @@
       '<section class="panel"><h3>2. Vier Räume und Leitungswege</h3><p>Die Vorschläge sind frei änderbar. Die Streckenlänge wird für beide Kupferrohre und als Vorschlag für Kabel, Schlauch und Kanal verwendet. Andere Wege kannst du je Raum anpassen.</p><div class="kq-rooms"></div></section>'+
       '<section class="panel"><h3>3. Außengerät · LG '+ODU+'</h3><p>Eigene Gruppe: Gerät, Zuleitung und Konsole. Kabeltyp und Montageart nach Baustelle wählen.</p><div class="form-row"><div class="form-group"><label>Länge der Zuleitung zum Außengerät (m)</label><input type="number" min="0.01" step="any" data-kq="mains" inputmode="decimal"></div><div class="form-group"><label>Aufstellung</label><select data-kq="mount"><option value="bracket">Konsole / Aufstellung aus Katalog</option><option value="skip">Keine Konsole erforderlich / separat</option></select></div></div>'+
       '<p><a href="'+manufacturer+'" target="_blank" rel="noopener noreferrer">LG-Montageunterlage: Grenzen der Leitungswege</a> · <a href="https://www.lg.com/content/dam/channel/wcms/es/business/climatizacion/buscador-documentacion/pdf/Tarifa_LG_2025_DIGITAL_baja.pdf#page=52" target="_blank" rel="noopener noreferrer">LG: Anschlüsse der Innengeräte</a></p></section>'+
-      '<section class="panel"><h3>4. Standardmaterial und Preise</h3><div class="kq-materials"></div><p data-kq="status" aria-live="polite"></p><div class="kq-preview"></div>'+
+      '<section class="panel"><h3>4. Standardmaterial und Preise</h3><details class="kq-template"><summary>Montagevorlagen</summary><p>Vorlagen gelten in diesem Browser. Sie speichern Artikel und Montageart, keine Kunden, Räume, Längen oder Preise.</p><div class="kq-materials"><label>Vorlage auswählen<select data-kq="template"></select></label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="templateUse">Vorlage anwenden</button><button type="button" class="btn btn-outline" data-kq="templateDelete">Löschen</button></div><label>Name für neue Vorlage<input data-kq="templateName" maxlength="60" placeholder="z. B. LG Quattro mit Wandkonsole"></label><div><button type="button" class="btn btn-outline" data-kq="templateSave">Als Vorlage speichern</button></div></div></details><div class="kq-materials"></div><p data-kq="status" aria-live="polite"></p><div class="kq-prices"></div><div class="kq-duct"></div><div class="kq-preview"></div>'+
       '<label class="ktm-std-confirm"><input type="checkbox" data-kq="confirm"> Gerätekombination, Leitungslängen, Höhenunterschiede, Material und Montage vor Ort geprüft.</label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="draft">Projekt als Entwurf speichern</button><button type="button" class="btn btn-primary" data-kq="commit">Material ins Projekt übernehmen</button></div></section>';
     const f=k=>host.querySelector('[data-kq='+k+']');
     const select=f('customerId');select.add(new Option('Kunden wählen …',''));
@@ -223,7 +274,7 @@
       }
       zone.append(card);
     }
-    const pickHost=host.querySelector('.kq-materials');const pickFields={};
+    const pickHost=host.querySelector('.kq-template + .kq-materials');const pickFields={};
     const first=evaluate(s,materials,dd);
     for(const [id,title,,,] of partDefs){
       const label=document.createElement('label');
@@ -235,7 +286,91 @@
       x.addEventListener('change',()=>{s.materials[id]=x.value;change();});
       pickFields[id]=x;label.append(x);pickHost.append(label);
     }
-    let current,busy=false;
+    let current,busy=false,priceView='',templateBusy=false,pending=false;
+    const priceHost=host.querySelector('.kq-prices');
+    const templateControl=f('template');
+    function listTemplates(selected=''){
+      templateControl.replaceChildren(new Option('Vorlage wählen …',''));
+      for(const t of templates)templateControl.add(new Option(t.name,t.id));
+      templateControl.value=selected;
+    }
+    listTemplates();
+    host.querySelector('.kq-template').hidden=existing?.status==='ready';
+    function templateButtons(){
+      f('templateUse').disabled=templateBusy||!templateControl.value;
+      f('templateDelete').disabled=templateBusy||!templateControl.value;
+      f('templateSave').disabled=templateBusy;
+    }
+    templateControl.addEventListener('change',templateButtons);
+    async function editTemplates(make){
+      if(templateBusy)return;
+      templateBusy=true;templateButtons();
+      try{
+        const {rows,selected}=make(await loadTemplates());
+        await db.putLocalOnly('settings',{key:templateKey,value:JSON.stringify(rows)});
+        templates=rows;listTemplates(selected);
+        showToast(selected?'Montagevorlage gespeichert.':'Montagevorlage gelöscht.','success');
+      }catch(e){showToast(e.message,'error');}
+      finally{templateBusy=false;templateButtons();}
+    }
+    f('templateSave').addEventListener('click',()=>editTemplates(rows=>{
+      const name=clean(f('templateName').value);
+      if(!name||name.length>60)throw Error('Bitte einen Vorlagennamen eingeben.');
+      if(rows.some(t=>key(t.name)===key(name)))throw Error('Eine Vorlage mit diesem Namen gibt es bereits.');
+      const parts=Object.fromEntries(partDefs.filter(([id])=>id!=='bracket'||s.mount==='bracket')
+        .flatMap(([id])=>current.pick[id].selected?[[id,String(current.pick[id].selected.id)]]:[]));
+      if(!Object.keys(parts).length)throw Error('Bitte zuerst mindestens einen Artikel auswählen.');
+      const id=generateUUID();
+      return {rows:[...rows,{id,name,mount:s.mount,materials:parts}],selected:id};
+    }));
+    f('templateUse').addEventListener('click',()=>{
+      const t=templates.find(x=>x.id===templateControl.value);
+      if(!t)return;
+      const missing=partDefs.filter(([id])=>t.materials[id]!=null&&!current.pick[id].opts.some(m=>String(m.id)===t.materials[id]));
+      if(missing.length){showToast('Artikel aus der Vorlage nicht mehr im Katalog: '+missing.map(d=>d[1]).join(', ')+'. Nichts wurde geändert.','error');return;}
+      s.mount=t.mount==='skip'?'skip':'bracket';f('mount').value=s.mount;
+      s.materials={...s.materials,...t.materials};change();
+      showToast('Vorlage angewendet. Bitte Materialwahl für dieses Projekt prüfen.','success');
+    });
+    f('templateDelete').addEventListener('click',async ()=>{
+      const id=templateControl.value,t=templates.find(x=>x.id===id);
+      if(t&&await showConfirm('Vorlage „'+E(t.name)+'“ löschen? Projekte bleiben unverändert.'))
+        await editTemplates(rows=>({rows:rows.filter(x=>x.id!==id),selected:''}));
+    });
+    templateButtons();
+    function drawPrices(){
+      const missing=new Map();
+      for(const l of current.lines){
+        if(!l.m||root.ktmCatalogPrice(l.m,dd).known)continue;
+        if(materials.filter(m=>root.ktmCatalogKey(m)===root.ktmCatalogKey(l.m)).length!==1)continue;
+        missing.set(String(l.m.id),l.m);
+      }
+      const signature=JSON.stringify([...missing].map(([id,m])=>[id,root.ktmCatalogKey(m)]));
+      if(priceView===signature)return;
+      priceView=signature;
+      priceHost.innerHTML=missing.size?'<h4>Fehlende Listenpreise · '+missing.size+' Artikel</h4><p>Einmal pro Artikel. Betrag netto in der Katalogeinheit eingeben, nicht pro Angebotsmeter. Speichert im Materialstamm; bestehende Angebote bleiben unverändert.</p>'+[...missing].map(([id,m])=>
+        '<form class="kq-price" data-price-id="'+E(id)+'"><strong>'+E([m.name,m.articleNumber].filter(Boolean).join(' · '))+'</strong><div class="kq-materials"><label>Listenpreis netto (€ je '+E(m.unit)+')<input required inputmode="decimal" maxlength="12" name="net"></label><label>Preisquelle<input required name="source" maxlength="180" placeholder="z. B. Lieferantenliste, Stand …"></label></div><button type="submit" class="btn btn-outline">Listenpreis im Katalog speichern</button></form>'
+      ).join(''):'';
+    }
+    priceHost.addEventListener('submit',async e=>{
+      e.preventDefault();
+      const form=e.target,id=form.dataset.priceId,m=materials.find(x=>String(x.id)===id);
+      if(!m||committed||busy||pending)return;
+      const typed=new Map([...priceHost.querySelectorAll('form')].map(x=>[x.dataset.priceId,[x.elements.net.value,x.elements.source.value]]));
+      pending=true;form.querySelector('button').disabled=true;draw();
+      try{
+        await saveMissingPrice(id,root.ktmCatalogKey(m),form.elements.net.value,form.elements.source.value,dd);
+        materials=await db.getAll('materials');
+        if(!host.isConnected)return;
+        change();
+        for(const row of priceHost.querySelectorAll('form')){
+          const last=typed.get(row.dataset.priceId);
+          if(last)[row.elements.net.value,row.elements.source.value]=last;
+        }
+        showToast('Netto-Listenpreis im Katalog gespeichert.','success');
+      }catch(error){showToast(error.message,'error');}
+      finally{pending=false;form.querySelector('button').disabled=false;if(host.isConnected)draw();}
+    });
     const committed=existing?.status==='ready';
     function draw(){
       current=evaluate(s,materials,dd);
@@ -253,11 +388,19 @@
         const value=String(current.pick[id].selected?.id||'');
         if(x.value!==value)x.value=value;
       }
+      if(!committed){
+        drawPrices();
+        const plans=ductPlan(current.lines);
+        const metres=n=>n.toLocaleString('de-AT',{maximumFractionDigits:6});
+        host.querySelector('.kq-duct').innerHTML=plans.length?'<h4>Kabelkanal: Angebot und Bestellung</h4><ul>'+plans.map(p=>
+          '<li><strong>'+E([p.m.name,p.m.size].filter(Boolean).join(' · '))+'</strong><br>Angebot: '+E(metres(p.need))+' m Bedarf · Bestellung: '+(p.count?E(String(p.count))+(p.count===1?' Stange à ':' Stangen à ')+E(metres(p.rod))+' m':'keine Stangenumrechnung hinterlegt')+'</li>'
+        ).join('')+'</ul><small>Die Stangenmenge ist eine Schätzung nach Gesamtmetern, ohne Zuschnittplan oder zusätzlichen Verschnitt.</small>':'';
+      }
       host.querySelector('.kq-preview').innerHTML=current.groups.map((g,i)=>'<details><summary>'+E(g)+'</summary><ul>'+current.lines.filter(l=>l.group===i).map(l=>
         '<li>'+E(l.label)+(l.qty!=null?' · '+E(String(l.qty))+' '+E(l.unit):'')+(l.problem?' · <strong>'+E(l.problem)+'</strong>'+(l.m?.id!=null?' <button class="btn btn-sm btn-outline" type="button" data-kq-mat="'+E(String(l.m.id))+'">Preis im Materialstamm prüfen</button>':''):' · '+E(formatCurrency(l.price.saleGross))+' brutto je Einheit')+'</li>'
       ).join('')+'</ul></details>').join('');
-      f('commit').disabled=busy||committed||!current.ready||!s.confirmed;
-      f('draft').disabled=busy||committed||!current.namesValid;
+      f('commit').disabled=busy||pending||committed||!current.ready||!s.confirmed;
+      f('draft').disabled=busy||pending||committed||!current.namesValid;
       if(committed)for(const el of host.querySelectorAll('input,select'))el.disabled=true;
     }
     function change(){s.confirmed=false;f('confirm').checked=false;draw();}
@@ -271,7 +414,7 @@
     });
     f('confirm').addEventListener('change',()=>{s.confirmed=f('confirm').checked;draw();});
     for(const [button,commit] of [['draft',false],['commit',true]])f(button).addEventListener('click',async ()=>{
-      if(busy||committed)return;busy=true;draw();
+      if(busy||pending||committed)return;busy=true;draw();
       try{
         const id=await save(structuredClone(s),currentId,current,commit);
         showToast(commit?'Quattro-Material im Projekt gespeichert. Nichts wurde versendet.':'Quattro-Entwurf gespeichert. Kein Angebot wurde angelegt.','success');
@@ -281,6 +424,6 @@
     });
     draw();
   }
-  root.ktmQuattro={render,open,eligible,evaluate,suggested,manufacturer};
+  root.ktmQuattro={render,open,eligible,evaluate,suggested,manufacturer,priceChange,ductPlan,rodCount};
   if(typeof module!=='undefined')module.exports=root.ktmQuattro;
 })(globalThis);

@@ -149,7 +149,7 @@
                     }
                     const fmtQty = q => (Math.round(q * 100) / 100).toString().replace('.', ',');
                     const projLineList = [...agg.values()].map(a => {
-                        const quantity=a.rod?`${Math.ceil(a.qty/a.rod-1e-8)} Stangen à ${fmtQty(a.rod)} m (Bedarf ${fmtQty(a.qty)} m)`:`${fmtQty(a.qty)} ${a.unit}`;
+                        const quantity=a.rod?`${window.ktmQuattro.rodCount(a.qty,a.rod)} Stangen à ${fmtQty(a.rod)} m (Bedarf ${fmtQty(a.qty)} m)`:`${fmtQty(a.qty)} ${a.unit}`;
                         const line = `${quantity} ${a.name}${a.size ? ' ' + a.size : ''}`;
                         const roomInfo = a.rooms.size ? ` [${[...a.rooms].join(', ')}]` : '';
                         return { line, full: line + roomInfo };

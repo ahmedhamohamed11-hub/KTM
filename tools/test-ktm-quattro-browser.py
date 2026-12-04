@@ -47,6 +47,8 @@ with sync_playwright() as pw:
  for i,value in enumerate([5,6,7,8]):
   page.locator('[data-kr=length]').nth(i).fill(str(value))
  f('mains').fill('15')
+ assert page.locator('.kq-duct').inner_text().find('Angebot: 26 m Bedarf · Bestellung: 13 Stangen à 2 m')>=0
+ assert page.locator('.kq-prices form').count()==1  # four identical rooms, one missing SKU
  f('confirm').check()
  assert f('commit').is_disabled()
  f('draft').click()
@@ -54,10 +56,27 @@ with sync_playwright() as pw:
  page.locator('#projectDetail').get_by_role('heading',name='Klima – Anna Test').wait_for()
  assert page.evaluate("async()=> (await db.getAll('projectMaterials')).length")==0
  pid=page.evaluate("async()=> (await db.getAll('projects'))[0].id")
- page.evaluate("async()=>{const m=await db.get('materials','in');m.sellingPrice=90;await db.putLocalOnly('materials',m);}")
  page.get_by_role('button',name='Quattro weiterbearbeiten').click()
  assert f('mains').input_value()=='15'
  assert page.locator('[data-kr=length]').nth(2).input_value()=='7'
+ price=page.locator('.kq-prices form')
+ assert price.get_by_text('Listenpreis netto (€ je Stk)').is_visible()
+ price.locator('[name=net]').fill('0')
+ price.locator('[name=source]').fill('Musterpreisliste')
+ price.get_by_role('button',name='Listenpreis im Katalog speichern').click()
+ page.get_by_text('Einen positiven Netto-Listenpreis',exact=False).wait_for()
+ assert page.evaluate("async()=> (await db.get('materials','in')).sellingPrice")==0
+ price.locator('[name=net]').fill('90,50')
+ price.get_by_role('button',name='Listenpreis im Katalog speichern').click()
+ page.get_by_text('Netto-Listenpreis im Katalog gespeichert.',exact=False).wait_for()
+ assert price.count()==0
+ assert page.evaluate("async()=>{const m=await db.get('materials','in');return m.sellingPrice===90.5 && !m.priceIncludesVat && m.notes.includes('Musterpreisliste');}")
+ assert page.locator('[data-kr=length]').nth(2).input_value()=='7'
+ page.locator('.kq-template summary').click()
+ f('templateName').fill('LG Quattro mit Wandkonsole')
+ f('templateSave').click()
+ page.get_by_text('Montagevorlage gespeichert.',exact=False).wait_for()
+ assert page.evaluate("async()=> {const [t]=JSON.parse(await getSetting('_ktmQuattroTemplates'));return t.materials.duct==='k' && t.mount==='bracket' && !t.rooms && !t.customerId && !t.mains;}")
  f('confirm').check()
  f('commit').click()
  page.get_by_text('Quattro-Material im Projekt gespeichert.',exact=False).wait_for()
@@ -77,6 +96,14 @@ with sync_playwright() as pw:
  assert page.evaluate("async()=> (await db.getAll('orders')).length")==0
  page.evaluate("document.querySelector('.modal-overlay')?.remove(); app.navigate('quattro');")
  f('customerId').select_option(CID)
+ f('mount').select_option('skip')
+ page.locator('.kq-template summary').click()
+ f('template').select_option(label='LG Quattro mit Wandkonsole')
+ f('templateUse').click()
+ assert f('mount').input_value()=='bracket'
+ assert f('mains').input_value()==''
+ assert f('customerId').input_value()==CID
+ assert page.locator('[data-kr=length]').nth(2).input_value()==''
  f('draft').click()
  page.get_by_text('Quattro-Entwurf gespeichert.',exact=False).wait_for()
  page.locator('#projectDetail').get_by_role('heading',name='Klima – Kunde Bestand').wait_for()
