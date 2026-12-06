@@ -65,11 +65,11 @@ def setup(browser, width, activation=None):
     def serve(route):
         u = urlsplit(route.request.url)
         if route.request.url == source_url:
-            raster = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9lVB8AAAAASUVORK5CYII=')
+            raster = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAAFklEQVR4nGNUdl3NQApgIkn1qAYiAQCwQQEjkSNRwQAAAABJRU5ErkJggg==')
             return route.fulfill(body=raster, content_type='image/png')
         if u.netloc != '127.0.0.1:8765':
             return route.abort()
-        if u.path == '/assets/catalog-photo-sources-v1.json':
+        if u.path == '/assets/catalog-photo-sources-v2.json':
             return route.fulfill(json={artifact_key: [source_url,'Beispielfoto',None]})
         if u.path == '/test-photo-rpc':
             return photo_rpc(route)
@@ -139,6 +139,13 @@ with sync_playwright() as pw:
     pc = setup(browser, 1200)
     guest = setup(browser, 390)
     expect_photo(guest, source_url)
+    guest.get_by_role('button', name='Produktfoto vergrößern: Fotoabgleich Testgerät').tap()
+    source_preview = guest.get_by_role('dialog', name='Fotoabgleich Testgerät')
+    source_preview.wait_for(state='visible')
+    assert source_preview.locator('img').get_attribute('src') == source_url
+    assert source_preview.get_by_text('Beispielfoto', exact=True).is_visible()
+    source_preview.get_by_role('button', name='Schließen').tap()
+    source_preview.wait_for(state='detached')
     upload(pc, '#127650')
     assert not calls and not remote
     connect(pc, 'c'*64, rejected=True)
@@ -174,9 +181,24 @@ with sync_playwright() as pw:
     expect_photo(phone, second)
     guest.evaluate("dispatchEvent(new Event('online'))")
     expect_photo(guest, second)
+    thumb = guest.get_by_role('button', name='Produktfoto vergrößern: Fotoabgleich Testgerät')
+    thumb.tap()
+    lightbox = guest.get_by_role('dialog', name='Fotoabgleich Testgerät')
+    lightbox.wait_for(state='visible')
+    assert lightbox.locator('img').get_attribute('src') == second
+    assert lightbox.bounding_box()['width'] < 390
+    assert lightbox.locator('img').bounding_box()['height'] > thumb.locator('img').bounding_box()['height']
+    lightbox.get_by_role('button', name='Schließen').tap()
+    lightbox.wait_for(state='detached')
+    assert thumb.evaluate('el=>document.activeElement===el')
+    thumb.press('Enter')
+    lightbox.wait_for(state='visible')
+    guest.keyboard.press('Escape')
+    lightbox.wait_for(state='detached')
+    assert guest.locator('.modal-overlay').count() == 0
     phone.get_by_role('button', name='Team-Fotos', exact=True).click()
     phone.get_by_role('button', name='Dieses Gerät trennen').click()
     assert phone.evaluate("localStorage.getItem('ktm-photo-team-access-v1')") is None
     expect_photo(phone, second)
     assert pc.evaluate("async id=>(await db.get('materials',id)).sellingPrice", sku) == 10
-    print('Team photo UI: denied invalid link, same link used on two devices, local-only before connecting, seed approval, private seed, public photo without a link, public fallback, queued offline publication, refresh and disconnect passed.')
+    print('Team photo UI: denied invalid link, same link used on two devices, local-only before connecting, seed approval, private seed, public photo without a link, public fallback, queued offline publication, photo zoom on mobile and keyboard, refresh and disconnect passed.')
