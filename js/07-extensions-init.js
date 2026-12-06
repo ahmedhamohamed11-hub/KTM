@@ -2174,6 +2174,7 @@
                                 </div>
                                 <div class="ek-breakdown">
                                     <div class="ek-title">Einkaufskalkulation</div>
+                                    ${window.ktmDealerPriceCompare?.buttonHtml() || ''}
                                     <div class="ek-line"><span>Listenpreis netto</span><b>${formatCurrency(EKI.listenpreis)}</b></div>
                                     <div class="ek-line"><span>Rabatt</span><b>${EKI.rabatt != null ? EKI.rabatt + ' %' : '– kein Rabatt hinterlegt'}</b></div>
                                     <div class="ek-line"><span>EK-Anteil (100 − Rabatt)</span><b>${EKI.anteil != null ? EKI.anteil + ' %' : '–'}</b></div>
@@ -2206,6 +2207,7 @@
                     `,
                     null, null, { wide: true }
                 );
+                modal?.querySelector('[data-ktm-price-compare]')?.addEventListener('click', () => window.ktmDealerPriceCompare.open(m));
                 // „Innen + Außen zum Projekt" Button verdrahten (Single-Split)
                 modal?.querySelector('#addSetBtn')?.addEventListener('click', async () => {
                     const allMats2 = await db.getAll('materials');
@@ -5404,9 +5406,11 @@
                 // Der fertige, professionell gestaltete Katalog wird in einem Rahmen
                 // (iframe) geöffnet. Er bringt seine eigenen Bilder und sein Design mit.
                 area.innerHTML = `
+                    <div id="ktmOwnCatalogPanel"></div>
                     <div class="katalog-frame-wrap">
                         <iframe src="katalog.html?v=44d" class="katalog-frame" title="Produktkatalog" loading="lazy"></iframe>
                     </div>`;
+                window.ktmOwnCatalog?.mount(area.querySelector('#ktmOwnCatalogPanel'));
             },
 
             // Alte Upload-Katalog-Funktionen (eigene Seitenbilder) bleiben verfügbar,

@@ -1842,16 +1842,16 @@
                     const ekIssue = catalogue.needsReview(m,'purchase');
                     const ek = ekInfo(m,dealerDiscounts);
                     const wording = window.ktmMaterialCatalog.onRequest(m) ? 'Preis auf Anfrage' : 'Preis fehlt';
-                    const sale = listed ? formatCurrency(matBrutto(m))+'<small>'+ (unit?' / '+escapeHtml(unit):'')+' inkl. USt. ✎</small>' : wording+' ✎';
-                    const buy = isLaborPos(m) ? '' : '<div class="mat-purchase">'+
-                        (ek.quelle==='keiner' ? (listed?'EK offen':'') : purchaseMark(ek.ekBrutto,unit)+(ekIssue?' · EK prüfen':''))+'</div>';
+                    const sale = listed ? formatCurrency(matBrutto(m))+'<small>'+ (unit?' / '+escapeHtml(unit):'')+' inkl. USt.</small>' : wording;
+                    const buy = isLaborPos(m) ? '' : '<span class="mat-purchase" style="display:block">'+
+                        (ek.quelle==='keiner' ? (listed?'EK offen':'') : purchaseMark(ek.ekBrutto,unit)+(ekIssue?' · EK prüfen':''))+'</span>';
                     const length = matBundleLength(m);
                     const inMetres = listed && ['rolle','bund','stange'].includes(ktmCatalogUnit(unit)) && length>0;
-                    const perMetre = inMetres ? '<div class="mat-perm">'+formatCurrency(matUnitPrice(m,'m'))+' / m inkl. · '+escapeHtml(unit)+' '+length+' m'+
-                        (ek.quelle==='keiner' ? '' : '<br>'+purchaseMark(ek.ekBrutto/length,'m'))+'</div>' : '';
+                    const perMetre = inMetres ? '<span class="mat-perm" style="display:block">'+formatCurrency(matUnitPrice(m,'m'))+' / m inkl. · '+escapeHtml(unit)+' '+length+' m'+
+                        (ek.quelle==='keiner' ? '' : '<br>'+purchaseMark(ek.ekBrutto/length,'m'))+'</span>' : '';
                     const archived = catalogue.archive(m);
-                    return sale+(listIssue?'<div class="mat-price-review">Verkaufspreis prüfen</div>':'')+buy+perMetre+
-                        (archived?'<div class="mat-price-review">'+escapeHtml(archived.reason)+'</div>':'');
+                    return sale+(listIssue?'<span class="mat-price-review" style="display:block">Verkaufspreis prüfen</span>':'')+buy+perMetre+
+                        (archived?'<span class="mat-price-review" style="display:block">'+escapeHtml(archived.reason)+'</span>':'');
                 };
                 const canAdd = m => hasPrice(m)&&catalogue.isSelectable(m);
                 // Unpriced records stay in the database, outside the daily material list.
@@ -2048,7 +2048,7 @@
                                 <div class="mat-card-sub">${[m.manufacturer, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
                                 ${m.articleNumber ? `<div class="mat-card-art">Art. ${escapeHtml(m.articleNumber)}</div>` : ''}
                                 <div class="mat-card-foot">
-                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${cardPrices(m)}</div>
+                                    <button type="button" class="mat-price" style="border:0;background:none;text-align:left;padding:0;cursor:pointer" onclick="event.stopPropagation();window.ktmDealerPriceCompare ? window.ktmDealerPriceCompare.openById(${idJS(m.id)}) : app.quickPrice(${idJS(m.id)})" title="Preisquellen vergleichen">${cardPrices(m)}</button>
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
@@ -2093,7 +2093,7 @@
                                 <div class="mat-card-sub">${[m.manufacturer, m.series, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
                                 ${m.articleNumber ? `<div class="mat-card-art">Art. ${escapeHtml(m.articleNumber)}</div>` : ''}
                                 <div class="mat-card-foot">
-                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${cardPrices(m)}</div>
+                                    <button type="button" class="mat-price" style="border:0;background:none;text-align:left;padding:0;cursor:pointer" onclick="event.stopPropagation();window.ktmDealerPriceCompare ? window.ktmDealerPriceCompare.openById(${idJS(m.id)}) : app.quickPrice(${idJS(m.id)})" title="Preisquellen vergleichen">${cardPrices(m)}</button>
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
