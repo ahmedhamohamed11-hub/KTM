@@ -142,10 +142,16 @@
         const help=make('p','Die benötigten Meter bleiben im Projekt unverändert. Ganze Stangen werden nur für den Einkauf aufgerundet.');
         const product=make('select');
         option(product,'','Ohne Artikel rechnen');
-        const rods=catalogue.filter(m=>ktmCatalogUnit(m.unit)==='stange' && float(m.bundleLength)>0);
+        const choices=catalogue.filter(m=>{
+            const unit=ktmCatalogUnit(m.unit);
+            return (unit==='stange' && float(m.bundleLength)>0)
+                || (unit==='m' && !checkBasis(m) && ktmCatalogPrice(m,opts.discounts).known);
+        });
+        const preferred=opts.selectedId==null ? null : choices.find(m=>m.id!=null && String(m.id)===String(opts.selectedId));
+        const rodLength=m=>float(m?.bundleLength)>0 ? text(m.bundleLength) : '';
         const byId=new Map();
         const unique=new Set();
-        for (const m of rods) {
+        for (const m of preferred ? [preferred,...choices] : choices) {
             const key=ktmCatalogKey(m);
             if (unique.has(key)|| m.id==null) continue;
             unique.add(key); byId.set(String(m.id),m);
@@ -157,31 +163,46 @@
         }
         need.value=text(opts.need);
         product.value=opts.selectedId!=null&&byId.has(String(opts.selectedId))?String(opts.selectedId):'';
-        stock.value=text(byId.get(product.value)?.bundleLength ?? opts.rodLength);
+        stock.placeholder='';
+        stock.value=rodLength(byId.get(product.value)) || text(opts.rodLength);
         const inputs=make('div',null,'km-filters pc-controls');
         inputs.append(label('Kabelkanal aus dem Materialstamm (optional)',product),label('Bedarf fürs Projekt (m)',need),label('Verifizierte Länge pro Stange (m)',stock));
         const result=make('div');
         result.setAttribute('aria-live','polite');
         function draw() {
             const plan=ktmDuctNeed(need.value,stock.value);
-            if (!plan) { result.textContent='Bedarf und Stangenlänge größer als 0 eingeben (höchstens drei Nachkommastellen).'; return; }
             const m=byId.get(product.value);
-            const prices=ktmDuctPricePreview(plan,m,opts.discounts,m&&conflicts.has(ktmCatalogKey(m)));
+            const conflict=m && conflicts.has(ktmCatalogKey(m));
+            const isMetre=ktmCatalogUnit(m?.unit)==='m';
+            const metre = isMetre && !conflict ? ktmCatalogPrice(m,opts.discounts) : null;
+            // Do not infer a supplier-confirmed price for a whole rod from €/m.
+            const projectMeasure=ktmDuctNeed(need.value,need.value);
+            const prices=ktmDuctPricePreview(plan,m,opts.discounts,conflict);
             const dl=make('dl',null,'ktm-review-measurements');
-            addDetail(dl,'Projektbedarf',length(plan.needM));
-            addDetail(dl,'Für Bestellung rechnerisch mindestens',plan.rods+' × '+length(plan.rodM)+' = '+length(plan.purchaseM));
-            addDetail(dl,'Überschuss vor Verschnitt',length(plan.remainderM));
+            if (projectMeasure) addDetail(dl,'Projektbedarf',length(projectMeasure.needM));
+            if (metre?.known && projectMeasure) {
+                addDetail(dl,'Projekt · Listenwert netto für Bedarf',money(rate(metre.listNet*projectMeasure.needM)));
+            }
+            if (plan) {
+                addDetail(dl,'Für Bestellung rechnerisch mindestens',plan.rods+' × '+length(plan.rodM)+' = '+length(plan.purchaseM));
+                addDetail(dl,'Überschuss vor Verschnitt',length(plan.remainderM));
+            }
             if (prices) {
                 addDetail(dl,'Projekt · Listenwert netto für Bedarf',money(prices.projectListNet));
                 addDetail(dl, (prices.ekRecorded ? 'Hinterlegter' : 'Kalkulierter')+' EK netto für ganze Stangen', money(prices.purchaseEkNet));
                 addDetail(dl,'EK brutto für ganze Stangen',money(prices.purchaseEkGross));
             }
-            result.replaceChildren(dl,make('p','Einzelstücke, Reststücke und Schnittverluste vor der Bestellung prüfen. Keine Position und kein Preis wird gespeichert.'));
-            if(m&&!prices) result.append(make('p','Keine Preisvorschau: Preisbasis, Stangenlänge oder abweichende Einträge prüfen.'));
+            result.replaceChildren(dl);
+            if (!plan) result.append(make('p',projectMeasure
+                ? 'Für die Bestellmenge die bestätigte Länge pro Stange eingeben (höchstens drei Nachkommastellen).'
+                : 'Projektbedarf größer als 0 eingeben (höchstens drei Nachkommastellen).'));
+            else result.append(make('p','Einzelstücke, Reststücke und Schnittverluste vor der Bestellung prüfen. Keine Position und kein Preis wird gespeichert.'));
+            if(isMetre && !conflict) result.append(make('p','Der Artikelpreis gilt pro Meter. Kein bestätigter Einkaufspreis für ganze Stangen.'));
+            else if(m&&!prices) result.append(make('p','Keine Preisvorschau: Preisbasis, Stangenlänge oder abweichende Einträge prüfen.'));
         }
         product.addEventListener('change',()=>{
-            const m=byId.get(product.value);
-            if(m) stock.value=String(m.bundleLength);
+            // A manually confirmed length describes the previous selection only.
+            stock.value=rodLength(byId.get(product.value));
             draw();
         });
         need.addEventListener('input',draw);

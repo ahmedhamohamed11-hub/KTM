@@ -94,3 +94,14 @@ console.log('OK: geprüfte Preiskorrektur, Preisquelle, kein Überschreiben / ke
   }
   console.log('OK: 2–5 Bosch W26-Zimmer, Daikin/Samsung-Listen, unbepreiste Rohre entfernt, nicht belegte Kombination blockiert.');
 }
+{
+    const feet={id:'ft',name:'LC Standfuß 600',articleNumber:'109334',category:'Befestigung & Montage/Standfüße',unit:'Stk',sellingPrice:38.29};
+    const old={...feet,id:'legacy-ft',name:'Sumo LC Standfuß 600',articleNumber:'109 334',unit:'Set'};
+    const state={...s,materials:{bracket:'legacy-ft'}};
+    const calc=q.evaluate(state,[...prices,feet,old]);
+    const row=calc.lines.find(l=>l.m?.id==='ft');
+    assert.equal(row.group,4);
+    assert.equal(row.qty,2);
+    assert.equal(row.unit,'Stk');
+    assert.equal(row.price.listNet,38.29);
+}

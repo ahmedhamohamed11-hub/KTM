@@ -89,6 +89,24 @@ async function domTest(){
         // from the isolated standard calculator entry point (no DB access).
         w.renderKtmDuctNeedPanel(d.querySelector('main'),{materials:[rods],discounts,selectedId:'r',need:5});
         assert.match(d.querySelector('main').textContent,/68,40/);
+        const optimal={...meterVariant,name:'Optimal Kanal 80×60',articleNumber:'410 0200',sellingPrice:10.70};
+        w.renderKtmDuctNeedPanel(d.querySelector('main'),{materials:[{...optimal,id:'dupe'},optimal,rods],discounts,selectedId:'m',need:5});
+        const fast=d.querySelector('.ktm-price-review-duct');
+        const ductSelector=control('Kabelkanal aus dem Materialstamm (optional)');
+        const fastStock=control('Verifizierte Länge pro Stange (m)');
+        assert.equal(ductSelector.value,'m');
+        assert.equal(ductSelector.options.length,3);
+        assert.equal(fastStock.value,'');
+        assert.match(fast.textContent,/410 0200/);
+        assert.match(fast.textContent,/53,50/);
+        assert.doesNotMatch(fast.textContent,/3 × 2 m|EK netto für ganze Stangen/);
+        change(fastStock,'2');
+        assert.match(fast.textContent,/3 × 2 m = 6 m/);
+        assert.match(fast.textContent,/53,50/);
+        change(ductSelector,'r','change');
+        assert.equal(fastStock.value,'2');
+        change(ductSelector,'m','change');
+        assert.equal(fastStock.value,'');
         assert.equal(reads,1);
         assert.equal(JSON.stringify(fixture),original);
     } finally {w.close();}

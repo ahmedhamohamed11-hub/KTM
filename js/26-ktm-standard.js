@@ -1,6 +1,7 @@
 /* Guided, catalogue-only single-split calculation. No invented price or part. */
 (function (root) {
     'use strict';
+    const mounting=root.ktmMounting||(typeof module!=='undefined'?require('./45-ktm-mount'):null);
     const lower = v => String(v ?? '').trim().toLowerCase();
     const kw = m => {
         const size=String(m?.size??'').trim();
@@ -25,8 +26,19 @@
     const testBosch = (m, code, name) => [m.articleNumber,m.name,m.series].some(v=>code.includes(String(v))) || name.test(m.name||'');
     const bosch26 = m => lower(m.manufacturer)==='bosch' && /climate 3000i\b/i.test([m.name,m.series].join(' ')) && Math.abs(kw(m)-2.6)<0.001 && testBosch(m,['A00.7029','7733701735'],/\b26\s*we\b/i);
     const bosch35 = m => lower(m.manufacturer)==='bosch' && /climate 3000i\b/i.test([m.name,m.series].join(' ')) && Math.abs(kw(m)-3.5)<0.001 && testBosch(m,['A00.7030','7733701736'],/\b35\s*we\b/i);
-    const spec = m => (bosch26(m)||bosch35(m)) ? { fluid:'1/4',gas:'3/8',max:25,
-        source:'https://www.bosch-homecomfort.com/web-etk/documents/doc?id=480624#page=8' } : null;
+    const bosch53 = m => lower(m.manufacturer)==='bosch' && /climate 3000i\b/i.test([m.name,m.series].join(' ')) && Math.abs(kw(m)-5.3)<0.001 && testBosch(m,['A00.7031','7733701737'],/\b53\s*we\b/i);
+    const boschManual='https://www.bosch-homecomfort.com/web-etk/documents/doc?id=573656#page=43';
+    const lgSheet='https://www.lg.com/content/dam/channelbtb/lgcom/global/business/download/airsolution/2026%20LG%20Air%20Conditioner%20Catalogue_20261027_130651_.pdf#page=52';
+    function spec(m){
+        if(bosch26(m)||bosch35(m)||bosch53(m))return {fluid:'1/4',gas:bosch53(m)?'1/2':'3/8',
+            max:bosch53(m)?30:25,source:boschManual,sourceName:'Bosch-Montageanleitung'};
+        if(lower(m.manufacturer)!=='lg')return null;
+        const pair=String(m.articleNumber||'').trim().toUpperCase().split('+').map(x=>x.trim()).sort().join('+');
+        // Manufacturer's exact model pair uses numeral 1. Accept only the known local OCR alias, not fuzzy models.
+        if(pair==='EZ12CYN.CSJ1+EZ12CYU.CA31'||pair==='EZ12CYN.CSJI+EZ12CYU.CA3I')
+            return {fluid:'1/4',gas:'3/8',min:3,max:15,source:lgSheet,sourceName:'LG-Datenblatt (EZ12CYN.CSJ1 + EZ12CYU.CA31)'};
+        return null;
+    }
     const configs = [
         {key:'fluid',name:'Kupferrohr · Flüssigkeit',category:'kupfer & rohrsysteme',meter:true,pipe:true},
         {key:'gas',name:'Kupferrohr · Gas',category:'kupfer & rohrsysteme',meter:true,pipe:true},
@@ -56,14 +68,37 @@
         if(!(p.recordedEkNet>0))return p;
         return {...p,ekNet:p.recordedEkNet,ekGross:Math.round((p.recordedEkNet*(1+p.vat)+Number.EPSILON)*100)/100,ekSource:'Hinterlegter Einkaufspreis'};
     };
-    function preferredInstallPipe(options,dimension,price){
+    const copperPreferenceSetting='ktmPreferredCopperBySize';
+    const readCopperPreferences = async () => {
+        try {
+            const value=JSON.parse(await getSetting(copperPreferenceSetting,'{}'));
+            if(value&&typeof value==='object'&&!Array.isArray(value))
+                return Object.fromEntries(installPipeDimensions.filter(k=>typeof value[k]==='string'&&value[k]).map(k=>[k,value[k]]));
+        } catch { /* unreadable settings should not stop the calculator */ }
+        return {};
+    };
+    let copperPreferenceQueue=Promise.resolve();
+    function rememberInstallPipe(dimension,material){
+        if(!material||!dimension||installPipeDimension(material)!==dimension)return Promise.resolve();
+        const key=ktmCatalogKey(material);
+        const write=copperPreferenceQueue.then(async ()=>{
+            const prefs=await readCopperPreferences();
+            if(prefs[dimension]!==key)await setSetting(copperPreferenceSetting,JSON.stringify({...prefs,[dimension]:key}));
+        });
+        copperPreferenceQueue=write.catch(()=>{});
+        return write;
+    }
+    function preferredInstallPipe(options,dimension,price,prefs={}){
+        const remembered=options.find(m=>prefs[dimension]===ktmCatalogKey(m)&&installPipeDimension(m)===dimension
+            &&price(m).listNet>0&&!root.ktmMaterialCatalog?.onRequest(m));
+        if(remembered)return remembered;
         const code=preferredCopper[dimension];
         if(!code)return null;
         const eligible=options.filter(m=>String(m.articleNumber||'').replace(/\s+/g,'')===code&&installPipeDimension(m)===dimension
             && price(m).recordedEkNet>0);
         return eligible.length===1?eligible[0]:null;
     }
-    root.ktmInstallMaterials={pipeDimension:installPipeDimension,preferredPipe:preferredInstallPipe,price:installPrice};
+    root.ktmInstallMaterials={pipeDimension:installPipeDimension,preferredPipe:preferredInstallPipe,price:installPrice,readCopperPreferences,rememberInstallPipe};
     const emptyHeat=()=>({roomLength:'',roomWidth:'',height:'',area:'',windows:'',persons:'',dir:'sued',shade:'normal',building:'normal'});
     const decimal=v=>/^\d+(?:[.,]\d+)?$/.test(String(v??'').trim())?Number(String(v).trim().replace(',','.')):NaN;
     const finitePositive=v=>Number.isFinite(v)&&v>0;
@@ -150,6 +185,7 @@
     const configuredMeter = m=>root.ktmCatalogUnit(m.unit)==='m'||(['rolle','bund','stange','pack','paket','karton'].includes(root.ktmCatalogUnit(m.unit))&&Number(m.bundleLength)>0);
     function usableFor(m,c,r) {
         if(lower(m.category).split('/')[0].trim()!==c.category || (c.nameCheck && !c.nameCheck.test(m.name||''))) return false;
+        if(c.key==='mount')return mounting.eligible(m);
         if(c.key==='duct' && /bogen|deckel|formteile|endst[üu]ck|abschluss|verbinder|abzweig|kappe|winkel/i.test(m.name||''))return false;
         if(c.meter&&!configuredMeter(m)) return false;
         if(!c.meter&&!['set','stk','psch','pauschal'].includes(root.ktmCatalogUnit(m.unit)))return false;
@@ -177,16 +213,17 @@
             const priced=matching.filter(m=>!clashes.has(ktmCatalogKey(m))&&price(m).listNet>0&&!root.ktmMaterialCatalog?.onRequest(m));
             const candidates=c.pipe?priced:matching;
             const automatic=c.optional?null:
-                (c.pipe?preferredInstallPipe(priced,dimensions[c.key],price):null)||
+                (c.pipe?preferredInstallPipe(priced,dimensions[c.key],price,choices.copperPrefs):null)||
                 (priced.length===1?priced[0]:null);
             const selected=choices[c.key]==null?automatic:
-                choices[c.key]==='omit'?null:candidates.find(m=>comp(m.id,choices[c.key])||ktmCatalogKey(m)===choices[c.key])||null;
+                choices[c.key]==='omit'?null:candidates.find(m=>comp(m.id,choices[c.key])||ktmCatalogKey(m)===choices[c.key])||(c.pipe?automatic:c.key==='mount'?mounting.resolveLegacy(choices[c.key],candidates,materials):null);
             const pipeSize=c.pipe && dimensions[c.key] ? ' · '+dimensions[c.key]+'″' : '';
-            rows.push(build(selected,c.key,c.name+pipeSize,c.meter?metres:1,c.meter?'m':selected?.unit,candidates,c.optional));
+            rows.push(build(selected,c.key,c.name+pipeSize,c.meter?metres:c.key==='mount'?mounting.quantity(selected):1,c.meter?'m':selected?.unit,candidates,c.optional));
         }
         const issues=[];
         if(!technical&&(!installPipeDimensions.includes(dimensions.fluid)||!installPipeDimensions.includes(dimensions.gas)))issues.push('Rohrgrößen aus der Montageanleitung des gewählten Geräts wählen.');
         if(!Number.isFinite(metres)||metres<=0)issues.push('Leitungslänge in Metern eingeben.');
+        if(technical?.min&&metres>0&&metres<technical.min)issues.push('Leitungslänge unterschreitet die Herstellergrenze für dieses Set.');
         if(technical && metres>technical.max)issues.push('Leitungslänge überschreitet die Herstellergrenze für dieses Set.');
         if(rows[1]?.part && comp(rows[1].part.id,rows[2]?.part?.id))issues.push('Flüssigkeits- und Gasleitung getrennt prüfen.');
         for(const row of rows){
@@ -330,8 +367,8 @@
         if(presetProject!=null&&String(S.project)!==String(presetProject)){S.project=String(presetProject);S.room='';S.discount=null;S.confirmed=false;}
         const target=document.getElementById('contentArea');
         if(!target)return;
-        const [materials,projects,customers,rooms,dd,profiles,standardRabatt] = await Promise.all(['materials','projects','customers','rooms'].map(t=>db.getAll(t)).concat(
-            [getDealerDiscounts(),getSetting('ktmStandardProfiles','{}').then(x=>{try{return JSON.parse(x)||{};}catch{return {};}}),getMaterialCustomerDiscount()]));
+        const [materials,projects,customers,rooms,dd,profiles,standardRabatt,copperPrefs] = await Promise.all(['materials','projects','customers','rooms'].map(t=>db.getAll(t)).concat(
+            [getDealerDiscounts(),getSetting('ktmStandardProfiles','{}').then(x=>{try{return JSON.parse(x)||{};}catch{return {};}}),getMaterialCustomerDiscount(),readCopperPreferences()]));
         if(turn!==generation || app.currentPage!=='calc' || app.ktmRoute?.mode==='multi')return;
         const E=escapeHtml, cash=x=>x==null?'fehlt':formatCurrency(x), brand=m=>String(m.manufacturer||'').trim();
         const clashes=ktmCatalogConflicts(materials,dd);
@@ -354,7 +391,14 @@
         let requestedKW=S.requestedByRoom.get(heatKey)??'';
         const customer=project && customers.find(c=>comp(c.id,project.customerId));
         const key=model ? ktmCatalogKey(model) : '';
-        if(key!==S.profileKey){S.choices={...(profiles[key]||{})};S.profileKey=key;}
+        if(key!==S.profileKey){
+            S.choices={...(profiles[key]||{})};
+            // For a known size, the latest explicit stock choice takes precedence over old set profiles.
+            const dimensions=spec(model||{})||{fluid:S.choices.fluidDimension,gas:S.choices.gasDimension};
+            for(const f of ['fluid','gas'])if(copperPrefs[dimensions[f]])delete S.choices[f];
+            S.profileKey=key;
+        }
+        S.choices.copperPrefs=copperPrefs;
         const standard=model?ktmStandardRows(materials,model,S.choices,length,dd,discount):null;
         const issue=standard?.issues||[];
         if(model && (!Number.isFinite(discount)||discount<0||discount>=100))issue.push('Kundenrabatt muss zwischen 0 und unter 100 % liegen.');
@@ -381,13 +425,13 @@
           ${standard?`<div class="panel"><h3>4. Leitungslänge und Material</h3>
             <label>Leitungslänge in m<input id="ktmStdLength" type="number" step="0.1" min="0.1" inputmode="decimal" value="${E(S.length)}"></label>
             ${!standard.technical?`<div class="ktm-std-inputs"><label>Flüssigkeitsrohr laut Geräteunterlage<select data-stdpart="fluidDimension">${opt('','Rohrgröße wählen …',S.choices.fluidDimension)}${installPipeDimensions.map(x=>opt(x,x+'″',S.choices.fluidDimension)).join('')}</select></label><label>Gasrohr laut Geräteunterlage<select data-stdpart="gasDimension">${opt('','Rohrgröße wählen …',S.choices.gasDimension)}${installPipeDimensions.map(x=>opt(x,x+'″',S.choices.gasDimension)).join('')}</select></label></div>`:''}
-            <p>${standard.technical?`Rohrabmessungen aus der <a href="${standard.technical.source}" target="_blank" rel="noopener">Bosch-Montageanleitung</a>. `:'Rohrdimensionen vor Übernahme mit der Geräteunterlage abgleichen. '}
-            Bepreiste Standardartikel werden vorgeschlagen. Bei mehreren passenden Varianten bitte auswählen. Stromzuleitung, Pumpe, Bohrung, Zusatzfüllung und Montagezeit nur nach tatsächlichem Bedarf.</p>
+            <p>${standard.technical?`Rohrabmessungen aus der <a href="${standard.technical.source}" target="_blank" rel="noopener">${E(standard.technical.sourceName)}</a>. `:'Rohrdimensionen vor Übernahme mit der Geräteunterlage abgleichen. '}
+            Bei Kupfer merkt sich KTM deine Artikelauswahl je Rohrgröße für die nächste Berechnung. Andere Standardartikel kommen aus deinem Materialstamm. Stromzuleitung, Pumpe, Bohrung, Zusatzfüllung und Montagezeit nur nach tatsächlichem Bedarf.</p>
             ${standard.rows.map(r=>`<div class="ktm-std-row"><label>${E(r.title)}${r.key==='device'?`<strong>${E(r.part?.name||'')}</strong>`:
              `<select data-stdpart="${r.key}">${opt('',r.candidates.length?'Artikel wählen …':'Kein passender Katalogartikel',r.part?.id||'')}${r.optional?opt('omit','Nicht übernehmen',S.choices[r.key]):''}
              ${r.candidates.map(m=>{const p=ktmCatalogPrice(m,dd,discount,r.unit||m.unit);
              return opt(m.id,[m.name,m.articleNumber,m.size,m.bundleLength?m.bundleLength+' m/Gebinde':'',p.known?cash(p.listNet)+' netto':'Preis fehlt'].filter(Boolean).join(' · '),r.part?.id);}).join('')}</select>`}</label>
-             ${r.part?`<div class="ktm-std-line"><span>${r.qty.toLocaleString('de-AT')} ${E(r.unit||'')}</span><span>Liste netto: <strong>${r.conflict?'Konflikt':cash(r.price.listNet)}</strong></span><span>Kunde brutto: <strong>${r.conflict?'Konflikt':cash(r.price.saleGross)}</strong></span><span>EK: ${r.conflict?'Konflikt':r.price.ekGross==null?'Rabatt/EK nicht bekannt':cash(r.price.ekNet)+' netto · '+cash(r.price.ekGross)+' brutto'}</span><button type="button" class="btn btn-sm btn-outline" data-std-detail="${E(String(r.part.id))}">Im Materialstamm</button></div>`:''}</div>`).join('')}
+             ${r.part?`<div class="ktm-std-line"><span>${r.qty.toLocaleString('de-AT')} ${E(r.unit||'')}</span><span>Liste netto je Einheit: <strong>${r.conflict?'Konflikt':cash(r.price.listNet)}</strong></span>${r.key==='mount'&&!r.conflict&&r.price.known?'<span>Position netto: <strong>'+cash(r.price.saleNet*r.qty)+'</strong></span>':''}<span>Kunde brutto: <strong>${r.conflict?'Konflikt':cash(r.price.saleGross)}</strong></span><span>EK: ${r.conflict?'Konflikt':r.price.ekGross==null?'Rabatt/EK nicht bekannt':cash(r.price.ekNet)+' netto · '+cash(r.price.ekGross)+' brutto'}</span><button type="button" class="btn btn-sm btn-outline" data-std-detail="${E(String(r.part.id))}">Im Materialstamm</button></div>`:''}</div>`).join('')}
             <div data-std-duct></div>
             ${issues.length?`<ul class="ktm-std-issues">${issues.map(x=>`<li>${E(x)}</li>`).join('')}</ul>`:`<div class="ktm-std-total">Netto nach Rabatt <strong>${cash(calc.netAfter)}</strong> · USt. <strong>${cash(calc.vatAmount)}</strong> · Kunde brutto <strong>${cash(calc.total)}</strong></div>`}
             <label class="ktm-std-confirm"><input id="ktmStdConfirm" type="checkbox" ${S.confirmed?'checked':''}> Maße, Leitungen und ausgewählte Standardartikel für dieses Projekt geprüft.</label>
@@ -450,13 +494,23 @@
         bind('ktmStdBrand','brand',()=>{S.capacity='';S.model='';});bind('ktmStdKW','capacity',()=>S.model='');
         bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';S.discount=null;});bind('ktmStdRoom','room');bind('ktmStdDiscount','discount',()=>{if(S.discount==='')S.discount=null;});bind('ktmStdSet','model');
         q('ktmStdConfirm')?.addEventListener('change',e=>{S.confirmed=e.target.checked;const save=q('ktmStdSave');if(save)save.disabled=!(ready&&customer&&S.confirmed&&!S.busy);const add=q('ktmStdAddProject');if(add)add.disabled=!(ready&&project&&S.confirmed&&!S.busy);});
-        target.querySelectorAll('[data-stdpart]').forEach(x=>x.onchange=()=>{const field=x.dataset.stdpart;S.choices[field]=x.value;if(field.endsWith('Dimension'))delete S.choices[field.replace('Dimension','')];S.confirmed=false;redraw();});
+        target.querySelectorAll('[data-stdpart]').forEach(x=>x.onchange=async()=>{
+            const field=x.dataset.stdpart;
+            S.choices[field]=x.value||undefined;
+            if(field.endsWith('Dimension'))delete S.choices[field.replace('Dimension','')];
+            S.confirmed=false;
+            for(const id of ['ktmStdAddProject','ktmStdSave'])if(q(id))q(id).disabled=true;
+            const pipe=['fluid','gas'].includes(field)?standard?.rows.find(r=>r.key===field)?.candidates.find(m=>comp(m.id,x.value)):null;
+            if(pipe)try { await rememberInstallPipe(installPipeDimension(pipe),pipe); }
+            catch { showToast('Kupfer-Standard konnte nicht gespeichert werden.', 'warning'); }
+            redraw();
+        });
         target.querySelectorAll('[data-std-detail]').forEach(x=>x.onclick=()=>app.openMaterialDetail(parseId(x.dataset.stdDetail)));
         q('ktmStdRemember')?.addEventListener('click',async()=>{
             if(!standard||!key)return;
             const configured={};
             if(!standard.technical)for(const f of ['fluidDimension','gasDimension'])if(installPipeDimensions.includes(S.choices[f]))configured[f]=S.choices[f];
-            for(const r of standard.rows)if(r.key!=='device'&&r.part&&!r.conflict) configured[r.key]=ktmCatalogKey(r.part);
+            for(const r of standard.rows)if(!['device','fluid','gas'].includes(r.key)&&r.part&&!r.conflict) configured[r.key]=ktmCatalogKey(r.part);
             if (!(await showConfirm('Diese Artikel künftig für genau dieses Klimaset vorschlagen? Es werden keine Preise geändert.', {title:'Standardmaterial merken',okText:'Zuordnung speichern'})))return;
             const raw=await getSetting('ktmStandardProfiles','{}');const prev=JSON.parse(raw)||{};
             await setSetting('ktmStandardProfiles',JSON.stringify({...prev,[key]:configured}));

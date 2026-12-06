@@ -1,6 +1,7 @@
 /* Quattro: project-oriented draft + explicit material confirmation. */
 (function(root){
   'use strict';
+  const mounting=root.ktmMounting||(typeof module!=='undefined'?require('./45-ktm-mount'):null);
   const ODU='MU4R27.U42';
   const manufacturer='https://gscs-b2c.lge.com/open/downloadFile?fileId=VzhMNL7gZhOf7QvS9rUo8A#page=16';
   const models={'AA09SP.NS1':{class:9,nominal:2.5,label:'2,5 kW · LG AA09SP.NS1'},'AA12SP.NS1':{class:12,nominal:3.5,label:'3,5 kW · LG AA12SP.NS1'}};
@@ -128,6 +129,7 @@
     const categoryOK=path.includes(key(cat))||(id==='duct'&&path.some(c=>/^kabelkanal|^kabelkanäl|^montagekanal/.test(c)))
       ||((id==='liquid'||id==='gas')&&path.some(c=>/^kupferrohr|^rohrsystem/.test(c)));
     if(!categoryOK)return false;
+    if(id==='bracket')return mounting.eligible(m);
     if(want==='m'&&!meter(m)||want==='Stk'&&!['stk','set'].includes(root.ktmCatalogUnit(m.unit)))return false;
     if(id==='liquid')return matchedPipe(m,'1/4');
     if(id==='gas')return matchedPipe(m,'3/8');
@@ -135,7 +137,6 @@
     if(id==='mains')return /zuleitung|installationskabel|\bnym\b/.test(key(m.name))&&!/kommunikation|verbindungsleitung|steuerleitung/.test(key(m.name));
     if(id==='drain')return /kondensat.*schlauch|schlauch/.test(key(m.name));
     if(id==='duct')return /kanal|duct/.test(key(m.name))&&!/bogen|deckel|endstuck|endstück|abschluss|verbinder|abzweig|kappe|winkel/.test(key(m.name));
-    if(id==='bracket')return /konsole|standfuss|big foot|bodenkonsole/.test(key(m.name));
     return false;
   }
   function exactMultiArticle(materials,code){
@@ -196,13 +197,13 @@
       const eligibleRows=isPipe&&!pipesKnown?[]:materials.filter(m=>active(m)&&eligible(m,d));
       const unique=new Map();
       for(const m of eligibleRows)if(!unique.has(root.ktmCatalogKey(m)))unique.set(root.ktmCatalogKey(m),m);
-      const price=m=>installPrice(m,discounts,unit);
+      const price=m=>installPrice(m,discounts,id==='bracket'?m.unit:unit);
       const opts=[...unique.values()].filter(m=>!isPipe||price(m).listNet>0&&!conflict.has(root.ktmCatalogKey(m)));
       const chosen=s.materials[id];
       const proposed=opts.filter(m=>!conflict.has(root.ktmCatalogKey(m))&&price(m).listNet>0);
       const dimension=id==='liquid'?'1/4':id==='gas'?'3/8':null;
-      const preferred=dimension?root.ktmInstallMaterials.preferredPipe(proposed,dimension,price):null;
-      const selected=chosen!=null?opts.find(m=>String(m.id)===String(chosen)):preferred||(proposed.length===1?proposed[0]:null);
+      const preferred=dimension?root.ktmInstallMaterials.preferredPipe(proposed,dimension,price,s.copperPreferences):null;
+      const selected=chosen!=null?opts.find(m=>String(m.id)===String(chosen))||(id==='bracket'?mounting.resolveLegacy(chosen,opts,materials):null):preferred||(proposed.length===1?proposed[0]:null);
       pick[id]={opts,selected};
     }
     function line(group,label,m,unit,qty){
@@ -226,7 +227,7 @@
     const outside=s.rooms.length;
     line(outside,'Außengerät '+[devices.brand,code(devices.outer)].filter(Boolean).join(' '),devices.outer,'Stk',1);
     line(outside,partDefs[5][1],pick.mains.selected,'m',number(s.mains));
-    if(s.mount==='bracket')line(outside,partDefs[6][1],pick.bracket.selected,'Stk',1);
+    if(s.mount==='bracket'){const mount=pick.bracket.selected;line(outside,partDefs[6][1],mount,mount?.unit||'Stk',mounting.quantity(mount));}
     return {warnings,lines,groups,pick,total,compatible,namesValid,devices,ready:warnings.length===0&&lines.every(l=>!l.problem)};
   }
   // Keep the offer quantity in metres. Only the purchase preview uses whole rods.
@@ -376,7 +377,7 @@
     const host=document.createElement('section');host.className='ktm-standard kq';
     contentArea.replaceChildren(host);
     host.innerHTML='<p>Projekt und Katalog werden geladen …</p>';
-    let [customers,materials,dd,project,templates]=await Promise.all([db.getAll('customers'),db.getAll('materials'),getDealerDiscounts(),currentId?db.get('projects',currentId):null,loadTemplates()]);
+    let [customers,materials,dd,project,templates,copperPreferences]=await Promise.all([db.getAll('customers'),db.getAll('materials'),getDealerDiscounts(),currentId?db.get('projects',currentId):null,loadTemplates(),root.ktmInstallMaterials.readCopperPreferences()]);
     if(!host.isConnected||app.currentPage!=='calc'||app.ktmRoute?.mode!=='multi')return;
     const existing=project?.calcData?.quattro;
     const base=fresh();
@@ -385,6 +386,7 @@
     const s=workInProgress.get(routeKey)||(saved?{...base,...saved,
       brand:saved.brand??'LG',outdoor:saved.outdoor??existing.model??ODU}:base);
     for(const r of s.rooms)r.heat={...root.ktmHeat.emptyHeat(),...r.heat};
+    s.copperPreferences=copperPreferences;
     workInProgress.set(routeKey,s);
     if(project?.customerId)s.customerId=String(project.customerId);
     if(!s.customerId&&customers.length===0)s.mode='new';
@@ -456,6 +458,7 @@
       });
       zone.append(card);
     }
+    const mountCaption=(m,id)=>[m.name,m.articleNumber,m.size,id==='bracket'?(mounting.quantity(m)+' '+m.unit+' je Außengerät'):''].filter(Boolean).join(' · ');
     const pickHost=host.querySelector('.kq-template + .kq-materials');const pickFields={};
     const first=evaluate(s,materials,dd);
     for(const [id,title,,,] of partDefs){
@@ -463,9 +466,18 @@
       label.textContent=title+' ';
       const x=document.createElement('select');
       x.add(new Option('Artikel wählen …',''));
-      for(const m of first.pick[id].opts)x.add(new Option([m.name,m.articleNumber,m.size].filter(Boolean).join(' · '),String(m.id)));
+      for(const m of first.pick[id].opts)x.add(new Option(mountCaption(m,id),String(m.id)));
       x.value=String(first.pick[id].selected?.id||'');
-      x.addEventListener('change',()=>{s.materials[id]=x.value;change();});
+      x.addEventListener('change',async()=>{
+        s.materials[id]=x.value;change();
+        if(id!=='gas'&&id!=='liquid')return;
+        const chosen=current.pick[id].selected;
+        if(!chosen)return;
+        try{
+          await root.ktmInstallMaterials.rememberInstallPipe(id==='liquid'?'1/4':'3/8',chosen);
+          s.copperPreferences=await root.ktmInstallMaterials.readCopperPreferences();
+        }catch(e){if(host.isConnected)showToast('Rohrstandard konnte nicht gespeichert werden.', 'error');}
+      });
       pickFields[id]=x;label.append(x);pickHost.append(label);
     }
     let current,busy=false,priceView='',templateBusy=false,pending=false;
@@ -673,7 +685,7 @@
         const ids=JSON.stringify(opts.map(m=>[m.id,m.name,m.size,m.articleNumber]));
         if(x.dataset.options!==ids){
           x.replaceChildren(new Option(opts.length?'Artikel wählen …':'Kein passender Artikel mit geeigneter Einheit', ''),
-            ...opts.map(m=>new Option([m.name,m.articleNumber,m.size].filter(Boolean).join(' · '),String(m.id))));
+            ...opts.map(m=>new Option(mountCaption(m,id),String(m.id))));
           x.dataset.options=ids;
         }
         const value=String(selected?.id||'');

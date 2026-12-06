@@ -119,3 +119,52 @@ console.log('OK: Standardpreise, Gebinde, Bosch 5 m, Konflikte und Schiessl-Raba
     assert.deepEqual(specified.rows.find(r=>r.key==='gas').candidates.map(m=>m.id),['gas']);
     assert.deepEqual(specified.issues,[]);
 }
+{
+    const lg={...set,manufacturer:'LG',name:'Standard II Set 3,5 kW',size:'3,5',
+        articleNumber:'EZ12CYN.CSJI+EZ12CYU.CA3I',bauart:null};
+    const official={...lg,articleNumber:'EZ12CYU.CA31 + EZ12CYN.CSJ1'};
+    const different={...lg,articleNumber:'EZ12CYN.CSJ1+EZ09CYU.CA31'};
+    const bosch={...set,size:'5,3',articleNumber:'A00.7031'};
+    const spare=mat('spare','Kupferrohr isoliert 3/8″','Kupfer & Rohrsysteme','m',6,{size:'3/8',articleNumber:'SPARE'});
+    const half=mat('half','Kupferrohr isoliert 1/2″','Kupfer & Rohrsysteme','m',9,{size:'1/2',articleNumber:'HALF'});
+    const prefs={'3/8':ktmCatalogKey(spare)};
+    const stock=[...mats.filter(m=>m.id!=='wrong'),spare,half];
+    for(const device of [lg,official,set]) {
+        const rows=ktmStandardRows(stock,device,{copperPrefs:prefs},5,{},0);
+        assert.equal(rows.technical.gas,'3/8');
+        assert.equal(rows.rows.find(r=>r.key==='gas').part.id,spare.id);
+        const uncatalogued=ktmStandardRows([...mats,half],device,{copperPrefs:prefs},5,{},0);
+        assert.equal(uncatalogued.rows.find(r=>r.key==='gas').part.id,'gas');
+    }
+    assert.equal(ktmStandardRows(stock,different,{},5,{},0).technical,null);
+    assert.ok(ktmStandardRows(stock,lg,{},2,{},0).issues.some(i=>i.includes('unterschreitet')));
+    assert.ok(ktmStandardRows(stock,lg,{},16,{},0).issues.some(i=>i.includes('überschreitet')));
+    assert.equal(ktmStandardRows(stock,bosch,{copperPrefs:prefs},5,{},0).rows.find(r=>r.key==='gas').part.id,half.id);
+    assert.ok(ktmStandardRows(stock,bosch,{},31,{},0).issues.some(i=>i.includes('überschreitet')));
+}
+(async ()=>{
+    const settings=new Map();
+    global.getSetting=async (k,fallback)=>settings.get(k)??fallback;
+    global.setSetting=async (k,v)=>settings.set(k,v);
+    const {rememberInstallPipe,readCopperPreferences}=global.ktmInstallMaterials;
+    const gas=mats.find(m=>m.id==='gas'),liquid=mats.find(m=>m.id==='liq');
+    await Promise.all([rememberInstallPipe('3/8',gas),rememberInstallPipe('1/4',liquid),rememberInstallPipe('1/2',gas)]);
+    assert.deepEqual(await readCopperPreferences(),{'1/4':ktmCatalogKey(liquid),'3/8':ktmCatalogKey(gas)});
+    console.log('OK: Kupfer-Standard je Durchmesser, exakte LG/Bosch-Anschlüsse und Leitungsgrenzen.');
+})().catch(err=>{console.error(err);process.exitCode=1;});
+{
+    const mountCatalog=[
+        ...mats,
+        mat('foot','LC Standfuß 600','Befestigung & Montage/Standfüße','Stk',38.29,{articleNumber:'109334'}),
+        mat('oldfoot','Sumo LC Standfuß 600','Befestigung & Montage/Standfüße','Set',38.29,{articleNumber:'109 334'}),
+        mat('wall','Wandkonsole Außengerät','Befestigung & Montage/Konsolen','Stk',25),
+        mat('baseline','Big Foot Konsole','Befestigung & Montage/Konsolen','Stk',39)
+    ];
+    const projectKit=ktmStandardRows(mountCatalog,set,{mount:'oldfoot'},5,{},0);
+    const pos=ktmStandardOfferData(projectKit.rows,0).find(l=>l.materialId==='foot');
+    assert.equal(pos.quantity,2);
+    assert.equal(pos.unit,'Stk');
+    assert.equal(pos.price,38.29);
+    assert.equal(ktmStandardRows(mountCatalog,set,{mount:'wall'},5,{},0).rows.find(l=>l.key==='mount').qty,1);
+    assert.equal(ktmStandardRows(mountCatalog,set,{mount:'baseline'},5,{},0).rows.find(l=>l.key==='mount').qty,2);
+}

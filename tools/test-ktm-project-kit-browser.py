@@ -35,7 +35,11 @@ with sync_playwright() as pw:
       ['L3','Isoliertes Kupferrohr 3/8″ · andere Serie','Kupfer & Rohrsysteme/Kupferrohre','m','3/8″',5,'Test','ANDERS',{}],
       ['K1','Kommunikationskabel','Elektroinstallation','m','',2,'Test','K1',{}],
       ['S1','Kondensatschlauch','Kondensat/Kondensatschläuche','m','',3,'Test','S1',{}],
-      ['KK1','Kabelkanal','Kabelkanäle','Stange','80×60',24,'Test','KK1',{bundleLength:2}]
+      ['KK1','Kabelkanal','Kabelkanäle','Stange','80×60',24,'Test','KK1',{bundleLength:2}],
+      ['KM1','Optimal Kanal 80×60','Kabelkanäle/Rohrleitungskanäle','m','',10.7,'Test','410 0200',{}],
+      ['F1','LC Standfuß 600','Befestigung & Montage/Standfüße','Stk','',38.29,'SUMO','109334',{}],
+      ['F2','Sumo LC Standfuß 600','Befestigung & Montage/Standfüße','Set','',38.29,'SUMO','109 334',{}],
+      ['WC1','Wandkonsole Außengerät','Befestigung & Montage/Konsolen','Stk','',30,'Test','WC1',{}]
     ];
     for(const [id,name,category,unit,size,sellingPrice,manufacturer,articleNumber,extra] of rows)
       await db.addLocalOnly('materials',{id,name,category,unit,size,sellingPrice,manufacturer,articleNumber,...extra});
@@ -49,6 +53,21 @@ with sync_playwright() as pw:
   assert page.locator('[data-stdpart="fluid"]').input_value()=='L1'
   assert page.locator('[data-stdpart="gas"]').input_value()=='L2'
   assert page.locator('[data-stdpart="drain"]').input_value()=='S1'
+  page.locator('[data-stdpart="duct"]').select_option('KM1')
+  foot=page.locator('[data-stdpart="mount"]')
+  assert foot.locator('option[value="F2"]').count()==0
+  foot.select_option('F1')
+  row=foot.locator('xpath=ancestor::div[contains(@class,"ktm-std-row")]')
+  assert '2 Stk' in row.inner_text() and '76,58' in row.inner_text()
+  foot.select_option('WC1')
+  assert '1 Stk' in row.inner_text()
+  foot.select_option('omit')
+  footer=page.get_by_label('Kabelkanal aus dem Materialstamm (optional)')
+  assert footer.input_value()=='KM1'
+  assert '53,50' in page.locator('[data-std-duct]').inner_text()
+  page.get_by_label('Verifizierte Länge pro Stange (m)').fill('2')
+  assert '3 × 2 m = 6 m' in page.locator('[data-std-duct]').inner_text()
+  page.locator('[data-stdpart="duct"]').select_option('KK1')
   page.locator('#ktmStdDiscount').fill('20')
   page.locator('#ktmStdDiscount').press('Tab')
   page.locator('#ktmStdConfirm').check()
