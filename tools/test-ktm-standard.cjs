@@ -35,6 +35,15 @@ assert.match(ktmStandardRows([...mats,clash],set,{},5,{},20).issues.join(' '),/P
 const missing=mats.map(x=>x.id==='duct'?{...x,sellingPrice:0}:x);
 assert.match(ktmStandardRows(missing,set,{},5,{},20).issues.join(' '),/Netto-Listenpreis fehlt/);
 
+{
+    const hose={unit:'Bund',bundleLength:30,sellingPrice:55.93,supplier:'Climastore'};
+    const rates={'Lieferant:Klimastore':50};
+    assert.equal(ktmCatalogPrice(hose,rates,0).ekGross,33.56);
+    assert.equal(ktmCatalogPrice(hose,rates,0,'m').ekGross,1.12);
+    assert.equal(ktmCatalogPrice(hose,rates,0,'m').saleGross,2.23);
+    assert.equal(ktmCatalogPrice(hose,{...rates,'Lieferant:Climastore':0},0).ekGross,67.12);
+    assert.equal(ktmCatalogPrice({...hose,supplier:'Schiessl'},rates,0).ekGross,null);
+}
 const priceGroup = {sellingPrice:100,unit:'Stk',manufacturer:'LG',supplier:'Klimastore'};
 const rates = {'Lieferant:Klimastore':30,LG:20,Meterware:100,'4156':100};
 assert.equal(ktmCatalogPrice(priceGroup,rates).ekNet,70);

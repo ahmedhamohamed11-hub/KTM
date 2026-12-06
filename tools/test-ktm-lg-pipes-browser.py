@@ -32,6 +32,13 @@ with sync_playwright() as pw:
     for(const [id,size,code] of [['liq','1/4','109545'],['gas1','3/8','525 0306'],['gas2','3/8','G2'],['half','1/2','109547']])
       await db.addLocalOnly('materials',{id,name:'Kupferrohr isoliert '+size+' '+id,size,articleNumber:code,
         unit:'m',category:'Kupfer & Rohrsysteme',sellingPrice:7,purchasePrice:3});
+    await setSetting('dealerDiscounts',JSON.stringify({'Lieferant:Klimastore':50}));
+    window.__ktmDealerDiscounts=null;
+    await db.addLocalOnly('materials',{id:'small',name:'Kleinmaterial',articleNumber:'Universal',
+      unit:'Satz',category:'Befestigung & Montage/Befestigungsmaterial',sellingPrice:6.5,purchasePrice:2.2});
+    await db.addLocalOnly('materials',{id:'hose',name:'PVC-Kondensatschlauch Ø 16 mm',articleNumber:'116237',
+      supplier:'Climastore',unit:'Bund',bundleLength:30,category:'Kondensat/Kondensatschläuche',
+      sellingPrice:55.93,purchasePrice:0,priceIncludesVat:false});
     app.navigate('calc');
   }""")
   page.locator('#ktmStdBrand').select_option('LG')
@@ -42,6 +49,13 @@ with sync_playwright() as pw:
   assert 'LG-Datenblatt' in page.get_by_role('link',name='LG-Datenblatt',exact=False).inner_text()
   expect(page.locator('[data-stdpart="fluid"]')).to_have_value('liq')
   expect(gas).to_have_value('gas1')
+  small=page.locator('[data-stdpart="small"]')
+  small.select_option('small')
+  expect(small).to_have_value('small')
+  expect(small.locator('option:checked')).to_contain_text('6,50 € Liste netto/Satz')
+  hose=page.locator('[data-stdpart="drain"]')
+  expect(hose.locator('option:checked')).to_contain_text('1,86 € Liste netto/m')
+  expect(hose.locator('xpath=ancestor::div[contains(@class,"ktm-std-row")]')).to_contain_text('0,93 € netto · 1,12 € brutto')
   gas.select_option('gas2')
   page.locator('#ktmStdKW').select_option('5')
   expect(gas).to_have_value('half')
@@ -54,5 +68,5 @@ with sync_playwright() as pw:
   gas.wait_for()
   assert "G2" in gas.locator("option:checked").inner_text()
   assert not errors, errors
-  print('OK 390 px: exact LG 2.5/3.5/5 kW sets select matching catalogue pipes; changed 3/8 persisted and reused for Bosch.')
+  print('OK 390 px: catalogue pipe selection, Kleinmaterial in Satz, and hose list price distinguished from procurement.')
   b.close()

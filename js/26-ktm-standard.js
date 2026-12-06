@@ -199,7 +199,7 @@
         if(c.key==='mount')return mounting.eligible(m);
         if(c.key==='duct' && /bogen|deckel|formteile|endst[üu]ck|abschluss|verbinder|abzweig|kappe|winkel/i.test(m.name||''))return false;
         if(c.meter&&!configuredMeter(m)) return false;
-        if(!c.meter&&!['set','stk','psch','pauschal'].includes(root.ktmCatalogUnit(m.unit)))return false;
+        if(!c.meter&&!(c.key==='small'?['set','satz','stk','psch','pauschal']:['set','stk','psch','pauschal']).includes(root.ktmCatalogUnit(m.unit)))return false;
         if(c.pipe) {
             const d=installPipeDimension(m);
             if(!d)return false;
@@ -440,9 +440,10 @@
             Bei Kupfer merkt sich KTM deine Artikelauswahl je Rohrgröße für die nächste Berechnung. Andere Standardartikel kommen aus deinem Materialstamm. Stromzuleitung, Pumpe, Bohrung, Zusatzfüllung und Montagezeit nur nach tatsächlichem Bedarf.</p>
             ${standard.rows.map(r=>`<div class="ktm-std-row"><label>${E(r.title)}${r.key==='device'?`<strong>${E(r.part?.name||'')}</strong>`:
              `<select data-stdpart="${r.key}">${opt('',r.candidates.length?'Artikel wählen …':'Kein passender Katalogartikel',r.part?.id||'')}${r.optional?opt('omit','Nicht übernehmen',S.choices[r.key]):''}
-             ${r.candidates.map(m=>{const p=ktmCatalogPrice(m,dd,discount,r.unit||m.unit);
-             return opt(m.id,[m.name,m.articleNumber,m.size,m.bundleLength?m.bundleLength+' m/Gebinde':'',p.known?cash(p.listNet)+' netto':'Preis fehlt'].filter(Boolean).join(' · '),r.part?.id);}).join('')}</select>`}</label>
-             ${r.part?`<div class="ktm-std-line"><span>${r.qty.toLocaleString('de-AT')} ${E(r.unit||'')}</span><span>Liste netto je Einheit: <strong>${r.conflict?'Konflikt':cash(r.price.listNet)}</strong></span>${r.key==='mount'&&!r.conflict&&r.price.known?'<span>Position netto: <strong>'+cash(r.price.saleNet*r.qty)+'</strong></span>':''}<span>Kunde brutto: <strong>${r.conflict?'Konflikt':cash(r.price.saleGross)}</strong></span><span>EK: ${r.conflict?'Konflikt':r.price.ekGross==null?'Rabatt/EK nicht bekannt':cash(r.price.ekNet)+' netto · '+cash(r.price.ekGross)+' brutto'}</span><button type="button" class="btn btn-sm btn-outline" data-std-detail="${E(String(r.part.id))}">Im Materialstamm</button></div>`:''}</div>`).join('')}
+             ${r.candidates.map(m=>{const unit=r.unit==='m'?'m':m.unit;
+             const p=ktmCatalogPrice(m,dd,discount,unit);
+             return opt(m.id,[m.name,m.articleNumber,m.size,m.bundleLength?m.bundleLength+' m/Gebinde':'',p.known?cash(p.listNet)+' Liste netto/'+unit:'Preis fehlt'].filter(Boolean).join(' · '),r.part?.id);}).join('')}</select>`}</label>
+             ${r.part?`<div class="ktm-std-line"><span>${r.qty.toLocaleString('de-AT')} ${E(r.unit||'')}</span><span>Liste netto je Einheit: <strong>${r.conflict?'Konflikt':cash(r.price.listNet)}</strong></span>${r.key==='mount'&&!r.conflict&&r.price.known?'<span>Position netto: <strong>'+cash(r.price.saleNet*r.qty)+'</strong></span>':''}<span>Kunde brutto: <strong>${r.conflict?'Konflikt':cash(r.price.saleGross)}</strong></span><span>EK: ${r.conflict?'Konflikt':r.price.ekGross==null?'Rabatt/EK nicht bekannt':cash(r.price.ekNet)+' netto · '+cash(r.price.ekGross)+' brutto'+(r.unit?' je '+E(r.unit):'')}</span><button type="button" class="btn btn-sm btn-outline" data-std-detail="${E(String(r.part.id))}">Im Materialstamm</button></div>`:''}</div>`).join('')}
             <div data-std-duct></div>
             ${issues.length?`<ul class="ktm-std-issues">${issues.map(x=>`<li>${E(x)}</li>`).join('')}</ul>`:`<div class="ktm-std-total">Netto nach Rabatt <strong>${cash(calc.netAfter)}</strong> · USt. <strong>${cash(calc.vatAmount)}</strong> · Kunde brutto <strong>${cash(calc.total)}</strong></div>`}
             <label class="ktm-std-confirm"><input id="ktmStdConfirm" type="checkbox" ${S.confirmed?'checked':''}> Maße, Leitungen und ausgewählte Standardartikel für dieses Projekt geprüft.</label>

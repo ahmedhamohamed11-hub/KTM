@@ -61,9 +61,13 @@
         const byName = (key) => percent(discountEntry(discounts,key)?.[1]);
         const supplierName=ktmCatalogSupplier(m);
         const manufacturer=ktmIsManufacturerLabel(m?.manufacturer)?m.manufacturer:'';
-        const supplier = ktmIsSupplierLabel(supplierName) && manufacturer ? byName(supplierName+'|'+manufacturer) : null;
+        const isClimastore=/^[ck]lima[ -]?store$/.test(supplierName);
+        const supplierNames=isClimastore?[...new Set([supplierName,'climastore','klimastore','clima store','klima store','clima-store','klima-store'])]:[supplierName];
+        const supplierRate=(key)=>ktmIsSupplierLabel(supplierName)
+            ? supplierNames.map(name=>byName(key(name))).find(value=>value!=null)??null : null;
+        const supplier = manufacturer ? supplierRate(name=>name+'|'+manufacturer) : null;
         const brand=manufacturer?byName(manufacturer):null;
-        const supplierDefault=ktmIsSupplierLabel(supplierName)?byName('Lieferant:'+supplierName):null;
+        const supplierDefault=supplierRate(name=>'Lieferant:'+name);
         const dealer = specific ?? supplier ?? supplierDefault ?? brand;
         const buyer = percent(customerDiscountPercent) ?? 0;
         const listNet = divisor && catalogueNet != null ? catalogueNet/divisor : null;
