@@ -83,6 +83,7 @@ const file = x => fs.readFileSync(path.join(__dirname,'..','js',x),'utf8');
                     delete:()=>({eq:async()=>mode==='blocked'?{error:{message:'Offline-delete denied (synthetic)'}}:{error:null}}),
                     upsert:(row)=>({select:async()=>{
                         requests.push([table,{...row}]);
+                        if(table==='invoices'){ assert.equal(Object.hasOwn(row,'ekOverride'),false); assert.equal(Object.hasOwn(row,'ek_override'),false); }
                         if(mode==='blocked'&&table==='projects')return {data:null,error:{message:'synthetic rejection'}};
                         if(mode==='unconfirmed'&&table==='projects')return {data:[],error:null};
                         if(mode==='partial'&&table==='projects'&&Object.hasOwn(row,'notes'))return {data:null,error:{message:"Could not find the 'notes' column"}};
@@ -130,6 +131,37 @@ const file = x => fs.readFileSync(path.join(__dirname,'..','js',x),'utf8');
         mode='normal';
         assert.equal((await t.initialFullSync()).mode,'synced');
         assert.match(panel.querySelector('[data-kbk-sync]').textContent,/Synchronisiert/);
+
+        // Four legacy partial uploads: these EK amounts are intentionally local.
+        const fixtures = [0, 330.42, 995.30, 30].map((ekOverride,i) => ({
+            id:'local-ek-fixture-'+i, invoiceNumber:'TEST-'+i, totalGross:120, ekOverride,
+            _synced:true, _ktmSyncMissing:['ekOverride'], updatedAt:'2026-01-03T00:00:00.000Z'
+        }));
+        for(const row of fixtures) await t.db.putLocalOnly('invoices',row);
+        remote.invoices=fixtures.map(r=>({id:r.id, invoice_number:r.invoiceNumber, total_gross:r.totalGross,
+            ek_override:999, updated_at:'2026-01-04T00:00:00.000Z'}));
+        const firstReq=requests.length;
+        const clean=await t.initialFullSync();
+        assert.equal(clean.mode,'synced');
+        assert.match(clean.detail,/Manuell erfasste Rechnungs-Einkaufspreise: nur auf diesem Gerät/);
+        assert.equal(requests.slice(firstReq).filter(([table])=>table==='invoices').length,0);
+        for(const row of fixtures) assert.equal((await t.db.get('invoices',row.id)).ekOverride,row.ekOverride);
+        const first=fixtures[0].id;
+        await t.handleRemoteChange({table:'invoices',eventType:'UPDATE',new:{id:first, ekOverride:9999,
+            total_gross:120,updated_at:'2026-01-05T00:00:00.000Z'}});
+        const editing=await t.db.get('invoices',first);
+        assert.equal(editing.ekOverride,0);
+        await t.db.putLocalOnly('invoices',{...editing,_synced:false,ekOverride:17,ek_override:649});
+        assert.equal((await t.initialFullSync()).mode,'synced');
+        assert.equal((await t.db.get('invoices',first)).ekOverride,17);
+        assert.equal((await t.db.get('invoices',first))._ktmSyncMissing,undefined);
+        const outbound=requests.find(([table,row])=>table==='invoices'&&row.id===first)[1];
+        assert.equal(outbound.total_gross,120);
+        const other=await t.db.get('invoices',fixtures[1].id);
+        await t.db.putLocalOnly('invoices',{...other,_ktmSyncMissing:['ekOverride','another_required_field']});
+        assert.equal((await t.refreshKtmSyncStatus()).mode,'error');
+        await t.db.putLocalOnly('invoices',other);
+        await t.refreshKtmSyncStatus();
         cb('CHANNEL_ERROR');
         assert.equal(t.getKtmSyncStatus().mode,'pending');
         online=false;

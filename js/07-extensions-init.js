@@ -5869,20 +5869,24 @@
                     <div class="form-group">
                         <label>Tatsächlicher Einkauf für diese Rechnung (€)</label>
                         <input type="number" step="0.01" min="0" id="poAmount" value="${iv.ekOverride != null && iv.ekOverride !== '' ? Number(iv.ekOverride).toFixed(2) : (zeile ? zeile.berechnet.toFixed(2) : '')}">
-                        <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">Berechnet aus den Materialpreisen: ${formatCurrency(zeile ? zeile.berechnet : 0)}. Trag hier den echten Betrag laut Lieferantenrechnung ein, wenn er abweicht.</div>
+                        <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">Berechnet aus den Materialpreisen: ${formatCurrency(zeile ? zeile.berechnet : 0)}. Trag hier den echten Betrag laut Lieferantenrechnung ein, wenn er abweicht. Manuelle Einkaufspreise bleiben auf diesem Gerät und werden nicht über die Cloud geteilt.</div>
                     </div>
                     ${iv.ekOverride != null && iv.ekOverride !== '' ? `<button type="button" class="btn btn-sm" id="poReset" style="margin-top:4px;">↺ Auf berechneten Wert zurücksetzen</button>` : ''}`,
                     async (ov) => {
                         const v = parseFloat(ov.querySelector('#poAmount').value);
-                        iv.ekOverride = (v >= 0) ? v : null;
-                        await db.put('invoices', iv);
+                        const current = await db.get('invoices', invoiceId);
+                        if (!current) { showToast('Diese Rechnung ist nicht mehr verfügbar.', 'error'); return; }
+                        current.ekOverride = (Number.isFinite(v) && v >= 0) ? v : null;
+                        await db.put('invoices', current);
                         ov.remove();
-                        showToast('Einkaufspreis gespeichert.', 'success');
+                        showToast('Einkaufspreis auf diesem Gerät gespeichert.', 'success');
                         app.navigate('finanzuebersicht');
                     });
                 modal.querySelector('#poReset')?.addEventListener('click', async () => {
-                    iv.ekOverride = null;
-                    await db.put('invoices', iv);
+                    const current = await db.get('invoices', invoiceId);
+                    if (!current) { showToast('Diese Rechnung ist nicht mehr verfügbar.', 'error'); return; }
+                    current.ekOverride = null;
+                    await db.put('invoices', current);
                     modal.remove();
                     showToast('Zurückgesetzt auf den berechneten Wert.', 'success');
                     app.navigate('finanzuebersicht');

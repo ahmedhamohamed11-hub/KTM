@@ -86,9 +86,14 @@
   updatedAt: 'updated_at'
 };
         const REVERSE_MAP = Object.fromEntries(Object.entries(FIELD_MAP).map(([k,v])=>[v,k]));
-function toSnake(o) {
+// The invoice endpoint has no private access control for internal purchase amounts.
+function ktmLocalInvoiceEk(table, key) {
+    return table === 'invoices' && (key === 'ekOverride' || key === 'ek_override');
+}
+function toSnake(o, table) {
     const r = {};
     for (const k in o) {
+        if (ktmLocalInvoiceEk(table, k)) continue;
         // _pushedAt fehlte hier: das lokale Meta-Feld ging an Supabase, die Spalte
         // existiert dort nicht, und die Selbstheilung musste sie bei JEDEM Push
         // erneut entfernen - ein unnoetiger zusaetzlicher Server-Roundtrip pro Satz.
@@ -102,9 +107,9 @@ function toSnake(o) {
     return r;
 }
 
-        function toCamel(o) {
+        function toCamel(o, table) {
             const r={};
-            for(const k in o) r[REVERSE_MAP[k]||k]=o[k];
+            for(const k in o) if(!ktmLocalInvoiceEk(table,k)) r[REVERSE_MAP[k]||k]=o[k];
             return r;
         }
 
@@ -123,6 +128,7 @@ function toSnake(o) {
             if(inv?.writes) parts.push(inv.writes+' Upload'+(inv.writes===1?'':'s')+' offen');
             if(inv?.deletes) parts.push(inv.deletes+' Löschung'+(inv.deletes===1?'':'en')+' offen');
             if(inv?.partial) parts.push(inv.partial+' Datensätze mit nur lokal gespeicherten Feldern');
+            if(inv?.localInvoiceEk) parts.push('Manuell erfasste Rechnungs-Einkaufspreise: nur auf diesem Gerät');
             if(state.pullProblem) parts.push('Cloud-Antwort für '+state.pullProblem+' Bereiche unvollständig');
             if(state.localAhead) parts.push(state.localAhead+' lokal neuere Fassungen ohne bestätigten Abgleich');
             if(state.pushProblem) parts.push('Letzter Upload nicht vollständig bestätigt');
@@ -158,9 +164,13 @@ function toSnake(o) {
         function eligibleKtmSyncRow(table,row) {
             return !(table==='settings' && typeof row.key==='string' && row.key.startsWith('_'));
         }
-        function ktmSyncMissing(row) { return Array.isArray(row?._ktmSyncMissing) && row._ktmSyncMissing.length>0; }
+        function ktmSyncMissing(row,table) {
+            // Previous releases recorded local EK as an unsupported server field.
+            // Ignore only that intentional local field; unrelated sync errors still count.
+            return Array.isArray(row?._ktmSyncMissing) && row._ktmSyncMissing.some(k=>!ktmLocalInvoiceEk(table,k));
+        }
         async function readKtmSyncInventory() {
-            let writes=0,partial=0,deletes=0;
+            let writes=0,partial=0,deletes=0,localInvoiceEk=false;
             const tx=db.db.transaction(SYNC_STORES,'readonly');
             const completed=new Promise((resolve,reject)=>{
                 tx.oncomplete=resolve;
@@ -174,7 +184,8 @@ function toSnake(o) {
                     const row=next.value;
                     if(eligibleKtmSyncRow(table,row)) {
                         if(!row._synced) writes++;
-                        if(ktmSyncMissing(row)) partial++;
+                        if(ktmSyncMissing(row,table)) partial++;
+                        if(table==='invoices' && row.ekOverride!=null && row.ekOverride!=='') localInvoiceEk=true;
                     } else if (table==='settings'&&row.key===PENDING_DELETES_KEY) {
                         try {
                             const queue=JSON.parse(row.value||'[]');
@@ -186,7 +197,7 @@ function toSnake(o) {
                 };
             }
             await completed;
-            return {writes,deletes,partial};
+            return {writes,deletes,partial,localInvoiceEk};
         }
         async function refreshKtmSyncStatus() {
             if(ktmSyncRefreshTimer!=null) clearTimeout(ktmSyncRefreshTimer);
@@ -503,13 +514,13 @@ async function handleRemoteChange(payload) {
                     return;
                 }
                 const row=await db.get(table,delId);
-                if(row&&(!row._synced || ktmSyncMissing(row))){
+                if(row&&(!row._synced || ktmSyncMissing(row,table))){
                     scheduleKtmSyncRefresh();
                     return; // Local or locally-only fields are not discarded by Realtime.
                 }
                 await db.deleteLocalOnly(table, delId);
             } else {
-               const localData = toCamel(newRec);
+               const localData = toCamel(newRec, table);
 
 const existing = await db.get(table, localData.id ?? localData.key);
 if(existing&&!existing._synced) {
@@ -576,10 +587,10 @@ await db.putLocalOnly(table, merged);
                     if (!error && Array.isArray(data)) {
                         const remoteIds = new Set(data.map(r => String(t === 'settings' ? r.key : r.id)));
                         for (const row of data) {
-                            const remoteData = toCamel(row);
+                            const remoteData = toCamel(row, t);
                             // WICHTIG: MERGEN statt ersetzen. Fehlt in der Supabase-Tabelle
                             // eine Spalte (z.B. weil ein Feld wie agreedPrice neuer ist als
-                            // das Server-Schema), liefert toCamel(row) dieses Feld gar nicht
+                            // das Server-Schema), liefert toCamel(row, t) dieses Feld gar nicht
                             // erst zurueck. Ein kompletter Ersatz haette dann lokal
                             // eingegebene Werte wie den vereinbarten Preis bei JEDEM Sync
                             // geloescht - nicht nur bei Aenderungen an genau diesem Feld.
@@ -604,7 +615,7 @@ await db.putLocalOnly(table, merged);
                                 // markieren, damit der naechste Push sie hochlaedt.
                                 console.warn(`Sync: lokale Fassung von "${t}" ${key} ist neuer bzw. noch nicht gepusht – Server-Version NICHT uebernommen.`);
                                 konflikte++;
-                                if(lokalNeuer&&!lokalUngepusht&&!ktmSyncMissing(existing)) localAhead++;
+                                if(lokalNeuer&&!lokalUngepusht&&!ktmSyncMissing(existing,t)) localAhead++;
                                 continue;
                             }
 
@@ -638,7 +649,7 @@ await db.putLocalOnly(table, merged);
                                 for (const r of lokal) {
                                     const rid = String(r.id ?? '');
                                     if (!rid || remoteIds.has(rid)) continue;
-                                    if (!r._synced || ktmSyncMissing(r)) continue; // Nicht bestätigte lokale Daten behalten.
+                                    if (!r._synced || ktmSyncMissing(r,t)) continue; // Nicht bestätigte lokale Daten behalten.
                                     await db.deleteLocalOnly(t, r.id);
                                     console.log(`Sync: "${t}" ${rid} wurde auf einem anderen Gerät gelöscht – lokal entfernt.`);
                                 }
@@ -753,7 +764,7 @@ function backgroundSyncPush(includePartial=false) {
 async function backgroundSyncPushInner(includePartial=false) {
         let failures=await flushPendingDeletes();
         for (const t of SYNC_STORES) {
-            const unsynced=(await db.getAll(t)).filter(r=>eligibleKtmSyncRow(t,r)&&(!r._synced || (includePartial&&ktmSyncMissing(r))));
+            const unsynced=(await db.getAll(t)).filter(r=>eligibleKtmSyncRow(t,r)&&(!r._synced || (includePartial&&ktmSyncMissing(r,t))));
 
             const handled = new Set();
 
@@ -772,7 +783,7 @@ async function backgroundSyncPushInner(includePartial=false) {
             const gemeldeteFeldverluste = new Set();
             for (const rec of filtered) {
 
-                const p = toSnake(rec);
+                const p = toSnake(rec, t);
 
                 // Mandantentrennung: jeden Datensatz dem angemeldeten Benutzer
                 // zuordnen, damit die RLS-Policy (tenant_id = auth.uid()) greift.
