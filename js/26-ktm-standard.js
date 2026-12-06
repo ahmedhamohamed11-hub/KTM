@@ -2,9 +2,26 @@
 (function (root) {
     'use strict';
     const lower = v => String(v ?? '').trim().toLowerCase();
-    const kw = m => Number(String(m?.size ?? '').trim().replace(',','.').match(/^\d+(?:\.\d+)?/)?.[0]) || 0;
+    const kw = m => {
+        const size=String(m?.size??'').trim();
+        const match=size.match(/^(\d+(?:[.,]\d+)?)(?:\s*kW)?$/i)||
+            String(m?.name??'').match(/\b(\d+(?:[.,]\d+)?)\s*kW\b/i);
+        return Number(match?.[1]?.replace(',','.'))||0;
+    };
     const comp = (a,b) => String(a) === String(b);
-    const device = m => ['klimaset','single split set','single-split-set'].includes(lower(m.bauart)) && m.manufacturer && kw(m)>0;
+    const boschSetCodes=new Set(['A00.7029','A00.7030','A00.7031','7733701735','7733701736','7733701737']);
+    function device(m) {
+        if(!String(m?.manufacturer||'').trim()||!kw(m)||!/^(?:klimageräte)(?:\s*\/|$)/i.test(String(m.category||'').trim())
+            ||!['stk','set'].includes(root.ktmCatalogUnit(m.unit)))return false;
+        const identity=[m.name,m.bauart,m.series].join(' ');
+        if(/\bmulti(?:[ -]?split|[ -](?:innen|außen))|\b(?:vrf|vrv|quattro|quadro|trio|duo)\b/i.test(identity))return false;
+        if(/\b(?:klimaset|single[ -]split[ -]set)\b/i.test(String(m.bauart??'')))return true;
+        const code=String(m.articleNumber??'').trim().toUpperCase();
+        if(lower(m.manufacturer)==='bosch'&&boschSetCodes.has(code)&&/\bclimate 3000i\b/i.test(identity))return true;
+        const pair=code.split('+').map(x=>x.trim());
+        return /\bset\b/i.test(m.name||'')&&!/\b(?:innen|außen)(?:gerät)?\s*$/i.test(m.name||'')&&
+            pair.length===2&&new Set(pair).size===2&&pair.every(x=>/^[A-Z0-9][A-Z0-9./-]{3,48}$/.test(x)&&/\d/.test(x));
+    }
     const testBosch = (m, code, name) => [m.articleNumber,m.name,m.series].some(v=>code.includes(String(v))) || name.test(m.name||'');
     const bosch26 = m => lower(m.manufacturer)==='bosch' && /climate 3000i\b/i.test([m.name,m.series].join(' ')) && Math.abs(kw(m)-2.6)<0.001 && testBosch(m,['A00.7029','7733701735'],/\b26\s*we\b/i);
     const bosch35 = m => lower(m.manufacturer)==='bosch' && /climate 3000i\b/i.test([m.name,m.series].join(' ')) && Math.abs(kw(m)-3.5)<0.001 && testBosch(m,['A00.7030','7733701736'],/\b35\s*we\b/i);
@@ -62,7 +79,7 @@
             volume:finitePositive(floor)&&finitePositive(h)&&finitePositive(floor*h)?floor*h:null};
     }
     function heatEstimate(r,calc=globalThis.calcRoomLoad){
-        const g=heatGeometry(r), windows=decimal(r?.windows), persons=decimal(r?.persons);
+        const g=heatGeometry(r), windows=entered(r?.windows)?decimal(r.windows):1, persons=entered(r?.persons)?decimal(r.persons):1;
         if(!g.area||(g.hasSides||g.heightEntered)&&!g.height||!Number.isSafeInteger(windows)||!Number.isSafeInteger(persons)
             ||windows<0||persons<0||typeof calc!=='function')return null;
         const previous=calc({area:g.area,windows,persons,dir:r.dir,shade:r.shade},r.building);
@@ -72,7 +89,7 @@
         return finitePositive(rough)?Math.round(rough*100)/100:null;
     }
     const measure=n=>n.toLocaleString('de-AT',{maximumFractionDigits:2});
-    const heatText=n=>n==null?'Für den Überschlag Maße, Fenster und Personen eintragen (bei Anzahl ist 0 möglich).':n.toLocaleString('de-AT',{minimumFractionDigits:2,maximumFractionDigits:2})+' kW geschätzte Kühllast';
+    const heatText=n=>n==null?'Für den Überschlag Fläche oder vollständige Raummaße eingeben.':n.toLocaleString('de-AT',{minimumFractionDigits:2,maximumFractionDigits:2})+' kW geschätzte Kühllast';
     const heatHasInputs=r=>['roomLength','roomWidth','height','area','windows','persons'].some(k=>entered(r?.[k]));
     function roomHeatData(room,saved){
         const existing=room?.tech?.ktmHeatInputs;
@@ -88,7 +105,7 @@
             select('building','Gebäude',[['neu','Neubau / sehr gut'],['normal','Saniert / normal'],['alt','Altbau / unsaniert']])+
             select('dir','Ausrichtung',[['sued','Süd'],['west','West'],['ost','Ost'],['nord','Nord']])+
             select('shade','Beschattung',[['keine','Keine'],['normal','Normal'],['stark','Stark']])+
-            '</div><p><small>Alternativ nur die Fläche eingeben (Länge und Breite leer lassen).</small></p>'+field('area','Fläche (m²)')+
+            '</div><p><small>Alternativ nur die Fläche eingeben (Länge und Breite leer lassen). Ohne Angabe rechnet KTM mit einem Fenster und einer Person; 0 ist möglich.</small></p>'+field('area','Fläche (m²)')+
             '<p data-heat-geometry aria-live="polite"></p><p data-heat-out aria-live="polite">'+E(heatText(heatEstimate(r)))+'</p><p data-heat-hint aria-live="polite"></p><small>Grober Richtwert. Die Höhe beeinflusst nur die pauschale Gebäudelast. Bei direkter Fläche ohne Höhe gilt der bisherige Ansatz mit 2,5 m. Keine Auslegung nach Norm.</small></details>';
     }
     function bindHeat(host,data,onEstimate){
@@ -139,13 +156,14 @@
         if(c.pipe) {
             const d=installPipeDimension(m);
             if(!d)return false;
-            if(r && d!==r[c.key])return false;
+            if(!r?.[c.key] || d!==r[c.key])return false;
         }
         return true;
     }
     function ktmStandardRows(materials, model, choices, metres, discounts, discount) {
         if(!device(model||{}))return {rows:[],issues:['Kein Katalog-Set gewählt.']};
         const technical=spec(model);
+        const dimensions=technical||{fluid:choices.fluidDimension,gas:choices.gasDimension};
         const distinct=(values)=>[...new Map(values.slice().reverse().map(v=>[ktmCatalogKey(v),v])).values()].reverse();
         const clashes=ktmCatalogConflicts(materials,discounts);
         const build=(part,key,title,qty,unit,candidates,optional)=>{
@@ -154,18 +172,20 @@
         };
         const rows=[build(model,'device','Klimaset',1,model.unit,[],false)];
         for(const c of configs){
-            const candidates=distinct(materials.filter(m=>usableFor(m,c,technical))).sort((a,b)=>a.name.localeCompare(b.name,'de'));
             const price=m=>installPrice(m,discounts,discount,c.meter?'m':m.unit);
-            const priced=candidates.filter(m=>!clashes.has(ktmCatalogKey(m))&&price(m).listNet>0);
-            const automatic=c.optional||c.pipe&&!technical?null:
-                (c.pipe?preferredInstallPipe(priced,technical[c.key],price):null)||
+            const matching=distinct(materials.filter(m=>usableFor(m,c,dimensions))).sort((a,b)=>a.name.localeCompare(b.name,'de'));
+            const priced=matching.filter(m=>!clashes.has(ktmCatalogKey(m))&&price(m).listNet>0&&!root.ktmMaterialCatalog?.onRequest(m));
+            const candidates=c.pipe?priced:matching;
+            const automatic=c.optional?null:
+                (c.pipe?preferredInstallPipe(priced,dimensions[c.key],price):null)||
                 (priced.length===1?priced[0]:null);
             const selected=choices[c.key]==null?automatic:
                 choices[c.key]==='omit'?null:candidates.find(m=>comp(m.id,choices[c.key])||ktmCatalogKey(m)===choices[c.key])||null;
-            const pipeSize=technical && c.pipe ? ' · '+ technical[c.key]+'″' : '';
+            const pipeSize=c.pipe && dimensions[c.key] ? ' · '+dimensions[c.key]+'″' : '';
             rows.push(build(selected,c.key,c.name+pipeSize,c.meter?metres:1,c.meter?'m':selected?.unit,candidates,c.optional));
         }
         const issues=[];
+        if(!technical&&(!installPipeDimensions.includes(dimensions.fluid)||!installPipeDimensions.includes(dimensions.gas)))issues.push('Rohrgrößen aus der Montageanleitung des gewählten Geräts wählen.');
         if(!Number.isFinite(metres)||metres<=0)issues.push('Leitungslänge in Metern eingeben.');
         if(technical && metres>technical.max)issues.push('Leitungslänge überschreitet die Herstellergrenze für dieses Set.');
         if(rows[1]?.part && comp(rows[1].part.id,rows[2]?.part?.id))issues.push('Flüssigkeits- und Gasleitung getrennt prüfen.');
@@ -314,14 +334,15 @@
             [getDealerDiscounts(),getSetting('ktmStandardProfiles','{}').then(x=>{try{return JSON.parse(x)||{};}catch{return {};}}),getMaterialCustomerDiscount()]));
         if(turn!==generation || app.currentPage!=='calc' || app.ktmRoute?.mode==='multi')return;
         const E=escapeHtml, cash=x=>x==null?'fehlt':formatCurrency(x), brand=m=>String(m.manufacturer||'').trim();
-        const sets=materials.filter(device);
+        const clashes=ktmCatalogConflicts(materials,dd);
+        const sets=materials.filter(m=>device(m)&&!clashes.has(ktmCatalogKey(m))&&ktmCatalogPrice(m,dd,0,m.unit).saleGross>0);
         const brands=[...new Set(sets.map(brand))].sort((a,b)=>a.localeCompare(b,'de'));
         const capacities=[...new Set(sets.filter(m=>lower(brand(m))===lower(S.brand)).map(kw))].sort((a,b)=>a-b);
         const length=Number(String(S.length).replace(',','.'));
         const project=projects.find(p=>comp(p.id,S.project));
         const inherited=project?.calcData?.standardMontageDraft?.discountPercent??standardRabatt;
         const discount=S.discount==null?inherited:parseCustomerDiscountPct(S.discount);
-        const show=!!S.brand && !!S.capacity && Number.isFinite(length) && length>0;
+        const show=!!S.brand && !!S.capacity;
         const candidates=show ? [...new Map(sets.filter(m=>lower(brand(m))===lower(S.brand) && Math.abs(kw(m)-Number(S.capacity))<0.001)
             .map(m=>[ktmCatalogKey(m),m])).values()] : [];
         const model=candidates.find(m=>comp(m.id,S.model)) || (candidates.length===1?candidates[0]:null);
@@ -343,22 +364,23 @@
         const calc=ready?recomputeOffer({positions:pos,vatEnabled:true,vatRate:0.20}):null;
         const opt=(value,label,current)=>`<option value="${E(String(value))}" ${comp(value,current)?'selected':''}>${E(String(label))}</option>`;
         target.innerHTML=`<section class="ktm-standard">
-          <div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Marke, Meter und Leistung wählen. Das passende Katalog-Set kommt danach.</p></div></div>
+          <div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Zuerst die Kühllast ermitteln, dann Klimagerät und passendes Material aus deinem Katalog auswählen.</p></div></div>
           <div class="ktm-std-inputs panel">
             <label>Anlagentyp<select id="ktmSystemType"><option value="single">Single-Split</option><option value="multi">Multi-Split</option></select></label>
             <div><label>Projekt / Kunde<select id="ktmStdProject">${opt('','Projekt wählen …',S.project)}${projects.map(p=>{const c=customers.find(x=>comp(x.id,p.customerId));return opt(p.id,(p.title||'Projekt')+(c?' · '+customerDisplayName(c):''),S.project);}).join('')}</select></label><button type="button" class="btn btn-sm btn-outline" id="ktmStdNewProject">Neues Projekt für Kunden</button></div>
             ${projectRooms.length?`<label>Raum<select id="ktmStdRoom">${opt('','Ganzes Projekt',S.room)}${projectRooms.map(r=>opt(r.id,r.name||'Raum',S.room)).join('')}</select></label>`:''}
-            <div class="ktm-inline-heat">${heatForm(currentHeat,S.heatOpen||heatHasInputs(currentHeat))}</div>
-            <label>1. Marke<select id="ktmStdBrand">${opt('','Marke wählen …',S.brand)}${brands.map(b=>opt(b,b,S.brand)).join('')}</select></label>
-            <label>2. Leitungslänge in m<input id="ktmStdLength" type="number" step="0.1" min="0.1" inputmode="decimal" value="${E(S.length)}"></label>
+            <div class="ktm-inline-heat"><strong>1. Fläche &amp; Kühllast</strong>${heatForm(currentHeat,true)}</div>
             <label>Leistungswunsch (optional, kW)<input type="number" min="0.01" step="any" id="ktmRequestedKW" value="${E(requestedKW)}" inputmode="decimal" placeholder="z. B. 1,5"></label>
+            <label>2. Marke<select id="ktmStdBrand">${opt('','Marke wählen …',S.brand)}${brands.map(b=>opt(b,b,S.brand)).join('')}</select></label>
             <div class="ktm-inline-heat" data-std-suggestions aria-live="polite"></div>
-            <label>3. Nennleistung Kühlen<select id="ktmStdKW" ${!S.brand?'disabled':''}>${opt('','Leistung wählen …',S.capacity)}${capacities.map(n=>opt(n,n.toLocaleString('de-AT')+' kW',S.capacity)).join('')}</select></label>
+            <label>Nennleistung Kühlen<select id="ktmStdKW" ${!S.brand?'disabled':''}>${opt('','Leistung wählen …',S.capacity)}${capacities.map(n=>opt(n,n.toLocaleString('de-AT')+' kW',S.capacity)).join('')}</select></label>
             <label>Kundenrabatt auf Netto (%)<input type="number" min="0" max="99.99" step="0.01" id="ktmStdDiscount" value="${E(String(S.discount??inherited))}"></label>
           </div>
-          ${show?`<div class="panel"><h3>4. Gerätevorschlag</h3>${!candidates.length?'<p>Kein preispflegbares Komplettset für diese Auswahl im Katalog. Keine automatische Kombination einzelner Geräte.</p>':
+          ${show?`<div class="panel"><h3>3. Klimagerät aus dem Materialstamm</h3>${!candidates.length?'<p>Kein preispflegbares Komplettset für diese Auswahl im Katalog. Keine automatische Kombination einzelner Geräte.</p>':
            `<label>Katalog-Set<select id="ktmStdSet">${opt('','Katalog-Set auswählen …',model?.id||'')}${candidates.map(m=>opt(m.id,[m.name,m.articleNumber].filter(Boolean).join(' · '),model?.id)).join('')}</select></label>`}</div>`:''}
-          ${standard?`<div class="panel"><h3>Standard-Stückliste</h3>
+          ${standard?`<div class="panel"><h3>4. Leitungslänge und Material</h3>
+            <label>Leitungslänge in m<input id="ktmStdLength" type="number" step="0.1" min="0.1" inputmode="decimal" value="${E(S.length)}"></label>
+            ${!standard.technical?`<div class="ktm-std-inputs"><label>Flüssigkeitsrohr laut Geräteunterlage<select data-stdpart="fluidDimension">${opt('','Rohrgröße wählen …',S.choices.fluidDimension)}${installPipeDimensions.map(x=>opt(x,x+'″',S.choices.fluidDimension)).join('')}</select></label><label>Gasrohr laut Geräteunterlage<select data-stdpart="gasDimension">${opt('','Rohrgröße wählen …',S.choices.gasDimension)}${installPipeDimensions.map(x=>opt(x,x+'″',S.choices.gasDimension)).join('')}</select></label></div>`:''}
             <p>${standard.technical?`Rohrabmessungen aus der <a href="${standard.technical.source}" target="_blank" rel="noopener">Bosch-Montageanleitung</a>. `:'Rohrdimensionen vor Übernahme mit der Geräteunterlage abgleichen. '}
             Bepreiste Standardartikel werden vorgeschlagen. Bei mehreren passenden Varianten bitte auswählen. Stromzuleitung, Pumpe, Bohrung, Zusatzfüllung und Montagezeit nur nach tatsächlichem Bedarf.</p>
             ${standard.rows.map(r=>`<div class="ktm-std-row"><label>${E(r.title)}${r.key==='device'?`<strong>${E(r.part?.name||'')}</strong>`:
@@ -385,11 +407,17 @@
         const suggestions=load=>{
             const requested=decimal(requestedKW);
             const wanted=finitePositive(requested)?requested:load;
-            if(!S.brand||!finitePositive(wanted)){
-                suggestionBox.textContent='Für Set-Vorschläge zuerst eine Marke und Kühllast oder Leistungswunsch eingeben.';
+            if(!finitePositive(wanted)){
+                suggestionBox.textContent='Zuerst Fläche eingeben oder einen Leistungswunsch angeben. Dann erscheinen bepreiste Komplettsets.';
                 return;
             }
-            const result=rankSingleSets(materials,S.brand,wanted,dd,load);
+            if(!S.brand){
+                const picks=brands.flatMap(b=>rankSingleSets(sets,b,wanted,dd,load).filter(r=>r.kind!=='check').slice(0,1).flatMap(r=>r.items.slice(0,1)));
+                suggestionBox.innerHTML='<p><strong>Passende Marken und Sets ab '+E(measure(wanted))+' kW</strong></p>'+
+                    (picks.length?'<ul>'+picks.map(m=>'<li>'+E(brand(m)+' · '+m.name)+' <button type="button" class="btn btn-sm btn-outline" data-select-heat-model="'+E(String(m.id))+'">Set wählen</button></li>').join('')+'</ul>':'<p>Kein bepreistes Komplettset in passender Leistungsgröße.</p>');
+                return;
+            }
+            const result=rankSingleSets(sets,S.brand,wanted,dd,load);
             const heading='<p><strong>Single-Split-Sets für '+E(measure(wanted))+' kW</strong> · '+E(S.brand)+'</p>';
             suggestionBox.innerHTML=heading+(result.length?result.map(row=>
                 '<div><strong>'+E(measure(row.size))+' kW</strong> · '+(row.kind==='check'?'Unter Richtwert / Wunsch – nur zur Prüfung':row.kind==='exact'?'Entspricht dem gewünschten Wert':'Nächstgrößere Katalogleistung')+
@@ -415,18 +443,19 @@
         suggestionBox.addEventListener('click',e=>{
             const choice=e.target.closest('[data-select-heat-model]'), m=sets.find(x=>comp(x.id,choice?.dataset.selectHeatModel));
             if(!m)return;
-            S.model=String(m.id);S.capacity=String(kw(m));S.confirmed=false;redraw();
+            S.brand=brand(m);S.model=String(m.id);S.capacity=String(kw(m));S.confirmed=false;redraw();
         });
         q('ktmSystemType').onchange=e=>{if(e.target.value==='multi')app.setCalculatorMode('multi',S.project?parseId(S.project):null);};
         const bind=(id,field,action)=>{const el=q(id);if(el)el.onchange=()=>{S[field]=el.value;S.confirmed=false;action?.();redraw();};};
         bind('ktmStdBrand','brand',()=>{S.capacity='';S.model='';});bind('ktmStdKW','capacity',()=>S.model='');
         bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';S.discount=null;});bind('ktmStdRoom','room');bind('ktmStdDiscount','discount',()=>{if(S.discount==='')S.discount=null;});bind('ktmStdSet','model');
         q('ktmStdConfirm')?.addEventListener('change',e=>{S.confirmed=e.target.checked;const save=q('ktmStdSave');if(save)save.disabled=!(ready&&customer&&S.confirmed&&!S.busy);const add=q('ktmStdAddProject');if(add)add.disabled=!(ready&&project&&S.confirmed&&!S.busy);});
-        target.querySelectorAll('[data-stdpart]').forEach(x=>x.onchange=()=>{S.choices[x.dataset.stdpart]=x.value;S.confirmed=false;redraw();});
+        target.querySelectorAll('[data-stdpart]').forEach(x=>x.onchange=()=>{const field=x.dataset.stdpart;S.choices[field]=x.value;if(field.endsWith('Dimension'))delete S.choices[field.replace('Dimension','')];S.confirmed=false;redraw();});
         target.querySelectorAll('[data-std-detail]').forEach(x=>x.onclick=()=>app.openMaterialDetail(parseId(x.dataset.stdDetail)));
         q('ktmStdRemember')?.addEventListener('click',async()=>{
             if(!standard||!key)return;
             const configured={};
+            if(!standard.technical)for(const f of ['fluidDimension','gasDimension'])if(installPipeDimensions.includes(S.choices[f]))configured[f]=S.choices[f];
             for(const r of standard.rows)if(r.key!=='device'&&r.part&&!r.conflict) configured[r.key]=ktmCatalogKey(r.part);
             if (!(await showConfirm('Diese Artikel künftig für genau dieses Klimaset vorschlagen? Es werden keine Preise geändert.', {title:'Standardmaterial merken',okText:'Zuordnung speichern'})))return;
             const raw=await getSetting('ktmStandardProfiles','{}');const prev=JSON.parse(raw)||{};
@@ -474,8 +503,10 @@
         });
     }
     root.renderKtmStandard = renderKtmStandard;
+    root.ktmSingleDevice = device;
+    root.ktmSingleCapacity = kw;
     root.ktmStandardRows = ktmStandardRows;
     root.ktmStandardOfferData = ktmStandardOfferData;
     root.ktmRankSingleSets=rankSingleSets;
-    if(typeof module!=='undefined')module.exports={ktmStandardRows,ktmStandardOfferData,rankSingleSets,heatGeometry,heatEstimate};
+    if(typeof module!=='undefined')module.exports={ktmStandardRows,ktmStandardOfferData,rankSingleSets,device,kw,heatGeometry,heatEstimate};
 })(globalThis);

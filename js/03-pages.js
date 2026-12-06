@@ -1378,7 +1378,7 @@
                                 </div>
 
                                 ${quattro?`<div class="detail-section kq-exterior">
-                                    <div class="detail-section-head"><h4>Außengerät · LG ${escapeHtml(quattro.model||'')}</h4>
+                                    <div class="detail-section-head"><h4>Außengerät${quattro.model?' · '+escapeHtml([quattro.input?.brand??'LG',quattro.model].filter(Boolean).join(' ')):''}</h4>
                                     ${quattro.status==='ready'&&exteriorId?`<button class="btn btn-sm btn-outline" type="button" onclick="openKtmProjectCatalog(${idJS(project.id)},${idJS(exteriorId)})">Material fürs Außengerät</button>`:''}</div>
                                     <p>${quattro.status==='draft'?'Entwurf: Raumplanung gespeichert. Die Materialliste ist noch nicht übernommen.':'Zuleitung und Konsole sind dem Außengerät zugeordnet.'}</p>
                                 </div>`:''}

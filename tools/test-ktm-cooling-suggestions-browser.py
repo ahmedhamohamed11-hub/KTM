@@ -36,7 +36,7 @@ with sync_playwright() as pw:
       ['s20','Komplettset 2.0','Bosch','2,0','Klimaset',300,'S20'],
       ['s25','Komplettset 2.5','Bosch','2,5','Klimaset',400,'S25'],
       ['bad','Kein Preis','Bosch','1,6','Klimaset',0,'BAD'],
-      ['wrong','Fremde Marke','LG','1,5','Klimaset',300,'WRONG'],
+      ['wrong','Fremde Marke Set 1,5 kW (EZ09CYN.CSJI + EZ09CYU.CA3I)','LG','',null,300,'EZ09CYN.CSJI+EZ09CYU.CA3I'],
       ['multi','Multi-Split einzel','Bosch','1,8','Klimaset',200,'MULTI'],
       ['wrongClass','Bosch Nur Innengerät','Bosch','1,9','Innengerät Single-Split',100,'WRONGCLASS'],
       ['multi-od','LG Außen','LG','7,9','Außengerät Multi-Split',500,'MU4R27.U42'],
@@ -51,6 +51,7 @@ with sync_playwright() as pw:
       ['d','Kondensatschlauch','Kondensat',''],
       ['k','Kabelkanal','Kabelkanäle','']
     ]) await db.addLocalOnly('materials',{id,name,category,size,unit:'m',sellingPrice:6});
+    await db.addLocalOnly('materials',{id:'request-pipe',name:'Kupferrohr isoliert 3/8″ ohne Preis',size:'3/8',category:'Kupfer & Rohrsysteme/Kupferrohre',unit:'m',sellingPrice:0});
     app.navigate('calc',pid);
   }""",PID)
   page.locator('#ktmStdRoom').select_option(RID)
@@ -71,6 +72,9 @@ with sync_playwright() as pw:
   page.wait_for_function("""() => document.querySelector('[data-heat="roomLength"]')?.value==='5' """)
   assert heat.get_by_label('Raumhöhe (m)').input_value()=='2.5'
   assert heat.get_by_label('Fenster (Anzahl)').input_value()=='2'
+  assert heat.locator('.ktm-heat').get_attribute('open') is not None
+  assert 'Fremde Marke' in page.locator('[data-std-suggestions]').inner_text()
+  assert page.locator('#ktmStdBrand').locator('option[value="LG"]').count()==1
   page.locator('#ktmStdBrand').select_option('Bosch')
   page.locator('#ktmRequestedKW').fill('1.5')
   box=page.locator('[data-std-suggestions]')
@@ -92,6 +96,12 @@ with sync_playwright() as pw:
   page.wait_for_function("()=>document.querySelector('#ktmStdKW').value==='1.5'")
   assert page.locator('#ktmStdKW').input_value()=='1.5'
   assert page.locator('#ktmStdSet').input_value()=='s15'
+  assert page.locator('[data-stdpart="fluid"]').locator('option[value="liquid"]').count()==0
+  page.locator('[data-stdpart="fluidDimension"]').select_option('1/4')
+  page.wait_for_function("""()=>document.querySelector('[data-stdpart="fluid"]')?.value==='liquid'""")
+  page.locator('[data-stdpart="gasDimension"]').select_option('3/8')
+  page.wait_for_function("""()=>document.querySelector('[data-stdpart="gas"]')?.value==='gas'""")
+  assert page.locator('[data-stdpart="gas"]').locator('option[value="request-pipe"]').count()==0
   page.locator('[data-stdpart="fluid"]').select_option('liquid')
   page.wait_for_function("""()=>document.querySelector('[data-stdpart="fluid"]')?.value==='liquid'""")
   page.locator('[data-stdpart="gas"]').select_option('gas')
@@ -102,35 +112,38 @@ with sync_playwright() as pw:
   assert page.evaluate("""async rid=>{const r=await db.get('rooms',rid),offers=await db.getAll('offers');return [r.tech.ktmHeatInputs.roomLength,r.tech.ktmHeatInputs.height,offers.length];}""",RID)==['5','2.5',1]
   page.evaluate("p=>{document.querySelector('.modal-overlay')?.remove();app.navigate('calc',p);}",PID)
   page.locator('#ktmSystemType').select_option('multi')
-  rooms=page.locator('.kq-room')
+  rooms=page.locator('.kq-rooms .kq-room')
   rooms.first.wait_for()
+  assert rooms.count()==2
+  assert page.locator('[data-kq=brand]').input_value()==''
+  assert page.locator('[data-kq=brand]').is_disabled()
+  for count in ['3','5','4']:
+    page.locator('[data-kq=roomCount]').select_option(count)
+    page.wait_for_function("(count)=>document.querySelectorAll('.kq-rooms .kq-room').length===count",arg=int(count))
   for i in range(4):
     card=rooms.nth(i)
-    card.locator('.ktm-heat summary').click()
     for name,value in [('Raumlänge (m)',str(4+i/10)),('Raumbreite (m)','4'),('Raumhöhe (m)','2.7'),('Fenster (Anzahl)','2'),('Personen (Anzahl)','1')]:
       card.get_by_label(name).fill(value)
   combo=page.locator('[data-kq-suggestions]')
   assert 'LG MU4R27.U42' in combo.inner_text()
-  assert 'LG AA09SP.NS1' in combo.inner_text()
-  assert 'nicht je Raum' in combo.inner_text()
-  assert 'PM05SK' not in combo.inner_text()
-  assert 'Bosch' not in combo.inner_text()
+  assert page.locator('[data-kq=brand]').input_value()==''
   assert rooms.nth(1).get_by_label('Raumlänge (m)').input_value()=='4.1'
+  page.locator('[data-kq=brand]').select_option('LG')
+  page.locator('[data-kq=outdoor]').select_option('MU4R27.U42')
+  for i in range(4):
+    page.locator('[data-kq-model]').nth(i).select_option('AA09SP.NS1')
+  assert 'Tabelle belegt' in combo.inner_text()
   rooms.first.get_by_label('Raumlänge (m)').fill('30')
-  assert 'Keine aus dem eigenen Katalog belegte LG-Kombination' in combo.inner_text()
-  assert rooms.first.locator('[data-kr="model"]').input_value()=='AA09SP.NS1'
-  rooms.first.get_by_label('Raumlänge (m)').fill('4')
-  # A separate new Quattro draft keeps measured room data even after opening another view.
-  page.get_by_role('button',name='Neues Quattro-Projekt').click()
+  assert 'über dem Tabellenwert' in page.locator('[data-kq=status]').inner_text()
+  page.get_by_role('button',name='Neue Multi-Split-Berechnung').click()
   page.locator('[data-kq="customerId"]').select_option('00000000-0000-4000-8000-000000000002')
-  rooms.first.locator('.ktm-heat summary').click()
   rooms.first.get_by_label('Raumlänge (m)').fill('5.5')
   rooms.first.get_by_label('Raumbreite (m)').fill('4')
   rooms.first.get_by_label('Raumhöhe (m)').fill('2.8')
   page.get_by_role('button',name='Projekt als Entwurf speichern').click()
   page.locator('[data-project-hub]').wait_for()
-  record=page.evaluate("""async()=>{const p=(await db.getAll('projects')).find(x=>x.calcData?.quattro);const h=p.calcData.quattro.input.rooms[0].heat;const r=await db.get('rooms',p.calcData.quattro.roomIds[0]);return [h.roomLength,h.roomWidth,h.height,r.length,r.width,r.height];}""")
-  assert record==['5.5','4','2.8',5.5,4,2.8],record
+  record=page.evaluate("""async()=>{const p=(await db.getAll('projects')).find(x=>x.calcData?.quattro);const h=p.calcData.quattro.input.rooms[0].heat;return [h.roomLength,h.roomWidth,h.height,p.calcData.quattro.input.rooms.length];}""")
+  assert record==['5.5','4','2.8',2],record
   page.get_by_role('button',name='Berechnung weiterbearbeiten').click()
   assert rooms.first.get_by_label('Raumlänge (m)').input_value()=='5.5'
   assert rooms.first.get_by_label('Raumhöhe (m)').input_value()=='2.8'

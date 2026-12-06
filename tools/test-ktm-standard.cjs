@@ -97,3 +97,25 @@ console.log('OK: Standardpreise, Gebinde, Bosch 5 m, Konflikte und Schiessl-Raba
     const ducts=ktmStandardRows([...liveShape,{...duct,id:'second-duct',articleNumber:'other'}],set,{},5.5,{},0);
     assert.equal(ducts.rows.find(r=>r.key==='duct').part,null);
 }
+{
+    const {device,kw,rankSingleSets}=require('../js/26-ktm-standard');
+    const base={unit:'Stk',category:'Klimageräte',sellingPrice:100};
+    const live=[
+        {...base,id:'a',manufacturer:'Bosch',name:'Climate 3000i Split-Set 2,6 kW (CL3000i)',articleNumber:'A00.7029',size:'2,6'},
+        {...base,id:'b',manufacturer:'Daikin',name:'Perfera Truhengerät Set 2,4 kW (FVXM25B + RXM25A9)',articleNumber:'FVXM25B+RXM25A9',size:null},
+        {...base,id:'c',manufacturer:'LG',name:'Standard II Set 5,0 kW (EZ18CYN.CSK1 + EZ18CYU.CL2I)',articleNumber:'EZ18CYN.CSK1+EZ18CYU.CL2I',size:'5,0'},
+        {...base,id:'d',manufacturer:'Samsung',name:'Airise Living Set 2,5 kW',articleNumber:'AR50F09C1BHN/EU+AR50F09C1BHX/EU',size:'2,5 kW'}
+    ];
+    assert(live.every(device));
+    assert.deepEqual(live.map(kw),[2.6,2.4,5,2.5]);
+    assert.equal(device({...live[0],name:'Wandgerät CL3000iU W 26 E',articleNumber:'781.0002'}),false);
+    assert.equal(device({...live[2],name:'Set PZ09EYN.CSJI Innen',articleNumber:'PZ09EYN.CSJI-SET'}),false);
+    assert.equal(device({...live[2],name:'Multi-Split '+live[2].name}),false);
+    assert.equal(rankSingleSets(live,'Daikin',2.4)[0].items[0].id,'b');
+    const zero=mat('zero','Isoliertes Kupferrohr · Anfrage','Kupfer & Rohrsysteme','m',0,{size:'3/8'});
+    const unspecified=ktmStandardRows([...mats,zero],live[1],{},5,{},0);
+    assert.equal(unspecified.rows.find(r=>r.key==='gas').candidates.length,0);
+    const specified=ktmStandardRows([...mats,zero],live[1],{fluidDimension:'1/4',gasDimension:'3/8'},5,{},0);
+    assert.deepEqual(specified.rows.find(r=>r.key==='gas').candidates.map(m=>m.id),['gas']);
+    assert.deepEqual(specified.issues,[]);
+}
