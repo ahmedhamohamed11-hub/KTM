@@ -274,8 +274,11 @@
         }
     }, 4000);
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', safeBoot);
+    // Deferred scripts can run while readyState is already "interactive".
+    // Wait for the app's later script to install __ktmStartApp in that case.
+    if (document.readyState === 'loading' ||
+        (document.readyState === 'interactive' && typeof window.__ktmStartApp !== 'function')) {
+        document.addEventListener('DOMContentLoaded', safeBoot, { once: true });
     } else {
         safeBoot();
     }
