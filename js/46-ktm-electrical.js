@@ -60,12 +60,14 @@
     const chosenCable=input.cable?get(cables,input.cable):preferredCable(cables,r)||(cables.length===1?cables[0]:null);
     const montage=priced(materials,m=>labor(m,'arbeitsleistung montage'),null,conflicts);
     const electrical=priced(materials,m=>labor(m,'elektroanschluss'),null,conflicts);
-    if(single&&String(input.length??'').trim()!==''){
-      const qty=Number(String(input.length).replace(',','.'));
-      if(!Number.isFinite(qty)||qty<0)issues.push('Länge der Zuleitung prüfen.');
+    if(single){
+      const raw=String(input.length??'').trim();
+      const qty=/^\d+(?:[.,]\d+)?$/.test(raw)?Number(raw.replace(',','.')):NaN;
+      if(!raw&&input.supplyRequired)issues.push('Zuleitung: Länge eintragen oder 0 bei Bestand.');
+      else if(raw&&!Number.isFinite(qty))issues.push('Länge der Zuleitung prüfen.');
       else if(qty>0){
         if(!chosenCable)issues.push('Einen bepreisten 3 × 2,5-mm²-Kabelartikel aus dem Materialstamm auswählen.');
-        else if(!input.cableVerified)issues.push('Kabeltyp und Querschnitt für Gerät und Verlegeart bestätigen lassen.');
+        else if(!input.cableVerified)issues.push('Zuleitung: Eignung von Kabeltyp und Querschnitt bestätigen lassen.');
         else rows.push({key:'supply',part:chosenCable,unit:'m',qty,label:'Zuleitung zum Außengerät'});
       }
     }
@@ -120,18 +122,94 @@
       '</select></label><label>Montagepauschale netto (€)<input type="text" inputmode="decimal" maxlength="10" data-ktm-elec="montageNet" value="'+E(String(rate.value))+'" placeholder="Betrag eingeben"></label></div>'+
       (rate.suggestion==null?'<p>Für diese Gerätezahl ist kein Standardpreis hinterlegt. Bitte den Betrag eingeben.</p>':'')+
       '<small>Der Betrag gilt einmal für diese Berechnung, ohne Materialrabatt.</small>':'';
-    return '<div class="ktm-inline-heat"><strong>Außengerät · Strom und Arbeitsleistung</strong>'+
+    const supply=single?'<div class="ktm-std-inputs">'+
+      '<label>Zuleitung zum Außengerät (m)<input type="number" step="any" min="0" inputmode="decimal" data-ktm-elec="length" value="'+E(String(input.length??''))+'" placeholder="0 = Bestand"></label>'+
+      '<label>Kabel aus dem Materialstamm<select data-ktm-elec="cable"><option value="">'+(plan.cables.length?'Artikel wählen …':'Kein passender bepreister Kabelartikel')+'</option>'+plan.cables.map(opt).join('')+'</select></label></div>':'';
+    return '<div class="ktm-inline-heat ktm-quote-electric">'+
+      (single?'<h4>Außengerät · Zuleitung</h4>':'')+supply+
+      '<label '+((single&&!(Number(input.length)>0)&&!input.cableVerified)?'hidden':'')+'><input type="checkbox" data-ktm-elec="cableVerified" '+(input.cableVerified?'checked':'')+'> Kabeltyp und Querschnitt fachlich bestätigt</label>'+
+      '<details data-quick-fold="protection" '+(input.swap?'open':'')+'><summary>Absicherung und Elektroarbeit</summary>'+
       '<p>'+(r?' <a href="'+r.source+'" target="_blank" rel="noopener noreferrer">Herstellerunterlage</a>: '+E(r.basis)+' '+r.amp+' A. B-/C-Charakteristik hier nicht angegeben. '+E(r.cable||''):'Für dieses Modell ist keine geprüfte Angabe zum Leitungsschutz hinterlegt.')+'</p>'+
       '<small>Elektrofachkraft prüft Eignung von Leitung, LS, Polzahl, Ausschaltvermögen und Verlegeart. Keine automatische Freigabe.</small>'+
-      (single?'<div class="ktm-std-inputs"><label>Zuleitung 3 × 2,5 mm² (Kalkulationsvorschlag)<select data-ktm-elec="cable"><option value="">'+(plan.cables.length?'Artikel wählen …':'Kein passender bepreister Kabelartikel')+'</option>'+plan.cables.map(opt).join('')+'</select></label>'+
-        '<label>Länge der Zuleitung zum Außengerät (m)<input type="number" step="any" min="0" inputmode="decimal" data-ktm-elec="length" value="'+E(String(input.length??''))+'" placeholder="0 = nicht berechnen"></label>'+
-        '</div>':'')+
-      '<label><input type="checkbox" data-ktm-elec="cableVerified" '+(input.cableVerified?'checked':'')+'> Kabeltyp und Querschnitt fachlich bestätigt</label>'+
       '<label>Vorhandener Leitungsschutzschalter (optional)<input data-ktm-elec="existing" value="'+E(String(input.existing??''))+'" placeholder="z. B. B16" maxlength="5"></label><p>'+E(check)+'</p>'+(hint?'<p>'+E(hint)+'</p>':'')+
       '<label><input type="checkbox" data-ktm-elec="swap" '+(input.swap?'checked':'')+'> LS-Tausch laut Geräteunterlage durch Elektrofachkraft bestätigt (mit Elektroarbeit)</label>'+
-      (input.swap?'<label>Bestätigter neuer Leitungsschutzschalter<input data-ktm-elec="replacement" value="'+E(String(input.replacement??''))+'" placeholder="z. B. C20" maxlength="5"></label>':'')+
-      '<label><input type="checkbox" data-ktm-elec="montage" '+(input.montage?'checked':'')+'> Montage als Pauschale übernehmen</label>'+montageFields+
-      '</div>';
+      (input.swap?'<label>Bestätigter neuer Leitungsschutzschalter<input data-ktm-elec="replacement" value="'+E(String(input.replacement??''))+'" placeholder="z. B. C20" maxlength="5"></label>':'')+'</details>'+
+      '<div class="ktm-quick-montage"><label><input type="checkbox" data-ktm-elec="montage" '+(input.montage?'checked':'')+'> Montagepauschale'+
+      (input.montage&&rate.net!=null?' · '+E(euro(rate.net))+' netto':'')+'</label>'+
+      (input.montage?'<details data-quick-fold="montage"><summary>Pauschale ändern</summary>'+montageFields+'</details>':'')+'</div></div>';
+  }
+  function readFolds(host,state){
+    host.querySelectorAll('details[data-quick-fold]').forEach(x=>state.set(x.dataset.quickFold,x.open));
+  }
+  function keepFolds(host, state){
+    host.querySelectorAll('details[data-quick-fold]').forEach(x=>{
+      const key=x.dataset.quickFold;
+      if(state.has(key))x.open=state.get(key);
+      x.addEventListener('toggle',()=>{if(x.isConnected)state.set(key,x.open);});
+    });
+  }
+  const hasSupply=(row, material)=>Number(row?.quantity)>0&&(
+    /zuleitung zum au(?:ß|ss)engerät/i.test(row.note||'')||
+    (/^m$/i.test(row.unit||'')&&(cable(material)||/^(?:strom[ -]?)?zuleitung\b/i.test(material?.name||row.name||'')))
+  );
+  async function addProjectSupply(projectId,roomId){
+    const room=await db.get('rooms',roomId);
+    if(!room||String(room.projectId)!==String(projectId))return showToast('Außengerätbereich nicht gefunden.','error');
+    const [materials,discounts]=await Promise.all([db.getAll('materials'),getDealerDiscounts()]);
+    const r=reference({manufacturer:room.tech?.devManufacturer,articleNumber:room.tech?.devModel});
+    const options=evaluate(materials,{},r,{single:true}).cables;
+    if(!options.length)return showToast('Kein passender bepreister Zuleitungsartikel im Materialstamm.','error');
+    const E=escapeHtml;
+    const selection=(m)=>root.ktmInstallMaterials.price(m,discounts,0,'m');
+    const euro=x=>formatCurrency(x);
+    const modal=showModal('Zuleitung zum Außengerät',
+      '<label>Kabel aus dem Materialstamm<select name="supplyPart"><option value="">Artikel wählen …</option>'+
+      options.map(m=>'<option value="'+E(String(m.id))+'">'+E([m.name,m.articleNumber].filter(Boolean).join(' · '))+' · '+E(euro(selection(m).saleGross))+' / m brutto</option>').join('')+
+      '</select></label><label>Länge (m)<input name="supplyMetres" type="number" min="0.01" step="any" inputmode="decimal"></label>'+
+      '<label><input name="supplyVerified" type="checkbox"> Kabeltyp und Querschnitt fachlich bestätigt</label><p data-supply-error role="status"></p>',
+      async ()=>{
+        const message=modal.querySelector('[data-supply-error]');
+        try{
+          const input={cable:modal.querySelector('[name=supplyPart]').value,length:modal.querySelector('[name=supplyMetres]').value,cableVerified:modal.querySelector('[name=supplyVerified]').checked,supplyRequired:true};
+          if(!input.cable||!(Number(input.length)>0))throw Error('Kabel wählen und eine positive Länge eintragen.');
+          await new Promise((resolve,reject)=>{
+            const tx=db.db.transaction(['rooms','materials','projectMaterials'],'readwrite');
+            const pm=tx.objectStore('projectMaterials');
+            const rm=tx.objectStore('rooms').get(roomId);
+            const mats=tx.objectStore('materials').getAll();
+            const lines=pm.index('projectId').getAll(projectId);
+            let failure;
+            tx.oncomplete=resolve;
+            tx.onabort=()=>reject(failure||tx.error||Error('Speichern abgebrochen.'));
+            lines.onsuccess=()=>{
+              try{
+                if(String(rm.result?.projectId)!==String(projectId))throw Error('Außengerätbereich nicht mehr vorhanden.');
+                const all=mats.result;
+                if(lines.result.some(x=>String(x.roomId)===String(roomId)&&hasSupply(x,all.find(m=>String(m.id)===String(x.materialId)))))
+                  throw Error('In diesem Bereich ist bereits eine Zuleitung vorhanden.');
+                const plan=evaluate(all,input,r,{single:true,conflicts:root.ktmCatalogConflicts(all,discounts)});
+                if(plan.issues.length||!plan.rows.length)throw Error(plan.issues[0]||'Zuleitung nicht gefunden.');
+                const x=plan.rows[0], price=root.ktmInstallMaterials.price(x.part,discounts,0,'m');
+                if(!price.known||!(price.saleGross>0))throw Error('Für diesen Artikel fehlt der Meterpreis.');
+                const quoted=options.find(m=>String(m.id)===String(x.part.id));
+                if(!quoted||selection(quoted).saleGross!==price.saleGross)
+                  throw Error('Meterpreis hat sich geändert. Bitte den Dialog erneut öffnen.');
+                const now=new Date().toISOString();
+                pm.add({id:generateUUID(),projectId,roomId,materialId:x.part.id,quantity:x.qty,unit:'m',size:x.part.size||'',
+                  price:price.saleGross,priceIncludesVat:true,_ktmCatalogEkNet:price.ekNet,note:'Außengerät · Zuleitung zum Außengerät',createdAt:now,updatedAt:now,_synced:false});
+              }catch(e){failure=e;tx.abort();}
+            };
+          });
+          modal.remove();
+          backgroundSyncPush().catch(e=>console.warn(e));
+          app.reloadProject(projectId);
+          showToast('Zuleitung beim Außengerät ergänzt.','success');
+        }catch(e){message.textContent=e.message;return false;}
+      });
+    if(modal){
+      const defaultCable=preferredCable(options,r)||(options.length===1?options[0]:null);
+      if(defaultCable)modal.querySelector('[name=supplyPart]').value=String(defaultCable.id);
+    }
   }
   function bind(host,input,onChange){
     host.querySelectorAll('[data-ktm-elec]').forEach(x=>x.onchange=()=>{
@@ -144,6 +222,6 @@
   }
   const applyLaborPrice=(m,net)=>net==null?m:{...m,sellingPrice:net,purchasePrice:0,priceIncludesVat:false};
   const api={reference,cable,rubber,preferredCable,evaluate,form,bind,applyLaborPrice};
-  root.ktmElectrical=api;
+  root.ktmElectrical={...api,keepFolds,readFolds,hasSupply,addProjectSupply};
   if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

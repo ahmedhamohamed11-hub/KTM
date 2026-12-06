@@ -27,6 +27,7 @@ with sync_playwright() as pw:
  assert page.get_by_role('button',name='Kühllast (Überschlag)',exact=True).count()==0
  single=page.locator('.ktm-inline-heat')
  single.get_by_label('Fläche (m²)').fill('25')
+ single.get_by_text('Raummaße, Fenster und Personen',exact=True).click()
  single.get_by_label('Fenster (Anzahl)').fill('2')
  single.get_by_label('Personen (Anzahl)').fill('2')
  assert '1,42 kW' in single.locator('[data-heat-out]').inner_text()
@@ -36,6 +37,7 @@ with sync_playwright() as pw:
  assert page.evaluate("()=>history.state.ktmRoute.page==='calc' && history.state.ktmRoute.mode==='multi'")
  room=page.locator('.kq-room').first
  room.get_by_label('Fläche (m²)').fill('100')
+ room.get_by_text('Raummaße, Fenster und Personen',exact=True).click()
  room.get_by_label('Fenster (Anzahl)').fill('0')
  room.get_by_label('Personen (Anzahl)').fill('0')
  assert '4,20 kW' in room.locator('[data-heat-out]').inner_text()
@@ -87,12 +89,17 @@ with sync_playwright() as pw:
   page.locator('[data-kr=length]').nth(i).fill(str(value))
  f('mains').fill('15')
  page.locator('[data-ktm-elec=cableVerified]').check()
+ assert page.locator('[data-kq-mains-article] select').is_visible()
+ page.get_by_text('Absicherung und Elektroarbeit',exact=True).click()
  page.locator('[data-ktm-elec=existing]').fill('B20')
  page.locator('[data-ktm-elec=existing]').press('Tab')
  page.locator('[data-ktm-elec=swap]').check()
  page.locator('[data-ktm-elec=replacement]').fill('C25')
  page.locator('[data-ktm-elec=replacement]').press('Tab')
- page.locator('[data-ktm-elec=montage]').check()
+ assert page.locator('[data-ktm-elec=montage]').is_checked()
+ expect_amount=page.locator('[data-ktm-elec=montage]').locator('..').inner_text()
+ assert '1.000,00' in expect_amount or '1000,00' in expect_amount
+ page.get_by_text('Pauschale ändern',exact=True).click()
  montage_net=page.locator('[data-ktm-elec=montageNet]')
  expect(montage_net).to_have_value('1000')
  page.locator('[data-ktm-elec=montagePreset]').select_option('6')
@@ -100,6 +107,7 @@ with sync_playwright() as pw:
  montage_net.fill('925,55')
  montage_net.press('Tab')
  assert page.locator('.kq-room').first.get_by_label('Fläche (m²)').input_value()=='10'
+ page.get_by_text('Kabelkanal: Kaufmenge',exact=True).click()
  assert page.locator('.kq-duct').inner_text().find('Angebot: 26 m Bedarf · Bestellung: 13 Stangen à 2 m')>=0
  assert page.locator('.kq-prices form').count()==1  # four identical rooms, one missing SKU
  assert 'Vor der Übernahme fehlt:' in page.locator('.kq-blockers').inner_text()

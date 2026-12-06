@@ -56,6 +56,11 @@ with sync_playwright() as pw:
   assert page.locator('[data-stdpart="fluid"]').input_value()=='L1'
   assert page.locator('[data-stdpart="gas"]').input_value()=='L2'
   assert page.locator('[data-stdpart="drain"]').input_value()=='S1'
+  page.locator('[data-ktm-elec=length]').fill('0')
+  page.locator('[data-ktm-elec=length]').press('Tab')
+  page.locator('[data-ktm-elec=montage]').uncheck()
+  page.get_by_text('Material und Einzelpreise',exact=False).click()
+  page.get_by_text('Kabelkanal: Kaufmenge',exact=True).click()
   helper=page.get_by_label('Kabelkanal aus dem Materialstamm (optional)')
   helper.select_option('KK1')
   expect(page.locator('[data-stdpart="duct"]')).to_have_value('KK1')
@@ -80,6 +85,7 @@ with sync_playwright() as pw:
   page.get_by_label('Verifizierte Länge pro Stange (m)').fill('2')
   assert '3 × 2 m = 6 m' in page.locator('[data-std-duct]').inner_text()
   page.locator('[data-stdpart="duct"]').select_option('KK1')
+  page.locator('summary').get_by_text('Kundenrabatt',exact=True).click()
   page.locator('#ktmStdDiscount').fill('20')
   page.locator('#ktmStdDiscount').press('Tab')
   page.locator('#ktmStdConfirm').check()

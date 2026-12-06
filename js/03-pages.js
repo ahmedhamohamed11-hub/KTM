@@ -1298,7 +1298,8 @@
                             const rank=r=>{const i=order.indexOf(String(r.id));return i===-1?999:i;};
                             orderedRooms.sort((a,b)=>rank(a)-rank(b));
                         }
-                        const indoorRooms=orderedRooms.filter(r=>!exteriorId||String(r.id)!==String(exteriorId));
+                        const isOutdoor=r=>!!r&&(String(exteriorId)===String(r.id)||r.tech?.ktmSingleOutdoorFor!=null||r.tech?.ktmQuattroOutdoor===true);
+                        const indoorRooms=orderedRooms.filter(r=>!isOutdoor(r));
                         const cooling = calculateCoolingCapacity(indoorRooms);
                         const pm = allPM.filter(x => String(x.projectId) === String(project.id));
                         const survey = project.survey || {};
@@ -1460,7 +1461,7 @@
                                                         const price = rowPrice(x, mat);
                                                         const lineTotal = (Number(x.quantity) || 0) * price;
                                                         return `<tr>
-                                                        <td><strong class="pm-matlink" title="Im Katalog ansehen / Kategorie ändern" onclick="app.openMaterialDetail(${idJS(x.materialId)})">${escapeHtml(mat?.name || x.name || 'Material')}</strong>${mat?.category ? `<div class="pm-matcat">📂 ${escapeHtml(mat.category)}${mat.series ? ' › ' + escapeHtml(mat.series) : ''}</div>` : ''}${x._ktmCatalogEkNet != null ? `<div class="pm-matcat">EK netto: ${formatCurrency(x._ktmCatalogEkNet)} / ${escapeHtml(x.unit || 'Stk')}</div>` : ''}</td>
+                                                        <td><strong class="pm-matlink" title="Im Katalog ansehen / Kategorie ändern" onclick="app.openMaterialDetail(${idJS(x.materialId)})">${window.ktmElectrical?.hasSupply(x,mat)&&isOutdoor(orderedRooms.find(r=>String(r.id)===String(x.roomId)))?'Zuleitung · ':''}${escapeHtml(mat?.name || x.name || 'Material')}</strong>${mat?.category ? `<div class="pm-matcat">📂 ${escapeHtml(mat.category)}${mat.series ? ' › ' + escapeHtml(mat.series) : ''}</div>` : ''}${x._ktmCatalogEkNet != null ? `<div class="pm-matcat">EK netto: ${formatCurrency(x._ktmCatalogEkNet)} / ${escapeHtml(x.unit || 'Stk')}</div>` : ''}</td>
                                                         <td>${escapeHtml(x.size || mat?.size || '-')}</td>
                                                         <td><input type="number" inputmode="decimal" step="any" min="0" value="${x.quantity ?? 0}" style="padding:6px 8px;text-align:center;" onchange="app.updateProjectMaterial(${idJS(x.id)}, 'quantity', this.value)"></td>
                                                         ${(x._ktmCatalogEkNet !== undefined || /^Schiessl DATANORM /i.test(mat?.notes || ''))
@@ -1515,12 +1516,12 @@
                                                             const key = x.roomId != null && roomOrder.includes(String(x.roomId)) ? String(x.roomId) : null;
                                                             (g.get(key) || g.set(key, []).get(key)).push(x);
                                                         }
-                                                        groupDefs = roomOrder.filter(k => g.has(k)).map(k => {
+                                                        groupDefs = roomOrder.filter(k => g.has(k)||orderedRooms.some(r=>String(r.id)===k&&isOutdoor(r))).map(k => {
                                                             const room = (project.rooms || []).find(r => String(r.id) === k);
                                                             return {
-                                                                label: room ? (String(exteriorId)===k?'❄ ':'🏠 ') + escapeHtml(room.name || 'Raum') : '📦 Projekt gesamt',
+                                                                label: room ? (isOutdoor(room)?'❄ ':'🏠 ') + escapeHtml(room.name || 'Raum') : '📦 Projekt gesamt',
                                                                 roomId: k,
-                                                                list: g.get(k)
+                                                                list: g.get(k)||[], outdoor:isOutdoor(room), supplyExisting:room?.tech?.ktmSupplyExisting===true||(k===String(exteriorId)&&String(quattro?.input?.mains??'').trim()!==''&&Number(quattro.input.mains)===0)
                                                             };
                                                         });
                                                     }
@@ -1533,7 +1534,10 @@
                                                             const addBtn = grp.roomId !== undefined
                                                                 ? `<button class="pm-group-add" title="Material nur für diesen Raum hinzufügen" onclick="openKtmProjectCatalog(${idJS(project.id)}, ${grp.roomId ? idJS(grp.roomId) : 'null'})">${icon('plus')} Aus Katalog</button>`
                                                                 : '';
-                                                            out += `<tr class="pm-group"><td colspan="6">${grp.label} <small>· ${grp.list.length} Position${grp.list.length !== 1 ? 'en' : ''}</small> ${addBtn}</td><td style="text-align:right;font-weight:800;">${formatCurrency(sum)}</td><td colspan="2"></td></tr>`;
+                                                            const supply = grp.outdoor&&!grp.list.some(x=>window.ktmElectrical?.hasSupply(x,matOf(x)))
+                                                                ? grp.supplyExisting ? '<small> · Zuleitung vorhanden (Bestand)</small>'
+                                                                : `<button type="button" class="pm-group-add" onclick="ktmElectrical.addProjectSupply(${idJS(project.id)}, ${idJS(grp.roomId)}).catch(e=>showToast(e.message,'error'))">${icon('plus')} Zuleitung ergänzen</button>` : '';
+                                                            out += `<tr class="pm-group"><td colspan="6">${grp.label} <small>· ${grp.list.length} Position${grp.list.length !== 1 ? 'en' : ''}</small> ${addBtn} ${supply}</td><td style="text-align:right;font-weight:800;">${formatCurrency(sum)}</td><td colspan="2"></td></tr>`;
                                                         }
                                                         out += grp.list.map(renderRow).join('');
                                                     }

@@ -59,6 +59,7 @@ with sync_playwright() as pw:
   assert heat.get_by_label('Raumlänge (m)').input_value()=='5'
   assert heat.get_by_label('Raumbreite (m)').input_value()=='4'
   assert heat.get_by_label('Raumhöhe (m)').input_value()=='3'
+  heat.get_by_text('Raummaße, Fenster und Personen',exact=True).click()
   heat.get_by_label('Fenster (Anzahl)').fill('2')
   heat.get_by_label('Personen (Anzahl)').fill('1')
   assert '20 m² Fläche · 60 m³ Volumen' in heat.locator('[data-heat-geometry]').inner_text()
@@ -76,6 +77,7 @@ with sync_playwright() as pw:
   assert 'Fremde Marke' in page.locator('[data-std-suggestions]').inner_text()
   assert page.locator('#ktmStdBrand').locator('option[value="LG"]').count()==1
   page.locator('#ktmStdBrand').select_option('Bosch')
+  page.get_by_text('Leistung direkt eingeben',exact=True).click()
   page.locator('#ktmRequestedKW').fill('1.5')
   box=page.locator('[data-std-suggestions]')
   assert 'Komplettset 1.5' in box.inner_text()
@@ -102,10 +104,14 @@ with sync_playwright() as pw:
   page.locator('[data-stdpart="gasDimension"]').select_option('3/8')
   page.wait_for_function("""()=>document.querySelector('[data-stdpart="gas"]')?.value==='gas'""")
   assert page.locator('[data-stdpart="gas"]').locator('option[value="request-pipe"]').count()==0
+  page.get_by_text('Material und Einzelpreise',exact=False).click()
   page.locator('[data-stdpart="fluid"]').select_option('liquid')
   page.wait_for_function("""()=>document.querySelector('[data-stdpart="fluid"]')?.value==='liquid'""")
   page.locator('[data-stdpart="gas"]').select_option('gas')
   page.wait_for_function("""()=>document.querySelector('[data-stdpart="gas"]')?.value==='gas'""")
+  page.locator('[data-ktm-elec=length]').fill('0')
+  page.locator('[data-ktm-elec=length]').press('Tab')
+  page.locator('[data-ktm-elec=montage]').uncheck()
   page.locator('#ktmStdConfirm').check()
   page.get_by_role('button',name='Direkt zum Angebotsentwurf').click()
   page.get_by_text('Angebotsentwurf angelegt',exact=False).wait_for()
@@ -122,6 +128,7 @@ with sync_playwright() as pw:
     page.wait_for_function("(count)=>document.querySelectorAll('.kq-rooms .kq-room').length===count",arg=int(count))
   for i in range(4):
     card=rooms.nth(i)
+    card.get_by_text('Raummaße, Fenster und Personen',exact=True).click()
     for name,value in [('Raumlänge (m)',str(4+i/10)),('Raumbreite (m)','4'),('Raumhöhe (m)','2.7'),('Fenster (Anzahl)','2'),('Personen (Anzahl)','1')]:
       card.get_by_label(name).fill(value)
   combo=page.locator('[data-kq-suggestions]')
@@ -137,6 +144,7 @@ with sync_playwright() as pw:
   assert 'über dem Tabellenwert' in page.locator('[data-kq=status]').inner_text()
   page.get_by_role('button',name='Neue Multi-Split-Berechnung').click()
   page.locator('[data-kq="customerId"]').select_option('00000000-0000-4000-8000-000000000002')
+  rooms.first.get_by_text('Raummaße, Fenster und Personen',exact=True).click()
   rooms.first.get_by_label('Raumlänge (m)').fill('5.5')
   rooms.first.get_by_label('Raumbreite (m)').fill('4')
   rooms.first.get_by_label('Raumhöhe (m)').fill('2.8')

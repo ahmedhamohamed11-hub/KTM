@@ -47,6 +47,7 @@ with sync_playwright() as pw:
   page.locator('#ktmStdBrand').select_option('LG')
   page.locator('#ktmStdKW').select_option('2.5')
   gas=page.locator('[data-stdpart="gas"]')
+  page.get_by_text('Material und Einzelpreise',exact=False).click()
   gas.wait_for()
   assert page.locator('[data-stdpart="gasDimension"]').count()==0
   assert 'LG-Datenblatt' in page.get_by_role('link',name='LG-Datenblatt',exact=False).inner_text()
@@ -70,6 +71,7 @@ with sync_playwright() as pw:
   page.reload()
   page.locator('#ktmStdBrand').select_option('Bosch')
   page.locator('#ktmStdKW').select_option('2.6')
+  page.get_by_text('Material und Einzelpreise',exact=False).click()
   gas.wait_for()
   assert "G2" in gas.locator("option:checked").inner_text()
   assert not errors, errors

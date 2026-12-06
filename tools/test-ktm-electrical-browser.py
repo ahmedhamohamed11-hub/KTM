@@ -10,7 +10,7 @@ PID='00000000-0000-4000-8000-000000000001'
 RID='1001'
 with sync_playwright() as pw:
   b=pw.chromium.launch(executable_path=environ.get('KTM_CHROMIUM','/usr/bin/chromium'), args=['--no-sandbox','--disable-dev-shm-usage','--no-zygote'])
-  page=b.new_page(viewport={'width':390,'height':844})
+  page=b.new_page(viewport={'width':int(environ.get('KTM_TEST_WIDTH','390')),'height':844})
   errors=[]
   page.on('pageerror',lambda e: errors.append(str(e)))
   def route(r):
@@ -61,6 +61,14 @@ with sync_playwright() as pw:
   page.locator('#ktmStdRoom').select_option(RID)
   page.locator('#ktmStdBrand').select_option('LG')
   page.locator('#ktmStdKW').select_option('5')
+  length=page.locator('[data-ktm-elec=length]')
+  montage=page.locator('[data-ktm-elec=montage]')
+  assert length.is_visible() and montage.is_checked()
+  expect(montage.locator('..')).to_contain_text('300,00')
+  assert not page.locator('[data-stdpart="comm"]').is_visible()
+  assert not page.locator('[data-ktm-elec=existing]').is_visible()
+  page.locator('summary').get_by_text('Material und Einzelpreise',exact=False).click()
+  page.locator('summary').get_by_text('Absicherung und Elektroarbeit',exact=True).click()
   expect(page.locator('[data-std-electrical]')).to_contain_text('Circuit Breaker 20 A')
   expect(page.locator('[data-std-electrical]')).to_contain_text('B-/C-Charakteristik hier nicht angegeben')
   expect(page.locator('[data-stdpart="comm"]')).to_have_value('KC')
@@ -81,18 +89,26 @@ with sync_playwright() as pw:
   page.locator('#ktmStdRoom').select_option(RID)
   def e(key): return page.locator('[data-ktm-elec="'+key+'"]')
   def fill(key,value):
-    e(key).fill(value);e(key).press('Tab')
-  def configure():
+    e(key).fill(value);e(key).dispatch_event('change')
+    if key=='length' and float(value)>0:
+      expect(e('cableVerified')).to_be_visible()
+    elif key=='montageNet':
+      expect(e('montage').locator('..')).to_contain_text(value)
+  def configure(custom=False):
     expect(e('cable')).to_have_value('Z')
     fill('length','12.5')
     e('cableVerified').check()
+    expect(page.locator('.ktm-std-row').filter(has_text='Zuleitung zum Außengerät')).to_have_count(1)
     fill('existing','B16')
     expect(page.locator('[data-std-electrical]')).to_contain_text('weicht von der Herstellerangabe ab')
     e('swap').check()
     fill('replacement','C20')
-    e('montage').check()
-    expect(e('montageNet')).to_have_value('300')
-    fill('montageNet','325,50')
+    expect(page.locator('.ktm-std-row').filter(has_text='Bestätigter Leitungsschutzschalter')).to_have_count(1)
+    assert e('montage').is_checked()
+    if custom:
+      page.get_by_text('Pauschale ändern',exact=True).click()
+      expect(e('montageNet')).to_have_value('300')
+      fill('montageNet','325,50')
   configure()
   page.locator('#ktmStdRoom').select_option('00000000-0000-4000-8000-000000000004')
   expect(e('length')).to_have_value('')
@@ -100,17 +116,20 @@ with sync_playwright() as pw:
   expect(e('swap')).not_to_be_checked()
   page.locator('#ktmStdRoom').select_option(RID)
   configure()
+  page.locator('summary').get_by_text('Kundenrabatt',exact=True).click()
   page.locator('#ktmStdDiscount').fill('20')
   page.locator('#ktmStdDiscount').press('Tab')
   page.locator('#ktmStdConfirm').check()
   page.locator('#ktmStdSave').click()
   page.get_by_text('Angebotsentwurf angelegt.',exact=False).wait_for()
   quote=page.evaluate("""async()=>Object.fromEntries((await db.getAll('offers'))[0].positions.map(x=>[x.materialId,[x.quantity,x.unit,x.discount]]))""")
-  assert page.evaluate("async()=> (await db.getAll('offers'))[0].positions.find(x=>x.materialId==='P').price")==325.5
+  assert page.evaluate("async()=> (await db.getAll('offers'))[0].positions.find(x=>x.materialId==='P').price")==300
   assert page.evaluate("async()=> (await db.getAll('offers'))[0].positions.find(x=>x.materialId==='K1').purchasePriceNet")==1
   assert quote['Z']==[12.5,'m',20] and quote['LS']==[1,'Stk',20] and quote['E']==[1,'Stk',0] and quote['P']==[1,'Stk',0],quote
   page.evaluate("p=>{document.querySelector('.modal-overlay')?.remove();app.navigate('projects',p)}",PID)
   project.get_by_role('button',name='Klima kalkulieren').click()
+  page.get_by_text('Pauschale ändern',exact=True).click()
+  fill('montageNet','325,50')
   page.locator('#ktmStdConfirm').check()
   page.locator('#ktmStdAddProject').click()
   page.get_by_text('Materialliste im Projekt gespeichert.',exact=False).wait_for()
@@ -122,6 +141,26 @@ with sync_playwright() as pw:
   assert ['P',1] in grouped['Testzimmer'],grouped
   assert page.evaluate("async()=> (await db.getAll('projectMaterials')).find(x=>x.materialId==='P').price")==390.6
   assert page.evaluate("async()=> (await db.get('materials','P')).sellingPrice")==1000
+  # Exact cable is shown as Zuleitung, and an older outdoor group can be repaired in-place.
+  expect(project.get_by_text('Zuleitung · H07RN-F 3G2,5',exact=True)).to_be_visible()
+  await_code="""async p=>{
+    await db.addLocalOnly('rooms',{id:'older',projectId:p,name:'Außengerät Altstand',
+      tech:{ktmSingleOutdoorFor:'legacy',devManufacturer:'LG',devModel:'test'}});
+    await db.addLocalOnly('projectMaterials',{id:'legacyMount',projectId:p,roomId:'older',materialId:'F1',quantity:2,unit:'Stk',price:45.95});
+    await app.reloadProject(p);
+  }"""
+  page.evaluate(await_code,PID)
+  old_group=project.locator('tr.pm-group').filter(has_text='Außengerät Altstand')
+  old_group.get_by_role('button',name='Zuleitung ergänzen').click()
+  dlg=page.locator('.modal-overlay').filter(has_text='Zuleitung zum Außengerät')
+  dlg.locator('[name=supplyMetres]').fill('8.75')
+  dlg.get_by_role('button',name='Speichern').click()
+  expect(dlg.locator('[data-supply-error]')).to_contain_text('bestätigen')
+  dlg.locator('[name=supplyVerified]').check()
+  dlg.get_by_role('button',name='Speichern').click()
+  expect(dlg).to_have_count(0)
+  expect(old_group.get_by_role('button',name='Zuleitung ergänzen')).to_have_count(0)
+  assert page.evaluate("""async()=>{const line=(await db.getAll('projectMaterials')).find(x=>x.roomId==='older'&&x.materialId==='Z');return [line.quantity,line.unit,line.price,(await db.getAll('offers')).length];}""")==[8.75,'m',2.78,1]
   assert not errors,errors
   print('OK 390 px: Single-Split LS/cable confirmation reset between rooms, labor in offer, separate exterior project group.')
   b.close()

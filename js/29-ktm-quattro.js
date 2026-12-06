@@ -359,7 +359,7 @@
                 const room=roomSnapshot.find(x=>String(x.id)===String(groups[i]));
                 if(i===s.rooms.length){
                   rooms.put({...(room||{}),id:groups[i],projectId:pid,name:'Außengerät',
-                    tech:{...(room?.tech||{}),ktmQuattroOutdoor:true,devManufacturer:latest.devices.brand,devModel:code(latest.devices.outer)},
+                    tech:{...(room?.tech||{}),ktmQuattroOutdoor:true,ktmSupplyExisting:number(s.mains)===0,devManufacturer:latest.devices.brand,devModel:code(latest.devices.outer)},
                     createdAt:room?.createdAt||now,updatedAt:now,_synced:false});
                 }else {
                   const input=s.rooms[i];
@@ -402,22 +402,22 @@
     const saved=existing?.input;
     const s=workInProgress.get(routeKey)||(saved?{...base,...saved,
       brand:saved.brand??'LG',outdoor:saved.outdoor??existing.model??ODU}:base);
-    if(existing?.status!=='ready')s.electrical||={};
+    if(existing?.status!=='ready')s.electrical={montage:true,...s.electrical};
     for(const r of s.rooms)r.heat={...root.ktmHeat.emptyHeat(),...r.heat};
     s.copperPreferences=copperPreferences;
     workInProgress.set(routeKey,s);
     if(project?.customerId)s.customerId=String(project.customerId);
     if(!s.customerId&&customers.length===0)s.mode='new';
     const E=escapeHtml;
-    host.innerHTML='<div class="page-head"><div><h2>Schnellberechnung · Standardmontage</h2><p>Erst Zimmer und Kühllast, dann Marke und Geräte. Material folgt erst nach der Geräteauswahl.</p></div><div class="ktm-std-actions">'+(project?'<button type="button" class="btn btn-outline" data-kq="newProject">Neue Multi-Split-Berechnung</button>':'')+'</div></div>'+
+    host.innerHTML='<div class="page-head"><div><h2>Schnellberechnung</h2><p>Zimmer → Geräte → Montage</p></div><div class="ktm-std-actions">'+(project?'<button type="button" class="btn btn-outline" data-kq="newProject">Neue Multi-Split-Berechnung</button>':'')+'</div></div>'+
       '<section class="panel"><label>Anlagentyp<select data-kq="system"><option value="single">Single-Split</option><option value="multi" selected>Multi-Split</option></select></label><h3>Kunde und Projekt</h3><div class="form-row"><div class="form-group"><label>Kunde</label><select data-kq="mode"><option value="existing">Bestehender Kunde</option><option value="new">Neuer Kunde</option></select></div><div class="form-group" data-kq-section="existing"><label>Bestehenden Kunden wählen</label><select data-kq="customerId"></select></div></div>'+
       '<div class="form-row" data-kq-section="new"><div class="form-group"><label>Vorname</label><input data-kq="first" autocomplete="given-name" maxlength="80"></div><div class="form-group"><label>Nachname</label><input data-kq="last" autocomplete="family-name" maxlength="80"></div></div>'+
       '<div class="form-group"><label>Projektname (optional)</label><input data-kq="title" maxlength="160" placeholder="Klima – Kundenname"></div></section>'+
-      '<section class="panel"><h3>1. Zimmer und Kühllast</h3><label>Zimmer / Innengeräte<select data-kq="roomCount">'+[2,3,4,5].map(n=>'<option>'+n+'</option>').join('')+'</select></label><p>Gib je Zimmer die Fläche oder die Raummaße ein. KTM berechnet daraus einen Richtwert für die Kühlleistung.</p><div class="kq-rooms"></div></section>'+
+      '<section class="panel"><h3>1. Zimmer und Kühllast</h3><label>Zimmer / Innengeräte<select data-kq="roomCount">'+[2,3,4,5].map(n=>'<option>'+n+'</option>').join('')+'</select></label><div class="kq-rooms"></div></section>'+
       '<section class="panel" data-kq-stage="units"><h3>2. Marke und Geräte</h3><p data-kq-load aria-live="polite"></p><div class="kq-materials"><label>Marke<select data-kq="brand"></select></label><label>Außengerät<select data-kq="outdoor"></select></label></div><div class="kq-materials" data-kq-indoors></div><div data-kq-suggestions aria-live="polite"></div></section>'+
-      '<section class="panel" data-kq-stage="paths"><h3>3. Leitungswege und Außengerät</h3><div class="kq-materials" data-kq-paths></div><p>Eigene Gruppe: Gerät, Zuleitung und Konsole. Kabeltyp und Montageart nach Baustelle wählen. Kommunikationskabel je Innengerät laut Herstellerunterlage prüfen.</p><div class="form-row"><div class="form-group"><label>Länge der Zuleitung zum Außengerät (m, 0 = Bestand)</label><input type="number" min="0" step="any" data-kq="mains" inputmode="decimal"></div><div class="form-group"><label>Aufstellung</label><select data-kq="mount"><option value="bracket">Konsole / Aufstellung aus Katalog</option><option value="skip">Keine Konsole erforderlich / separat</option></select></div></div>'+
-      '<div data-kq-electrical></div><p data-kq-source></p></section>'+
-      '<section class="panel" data-kq-stage="materials"><h3>4. Standardmaterial und Preise</h3><details class="kq-template"><summary>Montagevorlagen</summary><p>Vorlagen gelten in diesem Browser. Sie speichern Artikel und Montageart, keine Kunden, Räume, Längen oder Preise.</p><div class="kq-materials"><label>Vorlage auswählen<select data-kq="template"></select></label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="templateUse">Vorlage anwenden</button><button type="button" class="btn btn-outline" data-kq="templateDelete">Löschen</button></div><label>Name für neue Vorlage<input data-kq="templateName" maxlength="60" placeholder="z. B. LG Quattro mit Wandkonsole"></label><div><button type="button" class="btn btn-outline" data-kq="templateSave">Als Vorlage speichern</button></div></div></details><div class="kq-materials"></div><p data-kq="status" aria-live="polite"></p><div class="kq-blockers" aria-live="polite"></div><div class="kq-prices"></div><div class="kq-duct"></div><div class="kq-preview"></div>'+
+      '<section class="panel" data-kq-stage="paths"><h3>3. Leitungswege und Außengerät</h3><div class="kq-materials" data-kq-paths></div><h4>Außengerät</h4><div class="form-row"><div class="form-group"><label>Länge der Zuleitung zum Außengerät (m, 0 = Bestand)</label><input type="number" min="0" step="any" data-kq="mains" inputmode="decimal" placeholder="0 = Bestand"></div><div class="form-group"><label>Aufstellung</label><select data-kq="mount"><option value="bracket">Konsole / Aufstellung aus Katalog</option><option value="skip">Keine Konsole erforderlich / separat</option></select></div></div>'+
+      '<div data-kq-mains-article></div><div data-kq-electrical></div><details><summary>Geräteunterlage</summary><p data-kq-source></p></details></section>'+
+      '<section class="panel" data-kq-stage="materials"><h3>4. Standardmaterial und Preise</h3><details class="kq-template"><summary>Montagevorlagen</summary><p>Vorlagen gelten in diesem Browser. Sie speichern Artikel und Montageart, keine Kunden, Räume, Längen oder Preise.</p><div class="kq-materials"><label>Vorlage auswählen<select data-kq="template"></select></label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="templateUse">Vorlage anwenden</button><button type="button" class="btn btn-outline" data-kq="templateDelete">Löschen</button></div><label>Name für neue Vorlage<input data-kq="templateName" maxlength="60" placeholder="z. B. LG Quattro mit Wandkonsole"></label><div><button type="button" class="btn btn-outline" data-kq="templateSave">Als Vorlage speichern</button></div></div></details><div class="kq-materials"></div><div class="ktm-std-total" data-kq-total aria-live="polite"></div><details class="ktm-quick-fold"><summary>Leistungs- und Leitungsdaten</summary><p data-kq-tech></p></details><p data-kq="status" aria-live="polite"></p><div class="kq-blockers" aria-live="polite"></div><div class="kq-prices"></div><details class="ktm-quick-fold"><summary>Kabelkanal: Kaufmenge</summary><div class="kq-duct"></div></details><div class="kq-preview"></div>'+
       '<label class="ktm-std-confirm"><input type="checkbox" data-kq="confirm"> Gerätekombination, Leitungslängen, Höhenunterschiede, Material und Montage vor Ort geprüft.</label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="draft">Projekt als Entwurf speichern</button><button type="button" class="btn btn-primary" data-kq="commit">Material ins Projekt übernehmen</button></div></section><div data-kq-draft-host></div>';
     const f=k=>host.querySelector('[data-kq='+k+']');
     const select=f('customerId');select.add(new Option('Kunden wählen …',''));
@@ -498,7 +498,7 @@
           s.copperPreferences=await root.ktmInstallMaterials.readCopperPreferences();
         }catch(e){if(host.isConnected)showToast('Rohrstandard konnte nicht gespeichert werden.', 'error');}
       });
-      pickFields[id]=x;label.append(x);pickHost.append(label);
+      pickFields[id]=x;label.append(x);(id==='mains'?host.querySelector('[data-kq-mains-article]'):pickHost).append(label);
     }
     let current,busy=false,priceView='',templateBusy=false,pending=false;
     const priceHost=host.querySelector('.kq-prices');
@@ -679,6 +679,7 @@
     f('outdoor').addEventListener('change',()=>{s.outdoor=f('outdoor').value;s.materials={};resetElectricChecks();for(const r of s.rooms)r.model='';change();});
     const electricHost=host.querySelector('[data-kq-electrical]');
     let electricalMarkup;
+    const electricalFolds=new Map();
     function draw(){
       refreshRoomHeat.forEach(update=>update?.());
       renderMultiSuggestions();
@@ -686,8 +687,10 @@
       if(!committed){
         const markup=electrical.form(s.electrical,current.electric,E);
         if(markup!==electricalMarkup){
+          electrical.readFolds(electricHost,electricalFolds);
           electricHost.innerHTML=markup;
           electrical.bind(electricHost,s.electrical,change);
+          electrical.keepFolds(electricHost,electricalFolds);
           electricalMarkup=markup;
         }
       }
@@ -696,7 +699,9 @@
       const cus=customers.find(c=>String(c.id)===s.customerId);
       const display=s.mode==='new'?[s.first,s.last].filter(Boolean).join(' '):[cus?.firstName,cus?.lastName].filter(Boolean).join(' ');
       if(!project)f('title').placeholder=display?'Klima – '+display:'Klima – Kundenname';
-      f('status').textContent=committed?'Für dieses Projekt ist Multi-Split bereits übernommen.':[
+      f('status').textContent=committed?'Material ins Projekt übernommen.':current.warnings.join(' ');
+      host.querySelector('[data-kq-total]').textContent=current.ready?'Gesamt inkl. USt.: '+formatCurrency(current.lines.reduce((sum,row)=>sum+Math.round(row.qty*row.price.saleGross*100)/100,0)):'';
+      host.querySelector('[data-kq-tech]').textContent=[
         'Rohrstrecken gesamt: '+current.total.toLocaleString('de-AT')+' m.',
         current.compatible?.ok?'Hersteller-Tabellenwert für diese Größenkombination: '+current.compatible.rated.toLocaleString('de-AT')+' kW gesamt. Keine Aussage zur Leistung je Raum.':'',
         current.compatible?.technical?(current.compatible.technical.elevationNote||'Höhenunterschied laut Hersteller prüfen: '+current.compatible.technical.elevationOutdoor+' m außen zu innen, '+current.compatible.technical.elevationIndoor+' m zwischen Innengeräten.'):'',
@@ -704,7 +709,6 @@
           const sum=loads.reduce((a,b)=>a+b,0);
           return 'Summe der Raum-Richtwerte: '+sum.toLocaleString('de-AT',{maximumFractionDigits:2})+' kW.'+
             (current.compatible?.ok&&sum>current.compatible.rated?' Die Summe liegt über dem Hersteller-Tabellenwert. Gleichzeitige Kühllast und Auslegung prüfen.':'');})(),
-        ...current.warnings
       ].filter(Boolean).join(' ');
       if(!committed){
         const blocked=new Map();

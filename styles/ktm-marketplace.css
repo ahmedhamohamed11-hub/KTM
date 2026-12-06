@@ -198,3 +198,9 @@
 }
 .pc .pc-basket-quantity{display:flex;align-items:center;gap:.22rem}
 .pc .pc-basket-quantity input{max-width:5rem}
+.ktm-quick-fold,.ktm-quote-electric details,.ktm-standard details[data-quick-fold]{margin:.6rem 0}
+.ktm-quick-fold>summary,.ktm-quote-electric details>summary,.ktm-standard details[data-quick-fold]>summary{cursor:pointer;font-weight:600}
+.ktm-quote-electric h4{margin:0 0 .45rem}
+.ktm-quote-electric label[hidden]{display:none}
+.ktm-quick-montage{border-top:1px solid var(--border);margin-top:.7rem;padding-top:.7rem}
+.ktm-quick-montage>label{font-weight:700}
