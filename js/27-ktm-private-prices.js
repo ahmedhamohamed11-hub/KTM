@@ -53,7 +53,7 @@
             offset=next;
         }
         if(optional)return new Uint8Array();
-        throw Error('Keine DATANORM.001 im ZIP. Bitte DNEU5.zip verwenden.');
+        throw Error(request==='DATANORM.001'?'Keine DATANORM.001 im ZIP. Bitte DNEU5.zip verwenden.':'Das ZIP enthält kein KTM-Katalogpaket.');
     }
     function parse(bytes,groupsBytes=new Uint8Array()){
         if(bytes.length>cap)throw Error('DATANORM-Datei ist zu groß.');
@@ -103,6 +103,6 @@
             tx.oncomplete=()=>yes(req.result);tx.onabort=()=>no(tx.error||Error('Lokaler Speicher nicht verfügbar.'));
         });
     }
-    root.ktmPrivatePrices={importFile,get:key=>access(key,false),set:(key,val)=>access(key,true,val)};
+    root.ktmPrivatePrices={importFile,readZipMember:member,get:key=>access(key,false),set:(key,val)=>access(key,true,val)};
     if(typeof module!=='undefined')module.exports={parse,member,importFile};
 })(globalThis);

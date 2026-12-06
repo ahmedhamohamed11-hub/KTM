@@ -4093,10 +4093,16 @@
 
                 try { this.setupResponsive(); } catch (e) { console.warn(e); }
 
-                const anlageId = new URLSearchParams(window.location.search).get('anlage');
+                const startupParams = new URLSearchParams(window.location.search);
+                const anlageId = startupParams.get('anlage');
                 try {
                     const restore=history.state?.ktmRoute;
-                    if (anlageId && !restore) {
+                    if(startupParams.get('katalogpaket')==='1'){
+                        const target=new URL(location.href);
+                        target.searchParams.delete('katalogpaket');
+                        history.replaceState(history.state,'',target.pathname+target.search+target.hash);
+                        this.navigate('katalog',null,{replace:true});
+                    } else if (anlageId && !restore) {
                         this.navigate('dashboard',null,{replace:true});
                         this.navigate('equipment');
                         setTimeout(() => this.openEquipment(anlageId), 200);

@@ -49,7 +49,14 @@
     const get=()=>root.ktmPrivatePrices.get(key);
     async function importFile(file){
         if(!file?.size||file.size>cap)throw Error('Katalogpaket fehlt oder ist größer als 20 MB.');
-        const account=scope(),data=parse(JSON.parse(await file.text()));
+        const account=scope();
+        const header=new Uint8Array(await file.slice(0,4).arrayBuffer());
+        const zip=header[0]===0x50&&header[1]===0x4b&&header[2]===0x03&&header[3]===0x04;
+        const raw=zip ? new TextDecoder('utf-8',{fatal:true}).decode(await root.ktmPrivatePrices.readZipMember(
+            await file.arrayBuffer(),'KTM-KATALOGPAKET-2026-27.JSON')) : await file.text();
+        let data;
+        try{data=parse(JSON.parse(raw.replace(/^\uFEFF/,'')));}
+        catch(error){if(error instanceof SyntaxError)throw Error('Bitte das KTM-Katalogpaket als ZIP, JSON oder TXT wählen, nicht eines der PDFs.');throw error;}
         if(scope()!==account)throw Error('Konto gewechselt. Bitte Datei erneut wählen.');
         const previous=await get();
         if(previous&&(previous.prices?.length||previous.documents?.length)){
@@ -89,9 +96,12 @@
         host.innerHTML=`<section class="panel settings-form" style="margin-bottom:16px;">
           <div class="panel-title">Eigener Katalog · LG und Toshiba 2026/27</div>
           <p>Originalunterlagen und belegte Preiszeilen. Beigelegte Händlerlisten ergänzen nur fehlende lokale Listen. Das Paket bleibt privat in diesem Browser.</p>
-          <label for="ktmOwnCatalogFile">KTM-Katalogpaket laden</label>
-          <input type="file" id="ktmOwnCatalogFile" accept=".json,.txt,application/json,text/plain">
-          <p role="status" data-own-status>Eigener Katalog wird geladen …</p>
+          <div data-own-drop style="border:2px dashed var(--border,#b5c8cf);border-radius:8px;padding:12px;margin:12px 0;">
+            <label for="ktmOwnCatalogFile"><strong>Katalogdatei auswählen</strong></label>
+            <p style="margin:4px 0 10px;">Das angehängte Paket zuerst herunterladen. Danach ZIP, JSON oder TXT auswählen oder hier hineinziehen. Eine ZIP-Datei musst du nicht entpacken.</p>
+            <input type="file" id="ktmOwnCatalogFile" accept=".zip,.json,.txt,application/zip,application/x-zip-compressed,application/json,text/plain" aria-describedby="ktmOwnCatalogStatus">
+          </div>
+          <p role="status" id="ktmOwnCatalogStatus" data-own-status>Eigener Katalog wird geladen …</p>
           <div class="toolbar" data-own-docs></div>
           <label data-own-search-label hidden>Modell / Artikelnummer suchen
              <input type="search" data-own-search placeholder="z. B. AA09SP.NS1">
@@ -127,12 +137,16 @@
             renderPrices();
         }
         term.addEventListener('input',renderPrices);
-        input.addEventListener('change',async()=>{
-            const file=input.files[0];if(!file)return;
-            input.disabled=true;status.textContent='Katalogpaket wird geprüft …';
+        async function take(file){
+            if(!file||input.disabled)return;
+            input.disabled=true;status.textContent='Lese '+file.name+' …';
             try{render(await importFile(file));}catch(e){status.textContent=e.message||'Katalogpaket konnte nicht geladen werden.';}
             finally{input.value='';input.disabled=false;}
-        });
+        }
+        input.addEventListener('change',()=>take(input.files[0]));
+        const drop=$('[data-own-drop]');
+        drop.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';});
+        drop.addEventListener('drop',e=>{e.preventDefault();take(e.dataTransfer?.files?.[0]);});
         try{render(await get());}catch(e){status.textContent='Eigener Katalog konnte nicht gelesen werden.';}
     }
     const api={parse,mount,get,importFile};
