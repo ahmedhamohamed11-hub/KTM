@@ -2,6 +2,7 @@
 (function (root) {
     'use strict';
     const mounting=root.ktmMounting||(typeof module!=='undefined'?require('./45-ktm-mount'):null);
+    const electrical=root.ktmElectrical||(typeof module!=='undefined'?require('./46-ktm-electrical'):null);
     const lower = v => String(v ?? '').trim().toLowerCase();
     const kw = m => {
         const size=String(m?.size??'').trim();
@@ -220,9 +221,9 @@
         const dimensions=technical||{fluid:choices.fluidDimension,gas:choices.gasDimension};
         const distinct=(values)=>[...new Map(values.slice().reverse().map(v=>[ktmCatalogKey(v),v])).values()].reverse();
         const clashes=ktmCatalogConflicts(materials,discounts);
-        const build=(part,key,title,qty,unit,candidates,optional)=>{
-            const price=part ? installPrice(part,discounts,discount,unit) : null;
-            return {part,key,title,qty,unit,candidates,optional,price,conflict:part && clashes.has(ktmCatalogKey(part))};
+        const build=(part,key,title,qty,unit,candidates,optional,labor=false)=>{
+            const price=part ? installPrice(part,discounts,labor?0:discount,unit) : null;
+            return {part,key,title,qty,unit,candidates,optional,labor,price,conflict:part && clashes.has(ktmCatalogKey(part))};
         };
         const rows=[build(model,'device','Klimaset',1,model.unit,[],false)];
         for(const c of configs){
@@ -238,7 +239,9 @@
             const pipeSize=c.pipe && dimensions[c.key] ? ' · '+dimensions[c.key]+'″' : '';
             rows.push(build(selected,c.key,c.name+pipeSize,c.meter?metres:c.key==='mount'?mounting.quantity(selected):1,c.meter?'m':selected?.unit,candidates,c.optional));
         }
-        const issues=[];
+        const electric=electrical.evaluate(materials,choices.electrical,electrical.reference(model,technical),{single:true,conflicts:clashes});
+        for(const x of electric.rows)rows.push(build(x.part,x.key,x.label,x.qty,x.unit,[],false,x.labor));
+        const issues=[...electric.issues];
         if(!technical&&(!installPipeDimensions.includes(dimensions.fluid)||!installPipeDimensions.includes(dimensions.gas)))issues.push('Rohrgrößen aus der Montageanleitung des gewählten Geräts wählen.');
         if(!Number.isFinite(metres)||metres<=0)issues.push('Leitungslänge in Metern eingeben.');
         if(technical?.min&&metres>0&&metres<technical.min)issues.push('Leitungslänge unterschreitet die Herstellergrenze für dieses Set.');
@@ -256,23 +259,25 @@
             else if(row.conflict)issues.push(row.title+': Preiswiderspruch im Materialstamm.');
             else if(!(row.price.listNet>0))issues.push(row.title+': Netto-Listenpreis fehlt.');
         }
-        return {rows,issues,technical};
+        return {rows,issues,technical,electric};
     }
     function ktmStandardOfferData(rows, discount) {
         const rate=Number(discount);
         if (!Number.isFinite(rate)||rate<0||rate>=100||!rows.length||rows.some(r=>r.part&&(!r.price?.known||r.conflict||!(r.qty>0)))) throw Error('Artikel, Preise und Rabatt prüfen.');
         return rows.filter(r=>r.part).map(r=>({materialId:r.part.id,name:r.part.name,manufacturer:r.part.manufacturer||'',articleNumber:r.part.articleNumber||'',
-            category:r.part.category||'Zubehör',size:r.part.size||'',unit:r.unit,quantity:r.qty,price:r.price.listNet,priceIncludesVat:false,discount:rate,
+            category:r.part.category||'Zubehör',size:r.part.size||'',unit:r.unit,quantity:r.qty,price:r.price.listNet,priceIncludesVat:false,discount:r.labor?0:rate,
             ...(r.price.ekNet==null?{}:{purchasePriceNet:r.price.ekNet})}));
     }
+    const outsidePart=row=>['supply','breaker','elecLabor','mount'].includes(row.key);
     function saveProjectKit(project,rows,choices,discount,catalogSnapshot,roomId,heat){
         const allowed=rows.filter(r=>r.part);
         if(!allowed.length||allowed.some(r=>!r.price?.known||(!(r.qty>0))))return Promise.reject(Error('Bitte Artikel und Preise prüfen.'));
         return new Promise((resolve,reject)=>{
             const tx=db.db.transaction(['projects','projectMaterials','materials','rooms'],'readwrite');
-            const projects=tx.objectStore('projects'),pm=tx.objectStore('projectMaterials');
+            const projects=tx.objectStore('projects'),pm=tx.objectStore('projectMaterials'),rooms=tx.objectStore('rooms');
             const p=projects.get(project.id),mats=tx.objectStore('materials').getAll();
-            const r=roomId?tx.objectStore('rooms').get(roomId):null;
+            const r=roomId?rooms.get(roomId):null;
+            const projectRooms=rooms.index('projectId').getAll(project.id);
             const existing=pm.index('projectId').getAll(project.id);
             let failure;
             tx.onabort=()=>reject(failure||tx.error||Error('Speichern abgebrochen.'));
@@ -287,15 +292,30 @@
                     // The click handler also checks vendor/price snapshots; here compare catalogue amounts inside the write transaction.
                     if(check.issues.length||JSON.stringify(check.rows.filter(r=>r.part).map(r=>[r.part.id,r.qty,r.unit,r.price.listNet,r.price.recordedEkNet]))!==JSON.stringify(allowed.map(r=>[r.part.id,r.qty,r.unit,r.price.listNet,r.price.recordedEkNet])))
                         throw Error('Materialliste hat sich geändert. Bitte Vorschlag erneut prüfen.');
-                    if(allowed.some(row=>existing.result.some(x=>comp(row.part.id,x.materialId)&&comp(x.roomId||'',roomId||'')&&ktmCatalogUnit(x.unit)===ktmCatalogUnit(row.unit))))
-                        throw Error('Mindestens ein Artikel steht schon in diesem Raum. Nichts doppelt hinzugefügt.');
                     const now=new Date().toISOString();
+                    const groupKey=roomId?String(roomId):'project';
+                    const existingOutside=projectRooms.result.filter(room=>room.tech?.ktmSingleOutdoorFor===groupKey);
+                    if(existingOutside.length>1)throw Error('Mehrere Außengerätbereiche gefunden. Bitte im Projekt prüfen.');
+                    const needsOutside=allowed.some(outsidePart);
+                    const outsideId=needsOutside?(existingOutside[0]?.id??generateUUID()):null;
+                    const destination=row=>outsidePart(row)?outsideId:(roomId||null);
+                    if(allowed.some(row=>existing.result.some(x=>comp(row.part.id,x.materialId)&&comp(x.roomId||'',destination(row)||'')&&ktmCatalogUnit(x.unit)===ktmCatalogUnit(row.unit))))
+                        throw Error('Mindestens ein Artikel steht schon in diesem Raum. Nichts doppelt hinzugefügt.');
                     const old=current.calcData&&typeof current.calcData==='object'&&!Array.isArray(current.calcData)?current.calcData:{};
                     const meta=old.standardMontageDraft;
                     if(meta&&meta.discountPercent!==discount)throw Error('Im Projekt ist bereits ein anderer Kundenrabatt für die Standardmontage gespeichert. Rabatt im Angebot festlegen.');
                     const keepHeat=heatHasInputs(heat)?{...heat}:null;
                     const draft={...(meta||{}),discountPercent:discount,catalogSnapshot};
                     projects.put({...current,calcData:{...old,standardMontageDraft:draft,...(!roomId&&keepHeat?{singleCalculationHeat:keepHeat}:{})},updatedAt:now,_synced:false});
+                    if(outsideId&&!existingOutside[0]){
+                        const base='Außengerät'+(r?.result?.name?' · '+r.result.name:'');
+                        const used=new Set(projectRooms.result.map(room=>String(room.name||'').trim().toLowerCase()));
+                        let name=base;
+                        for(let i=2;used.has(name.toLowerCase());i++)name=base+' '+i;
+                        rooms.add({id:outsideId,projectId:project.id,name,
+                            tech:{ktmSingleOutdoorFor:groupKey,devManufacturer:model.manufacturer,devModel:model.articleNumber||model.name},
+                            createdAt:now,updatedAt:now,_synced:false});
+                    }
                     if(roomId&&keepHeat){
                         const oldRoom=r.result, oldTech=oldRoom.tech||{};
                         tx.objectStore('rooms').put({...oldRoom,tech:{...oldTech,ktmHeatInputs:keepHeat},updatedAt:now,_synced:false});
@@ -303,9 +323,9 @@
                     for(const row of allowed){
                         const net=row.price.listNet;
                         const gross=Math.round((net*1.2+Number.EPSILON)*100)/100;
-                        pm.add({id:generateUUID(),projectId:project.id,roomId:roomId||null,materialId:row.part.id,quantity:row.qty,unit:row.unit,
+                        pm.add({id:generateUUID(),projectId:project.id,roomId:destination(row),materialId:row.part.id,quantity:row.qty,unit:row.unit,
                           size:row.part.size||'',price:gross,priceIncludesVat:true,_ktmCatalogEkNet:row.price.ekNet,
-                          note:'Standardmontage',createdAt:now,updatedAt:now,_synced:false});
+                          note:outsidePart(row)?'Außengerät · '+row.title:row.key==='assembly'?row.title:'Standardmontage',createdAt:now,updatedAt:now,_synced:false});
                     }
                 }catch(e){failure=e;tx.abort();}
             };
@@ -382,7 +402,7 @@
     async function renderKtmStandard(reset=false,presetProject=null) {
         const turn=++generation;
         if(reset) S=initial();
-        if(presetProject!=null&&String(S.project)!==String(presetProject)){S.project=String(presetProject);S.room='';S.discount=null;S.confirmed=false;}
+        if(presetProject!=null&&String(S.project)!==String(presetProject)){S.project=String(presetProject);S.room='';S.discount=null;S.confirmed=false;delete S.choices.electrical;}
         const target=document.getElementById('contentArea');
         if(!target)return;
         const [materials,projects,customers,rooms,dd,profiles,standardRabatt,copperPrefs] = await Promise.all(['materials','projects','customers','rooms'].map(t=>db.getAll(t)).concat(
@@ -401,7 +421,7 @@
         const candidates=show ? [...new Map(sets.filter(m=>lower(brand(m))===lower(S.brand) && Math.abs(kw(m)-Number(S.capacity))<0.001)
             .map(m=>[ktmCatalogKey(m),m])).values()] : [];
         const model=candidates.find(m=>comp(m.id,S.model)) || (candidates.length===1?candidates[0]:null);
-        const projectRooms=(project?rooms.filter(r=>comp(r.projectId,project.id)):[]);
+        const projectRooms=(project?rooms.filter(r=>comp(r.projectId,project.id)&&!r.tech?.ktmSingleOutdoorFor&&!comp(r.id,project.calcData?.quattro?.outdoorRoomId)):[]);
         const currentRoom=projectRooms.find(r=>comp(r.id,S.room));
         const heatKey=JSON.stringify([project?.id??null,currentRoom?.id??null]);
         if(!S.heatByRoom.has(heatKey))S.heatByRoom.set(heatKey,roomHeatData(currentRoom,currentRoom?null:(project?.calcData?.singleCalculationHeat||project?.calcData?.standardMontageDraft?.heat)));
@@ -444,8 +464,9 @@
             <label>Leitungslänge in m<input id="ktmStdLength" type="number" step="0.1" min="0.1" inputmode="decimal" value="${E(S.length)}"></label>
             ${!standard.technical?`<div class="ktm-std-inputs"><label>Flüssigkeitsrohr laut Geräteunterlage<select data-stdpart="fluidDimension">${opt('','Rohrgröße wählen …',S.choices.fluidDimension)}${installPipeDimensions.map(x=>opt(x,x+'″',S.choices.fluidDimension)).join('')}</select></label><label>Gasrohr laut Geräteunterlage<select data-stdpart="gasDimension">${opt('','Rohrgröße wählen …',S.choices.gasDimension)}${installPipeDimensions.map(x=>opt(x,x+'″',S.choices.gasDimension)).join('')}</select></label></div>`:''}
             <p>${standard.technical?`Rohrabmessungen aus der <a href="${standard.technical.source}" target="_blank" rel="noopener">${E(standard.technical.sourceName)}</a>. `:'Rohrdimensionen vor Übernahme mit der Geräteunterlage abgleichen. '}
-            Bei Kupfer merkt sich KTM deine Artikelauswahl je Rohrgröße für die nächste Berechnung. Andere Standardartikel kommen aus deinem Materialstamm. Stromzuleitung, Pumpe, Bohrung, Zusatzfüllung und Montagezeit nur nach tatsächlichem Bedarf.</p>
-            ${standard.rows.map(r=>`<div class="ktm-std-row"><label>${E(r.title)}${r.key==='device'?`<strong>${E(r.part?.name||'')}</strong>`:
+            Bei Kupfer merkt sich KTM deine Artikelauswahl je Rohrgröße für die nächste Berechnung. Andere Standardartikel kommen aus deinem Materialstamm. Pumpe, Bohrung und Zusatzfüllung nur nach tatsächlichem Bedarf.</p>
+            <div data-std-electrical>${electrical.form(S.choices.electrical||{},standard.electric,E,{single:true})}</div>
+            ${standard.rows.map(r=>`<div class="ktm-std-row"><label>${E(r.title)}${(r.key==='device'||['supply','breaker','elecLabor','assembly'].includes(r.key))?`<strong>${E(r.part?.name||'')}</strong>`:
              `<select data-stdpart="${r.key}">${opt('',r.candidates.length?'Artikel wählen …':'Kein passender Katalogartikel',r.part?.id||'')}${r.optional?opt('omit','Nicht übernehmen',S.choices[r.key]):''}
              ${r.candidates.map(m=>{const unit=r.unit==='m'?'m':m.unit;
              const p=ktmCatalogPrice(m,dd,discount,unit);
@@ -464,7 +485,8 @@
             for (const id of ['ktmStdSave','ktmStdAddProject','ktmStdConfirm']) if(q(id)) q(id).disabled=true;
             return renderKtmStandard().catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error'));
         };
-        q('ktmStdNewProject').onclick=()=>newCustomerProject(customers,id=>{S.project=String(id);S.room='';S.discount=null;S.confirmed=false;
+        if(standard)electrical.bind(target.querySelector('[data-std-electrical]'),S.choices.electrical||={},()=>{S.confirmed=false;redraw();});
+        q('ktmStdNewProject').onclick=()=>newCustomerProject(customers,id=>{S.project=String(id);S.room='';S.discount=null;S.confirmed=false;delete S.choices.electrical;
             S.heatByRoom.set(JSON.stringify([id,null]),{...currentHeat});S.requestedByRoom.set(JSON.stringify([id,null]),requestedKW);redraw();});
         const suggestionBox=target.querySelector('[data-std-suggestions]');
         const suggestions=load=>{
@@ -511,7 +533,7 @@
         q('ktmSystemType').onchange=e=>{if(e.target.value==='multi')app.setCalculatorMode('multi',S.project?parseId(S.project):null);};
         const bind=(id,field,action)=>{const el=q(id);if(el)el.onchange=()=>{S[field]=el.value;S.confirmed=false;action?.();redraw();};};
         bind('ktmStdBrand','brand',()=>{S.capacity='';S.model='';});bind('ktmStdKW','capacity',()=>S.model='');
-        bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';S.discount=null;});bind('ktmStdRoom','room');bind('ktmStdDiscount','discount',()=>{if(S.discount==='')S.discount=null;});bind('ktmStdSet','model');
+        bind('ktmStdLength','length');bind('ktmStdProject','project',()=>{S.room='';S.discount=null;delete S.choices.electrical;});bind('ktmStdRoom','room',()=>delete S.choices.electrical);bind('ktmStdDiscount','discount',()=>{if(S.discount==='')S.discount=null;});bind('ktmStdSet','model');
         q('ktmStdConfirm')?.addEventListener('change',e=>{S.confirmed=e.target.checked;const save=q('ktmStdSave');if(save)save.disabled=!(ready&&customer&&S.confirmed&&!S.busy);const add=q('ktmStdAddProject');if(add)add.disabled=!(ready&&project&&S.confirmed&&!S.busy);});
         target.querySelectorAll('[data-stdpart]').forEach(x=>x.onchange=async()=>{
             const field=x.dataset.stdpart;
@@ -529,7 +551,7 @@
             if(!standard||!key)return;
             const configured={};
             if(!standard.technical)for(const f of ['fluidDimension','gasDimension'])if(installPipeDimensions.includes(S.choices[f]))configured[f]=S.choices[f];
-            for(const r of standard.rows)if(!['device','fluid','gas'].includes(r.key)&&r.part&&!r.conflict) configured[r.key]=ktmCatalogKey(r.part);
+            for(const r of standard.rows)if(!['device','fluid','gas','supply','breaker','elecLabor','assembly'].includes(r.key)&&r.part&&!r.conflict) configured[r.key]=ktmCatalogKey(r.part);
             if (!(await showConfirm('Diese Artikel künftig für genau dieses Klimaset vorschlagen? Es werden keine Preise geändert.', {title:'Standardmaterial merken',okText:'Zuordnung speichern'})))return;
             const raw=await getSetting('ktmStandardProfiles','{}');const prev=JSON.parse(raw)||{};
             await setSetting('ktmStandardProfiles',JSON.stringify({...prev,[key]:configured}));

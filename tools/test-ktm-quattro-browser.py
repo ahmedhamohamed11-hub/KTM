@@ -58,7 +58,10 @@ with sync_playwright() as pw:
       ['c','Kommunikationskabel','C','Elektroinstallation','m','',4],
       ['d','Kondensatschlauch','D','Kondensat','m','',5],
       ['k','Kabelkanal','K','Kabelkanäle/Montage','Stange','80x60',6,2],
-      ['z','Zuleitung','Z','Elektroinstallation','m','',7],
+      ['z','H07RN-F 3G2,5','X040322--C','Elektroinstallation','Bund','3G2,5',231.94,100],
+      ['c25','Leitungsschutzschalter Schrack AMPARO C25 · 1+N · 6 kA','AM617625--','Elektroinstallation','Stk','',27.25],
+      ['e','Elektroanschluss','','Arbeitsleistung','Stk','',50],
+      ['m','Arbeitsleistung Montage','','Arbeitsleistung','Stk','',1000],
       ['b','Wandkonsole','B','Befestigung & Montage','Stk','',8]
     ];
     for(const [id,name,articleNumber,category,unit,size,sellingPrice,bundleLength] of rows)
@@ -83,6 +86,13 @@ with sync_playwright() as pw:
  for i,value in enumerate([5,6,7,8]):
   page.locator('[data-kr=length]').nth(i).fill(str(value))
  f('mains').fill('15')
+ page.locator('[data-ktm-elec=cableVerified]').check()
+ page.locator('[data-ktm-elec=existing]').fill('B20')
+ page.locator('[data-ktm-elec=existing]').press('Tab')
+ page.locator('[data-ktm-elec=swap]').check()
+ page.locator('[data-ktm-elec=replacement]').fill('C25')
+ page.locator('[data-ktm-elec=replacement]').press('Tab')
+ page.locator('[data-ktm-elec=montage]').check()
  assert page.locator('.kq-room').first.get_by_label('Fläche (m²)').input_value()=='10'
  assert page.locator('.kq-duct').inner_text().find('Angebot: 26 m Bedarf · Bestellung: 13 Stangen à 2 m')>=0
  assert page.locator('.kq-prices form').count()==1  # four identical rooms, one missing SKU
@@ -126,7 +136,7 @@ with sync_playwright() as pw:
    const rs=await db.getByIndex('rooms','projectId',p),pm=await db.getByIndex('projectMaterials','projectId',p);
    return Object.fromEntries(rs.map(r=>[r.name,pm.filter(x=>x.roomId===r.id).map(x=>[x.materialId,x.quantity]).sort()]));
  }""",pid)
- assert groups['Außengerät']==[['b',1],['out',1],['z',15]],groups
+ assert groups['Außengerät']==[['b',1],['c25',1],['e',1],['m',1],['out',1],['z',15]],groups
  assert ['g',5] in groups['Wohnzimmer'] and ['c',7] in groups['Kinderzimmer 1']
  assert len(groups)==5
  assert page.evaluate("async()=> (await db.getAll('customers')).length")==2

@@ -2,6 +2,7 @@
 (function(root){
   'use strict';
   const mounting=root.ktmMounting||(typeof module!=='undefined'?require('./45-ktm-mount'):null);
+  const electrical=root.ktmElectrical||(typeof module!=='undefined'?require('./46-ktm-electrical'):null);
   const ODU='MU4R27.U42';
   const manufacturer='https://gscs-b2c.lge.com/open/downloadFile?fileId=VzhMNL7gZhOf7QvS9rUo8A#page=16';
   const models={'AA09SP.NS1':{class:9,nominal:2.5,label:'2,5 kW · LG AA09SP.NS1'},'AA12SP.NS1':{class:12,nominal:3.5,label:'3,5 kW · LG AA12SP.NS1'}};
@@ -169,6 +170,9 @@
     const warnings=[],lines=[],groups=[];
     const pick={};
     const devices=getDevices(s,materials);
+    const reference=electrical.reference(devices.outer);
+    const electric=electrical.evaluate(materials,s.electrical,reference,{conflicts:conflict});
+    warnings.push(...electric.issues);
     const compatible=checkDevices(s,devices,checkCombination);
     if(!compatible?.ok)warnings.push(compatible.reason);
     if(!legacy(s)&&compatible.ok){
@@ -195,6 +199,15 @@
       const [id,,,unit]=d;
       const isPipe=id==='liquid'||id==='gas';
       const eligibleRows=isPipe&&!pipesKnown?[]:materials.filter(m=>active(m)&&eligible(m,d));
+      if(id==='mains'&&s.electrical){
+        // New calculations propose only the requested section. A model's specified
+        // cable type is a further constraint, not a permission to install.
+        for(let i=eligibleRows.length-1;i>=0;i--){
+          const m=eligibleRows[i];
+          if(!electrical.cable(m)||reference?.requireRubber&&!electrical.rubber(m))eligibleRows.splice(i,1);
+        }
+        for(const m of materials)if(active(m)&&meter(m)&&electrical.cable(m)&&(!reference?.requireRubber||electrical.rubber(m))&&!eligibleRows.includes(m))eligibleRows.push(m);
+      }
       const unique=new Map();
       for(const m of eligibleRows)if(!unique.has(root.ktmCatalogKey(m)))unique.set(root.ktmCatalogKey(m),m);
       const price=m=>installPrice(m,discounts,id==='bracket'?m.unit:unit);
@@ -202,7 +215,7 @@
       const chosen=s.materials[id];
       const proposed=opts.filter(m=>!conflict.has(root.ktmCatalogKey(m))&&price(m).listNet>0);
       const dimension=id==='liquid'?'1/4':id==='gas'?'3/8':null;
-      const preferred=dimension?root.ktmInstallMaterials.preferredPipe(proposed,dimension,price,s.copperPreferences):id==='drain'?root.ktmInstallMaterials.preferredDrain(proposed):null;
+      const preferred=dimension?root.ktmInstallMaterials.preferredPipe(proposed,dimension,price,s.copperPreferences):id==='drain'?root.ktmInstallMaterials.preferredDrain(proposed):id==='mains'?electrical.preferredCable(proposed,reference):null;
       const selected=chosen!=null?opts.find(m=>String(m.id)===String(chosen))||(id==='bracket'?mounting.resolveLegacy(chosen,opts,materials):null):preferred||(proposed.length===1?proposed[0]:null);
       pick[id]={opts,selected};
     }
@@ -227,8 +240,10 @@
     const outside=s.rooms.length;
     line(outside,'Außengerät '+[devices.brand,code(devices.outer)].filter(Boolean).join(' '),devices.outer,'Stk',1);
     line(outside,partDefs[5][1],pick.mains.selected,'m',number(s.mains));
+    if(s.electrical&&number(s.mains)>0&&!s.electrical.cableVerified)warnings.push('Kabeltyp und Querschnitt für Gerät und Verlegeart bestätigen lassen.');
+    for(const x of electric.rows)line(outside,x.label,x.part,x.unit,x.qty);
     if(s.mount==='bracket'){const mount=pick.bracket.selected;line(outside,partDefs[6][1],mount,mount?.unit||'Stk',mounting.quantity(mount));}
-    return {warnings,lines,groups,pick,total,compatible,namesValid,devices,ready:warnings.length===0&&lines.every(l=>!l.problem)};
+    return {warnings,lines,groups,pick,total,compatible,namesValid,devices,electric,ready:warnings.length===0&&lines.every(l=>!l.problem)};
   }
   // Keep the offer quantity in metres. Only the purchase preview uses whole rods.
   function rodCount(need, rod){
@@ -282,7 +297,7 @@
     }catch{return [];}
   }
   function publicState(s){return {rooms:s.rooms.map(({name,model,length,comm,drain,duct,heat})=>({name:clean(name),model,length,comm,drain,duct,heat})),
-    brand:s.brand,outdoor:s.outdoor,mains:s.mains,mount:s.mount,materials:{...s.materials}};}
+    brand:s.brand,outdoor:s.outdoor,mains:s.mains,mount:s.mount,materials:{...s.materials},electrical:{...s.electrical}};}
   const planSignature=p=>JSON.stringify(p.lines.map(l=>[l.group,l.m?.id,l.qty,l.unit,l.price?.saleGross,l.price?.ekNet,l.problem]));
   async function save(s,currentId,rendered,commit){
     const materials=await db.getAll('materials'),dd=await getDealerDiscounts();
@@ -385,6 +400,7 @@
     const saved=existing?.input;
     const s=workInProgress.get(routeKey)||(saved?{...base,...saved,
       brand:saved.brand??'LG',outdoor:saved.outdoor??existing.model??ODU}:base);
+    if(existing?.status!=='ready')s.electrical||={};
     for(const r of s.rooms)r.heat={...root.ktmHeat.emptyHeat(),...r.heat};
     s.copperPreferences=copperPreferences;
     workInProgress.set(routeKey,s);
@@ -397,8 +413,8 @@
       '<div class="form-group"><label>Projektname (optional)</label><input data-kq="title" maxlength="160" placeholder="Klima – Kundenname"></div></section>'+
       '<section class="panel"><h3>1. Zimmer und Kühllast</h3><label>Zimmer / Innengeräte<select data-kq="roomCount">'+[2,3,4,5].map(n=>'<option>'+n+'</option>').join('')+'</select></label><p>Gib je Zimmer die Fläche oder die Raummaße ein. KTM berechnet daraus einen Richtwert für die Kühlleistung.</p><div class="kq-rooms"></div></section>'+
       '<section class="panel" data-kq-stage="units"><h3>2. Marke und Geräte</h3><p data-kq-load aria-live="polite"></p><div class="kq-materials"><label>Marke<select data-kq="brand"></select></label><label>Außengerät<select data-kq="outdoor"></select></label></div><div class="kq-materials" data-kq-indoors></div><div data-kq-suggestions aria-live="polite"></div></section>'+
-      '<section class="panel" data-kq-stage="paths"><h3>3. Leitungswege und Außengerät</h3><div class="kq-materials" data-kq-paths></div><p>Eigene Gruppe: Gerät, Zuleitung und Konsole. Kabeltyp und Montageart nach Baustelle wählen.</p><div class="form-row"><div class="form-group"><label>Länge der Zuleitung zum Außengerät (m)</label><input type="number" min="0.01" step="any" data-kq="mains" inputmode="decimal"></div><div class="form-group"><label>Aufstellung</label><select data-kq="mount"><option value="bracket">Konsole / Aufstellung aus Katalog</option><option value="skip">Keine Konsole erforderlich / separat</option></select></div></div>'+
-      '<p data-kq-source></p></section>'+
+      '<section class="panel" data-kq-stage="paths"><h3>3. Leitungswege und Außengerät</h3><div class="kq-materials" data-kq-paths></div><p>Eigene Gruppe: Gerät, Zuleitung und Konsole. Kabeltyp und Montageart nach Baustelle wählen.</p><div class="form-row"><div class="form-group"><label>Länge der Zuleitung zum Außengerät (m, 0 = Bestand)</label><input type="number" min="0" step="any" data-kq="mains" inputmode="decimal"></div><div class="form-group"><label>Aufstellung</label><select data-kq="mount"><option value="bracket">Konsole / Aufstellung aus Katalog</option><option value="skip">Keine Konsole erforderlich / separat</option></select></div></div>'+
+      '<div data-kq-electrical></div><p data-kq-source></p></section>'+
       '<section class="panel" data-kq-stage="materials"><h3>4. Standardmaterial und Preise</h3><details class="kq-template"><summary>Montagevorlagen</summary><p>Vorlagen gelten in diesem Browser. Sie speichern Artikel und Montageart, keine Kunden, Räume, Längen oder Preise.</p><div class="kq-materials"><label>Vorlage auswählen<select data-kq="template"></select></label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="templateUse">Vorlage anwenden</button><button type="button" class="btn btn-outline" data-kq="templateDelete">Löschen</button></div><label>Name für neue Vorlage<input data-kq="templateName" maxlength="60" placeholder="z. B. LG Quattro mit Wandkonsole"></label><div><button type="button" class="btn btn-outline" data-kq="templateSave">Als Vorlage speichern</button></div></div></details><div class="kq-materials"></div><p data-kq="status" aria-live="polite"></p><div class="kq-blockers" aria-live="polite"></div><div class="kq-prices"></div><div class="kq-duct"></div><div class="kq-preview"></div>'+
       '<label class="ktm-std-confirm"><input type="checkbox" data-kq="confirm"> Gerätekombination, Leitungslängen, Höhenunterschiede, Material und Montage vor Ort geprüft.</label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="draft">Projekt als Entwurf speichern</button><button type="button" class="btn btn-primary" data-kq="commit">Material ins Projekt übernehmen</button></div></section><div data-kq-draft-host></div>';
     const f=k=>host.querySelector('[data-kq='+k+']');
@@ -418,7 +434,7 @@
       const count=Number(f('roomCount').value);
       if(![2,3,4,5].includes(count)||count===s.rooms.length)return;
       s.rooms=Array.from({length:count},(_,i)=>s.rooms[i]||roomDraft(suggested[i]||('Zimmer '+(i+1))));
-      s.outdoor='';s.confirmed=false;render(currentId);
+      s.outdoor='';resetElectricChecks();s.confirmed=false;render(currentId);
     });
     const zone=host.querySelector('.kq-rooms');
     const names=[...suggested,'Büro','Gästezimmer','Kinderzimmer 3','Zimmer 1','Zimmer 2','Zimmer 3','Zimmer 4'];
@@ -469,7 +485,7 @@
       for(const m of first.pick[id].opts)x.add(new Option(mountCaption(m,id),String(m.id)));
       x.value=String(first.pick[id].selected?.id||'');
       x.addEventListener('change',async()=>{
-        s.materials[id]=x.value;change();
+        s.materials[id]=x.value;if(id==='mains'&&s.electrical)s.electrical.cableVerified=false;change();
         if(id!=='gas'&&id!=='liquid')return;
         const chosen=current.pick[id].selected;
         if(!chosen)return;
@@ -523,6 +539,7 @@
       const missing=partDefs.filter(([id])=>t.materials[id]!=null&&!current.pick[id].opts.some(m=>String(m.id)===t.materials[id]));
       if(missing.length){showToast('Artikel aus der Vorlage nicht mehr im Katalog: '+missing.map(d=>d[1]).join(', ')+'. Nichts wurde geändert.','error');return;}
       s.mount=t.mount==='skip'?'skip':'bracket';f('mount').value=s.mount;
+      if(s.electrical&&t.materials.mains!=null&&String(current.pick.mains.selected?.id)!==t.materials.mains)s.electrical.cableVerified=false;
       s.materials={...s.materials,...t.materials};change();
       showToast('Vorlage angewendet. Bitte Materialwahl für dieses Projekt prüfen.','success');
     });
@@ -649,17 +666,27 @@
           const para=document.createElement('p');
           para.textContent='Belegter Vorschlag zur Prüfung: '+code(fit.outer)+' · '+fit.rated.toLocaleString('de-AT')+' kW gesamt. Innen: '+fit.rooms.map(code).join(' · ');
           const btn=document.createElement('button');btn.type='button';btn.className='btn btn-sm btn-outline';btn.textContent='Gerätevorschlag übernehmen';
-          btn.addEventListener('click',()=>{s.outdoor=code(fit.outer);s.rooms.forEach((r,i)=>r.model=code(fit.rooms[i]));s.materials={};change();});
+          btn.addEventListener('click',()=>{s.outdoor=code(fit.outer);resetElectricChecks();s.rooms.forEach((r,i)=>r.model=code(fit.rooms[i]));s.materials={};change();});
           multiSuggestions.append(para,btn);
         }
       }
     }
-    f('brand').addEventListener('change',()=>{s.brand=f('brand').value;s.outdoor='';s.materials={};for(const r of s.rooms)r.model='';change();});
-    f('outdoor').addEventListener('change',()=>{s.outdoor=f('outdoor').value;s.materials={};for(const r of s.rooms)r.model='';change();});
+    f('brand').addEventListener('change',()=>{s.brand=f('brand').value;s.outdoor='';s.materials={};resetElectricChecks();for(const r of s.rooms)r.model='';change();});
+    f('outdoor').addEventListener('change',()=>{s.outdoor=f('outdoor').value;s.materials={};resetElectricChecks();for(const r of s.rooms)r.model='';change();});
+    const electricHost=host.querySelector('[data-kq-electrical]');
+    let electricalMarkup;
     function draw(){
       refreshRoomHeat.forEach(update=>update?.());
       renderMultiSuggestions();
       current=evaluate(s,materials,dd);
+      if(!committed){
+        const markup=electrical.form(s.electrical,current.electric,E);
+        if(markup!==electricalMarkup){
+          electricHost.innerHTML=markup;
+          electrical.bind(electricHost,s.electrical,change);
+          electricalMarkup=markup;
+        }
+      }
       for(const b of host.querySelectorAll('[data-kq-section]'))b.hidden=b.dataset.kqSection!==s.mode;
       pickFields.bracket.closest('label').hidden=s.mount!=='bracket';
       const cus=customers.find(c=>String(c.id)===s.customerId);
@@ -706,8 +733,14 @@
       f('draft').disabled=busy||pending||committed||!current.namesValid;
       if(committed)for(const el of host.querySelectorAll('input,select:not([data-kq=system])'))el.disabled=true;
     }
+    function resetElectricChecks(){
+      if(!s.electrical)return;
+      s.electrical.cableVerified=false;
+      s.electrical.swap=false;
+      s.electrical.replacement='';
+    }
     function change(){s.confirmed=false;f('confirm').checked=false;draw();}
-    for(const k of ['mode','customerId','first','last','title','mains','mount'])f(k).addEventListener('input',()=>{s[k]=f(k).value;change();});
+    for(const k of ['mode','customerId','first','last','title','mains','mount'])f(k).addEventListener('input',()=>{s[k]=f(k).value;if(k==='mains'&&s.electrical)s.electrical.cableVerified=false;change();});
     host.querySelector('.kq-preview').addEventListener('click',e=>{
       const trigger=e.target.closest('[data-kq-mat]');
       if(!trigger||committed)return;
