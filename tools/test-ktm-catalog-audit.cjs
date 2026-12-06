@@ -9,6 +9,13 @@ vm.createContext(sandbox);
 for (const f of ['24-ktm-prices.js','33-ktm-catalog-areas.js','41-ktm-material-catalog.js','39-ktm-catalog-audit.js','09-katalog-import.js','06-lernen-rechnungen.js'])
     vm.runInContext(read(f),sandbox);
 const {duplicateGroups,priceReference,differingListPrices,net,cents} = sandbox.ktmCatalogAudit;
+const sharedCatalogue=sandbox.ktmMaterialCatalog.parse('');
+const retired={id:'old',sellingPrice:0,customData:{ktmCatalogInactive:{kind:'verified-duplicate',canonicalId:'keep'}}};
+assert.equal(sharedCatalogue.isActive(retired),false);
+assert.equal(sharedCatalogue.isSelectable(retired),false);
+assert.equal(sharedCatalogue.isSelectable({...retired,sellingPrice:1}),true);
+assert.equal(sharedCatalogue.isActive({...retired,customData:{ktmCatalogInactive:{kind:'unrecognized'}}}),true);
+
 const material = (id, name, articleNumber, sellingPrice, other = {}) =>
     ({id,name,articleNumber,sellingPrice,manufacturer:'Daikin',category:'Klimageräte',unit:'Stk',...other});
 const rx = material('1','RXM25A9','RXM25A9',1242.18);

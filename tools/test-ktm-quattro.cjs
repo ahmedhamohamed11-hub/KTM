@@ -100,6 +100,40 @@ console.log('OK: geprüfte Preiskorrektur, Preisquelle, kein Überschreiben / ke
     draft.rooms[0].model=w35.articleNumber;assert.equal(q.evaluate(draft,all).ready,false);
   }
   console.log('OK: 2–5 Bosch W26-Zimmer, Daikin/Samsung-Listen, unbepreiste Rohre entfernt, nicht belegte Kombination blockiert.');
+  const comb=require('../js/36-ktm-model-combination.js');
+  const currentLG=['MU2R15.U18A0','MU2R17.U18A0','MU3R19.U24A0','MU3R21.U24A0','MU4R25.U24A0','MU4R27.U24A0','MU5R30.U36A0','MU5R36.U36A0'];
+  const unitList=currentLG.map((sku,i)=>ac('lg'+i,'LG',sku,'',sku));
+  const exactTable=[...prices,...unitList];
+  const baseInner=prices.find(m=>m.articleNumber==='AA09SP.NS1'), otherInner=prices.find(m=>m.articleNumber==='AA12SP.NS1');
+  for(const [i,outer] of unitList.entries()){
+    const n=2+Math.floor(i/2);
+    const draft={brand:'LG',outdoor:outer.articleNumber,rooms:Array.from({length:n},(_,j)=>({
+      name:'Raum '+j,model:j===0?otherInner.articleNumber:baseInner.articleNumber,length:'5',heat:{area:'20',persons:'1',windows:'1'}
+    })),materials:{},mains:'10',mount:'bracket'};
+    const plan=q.evaluate(draft,exactTable);
+    assert.deepEqual(plan.warnings,[]);
+    assert.equal(plan.ready,true);
+    assert.equal(plan.compatible.technical.total,[30,30,50,50,70,70,75,85][i]);
+    assert.ok(plan.compatible.source.includes('lg.com'));
+    draft.rooms[0].length=i<=1?'21':'26';
+    assert.equal(q.evaluate(draft,exactTable).ready,false);
+    assert.equal(comb.check(outer,Array(n+1).fill(baseInner)).state,'blocked');
+  }
+  assert.equal(comb.check(unitList[6],[baseInner,baseInner,otherInner,otherInner]).state,'unknown');
+  assert.equal(comb.check(ac('branch','LG','FM41AH.U34','','FM41AH.U34'),Array(6).fill(baseInner)).state,'unknown');
+  const dk2=outer.find(m=>m.articleNumber==='2MXM40A9');
+  assert.equal(comb.check(dk2,[daikinIndoor,daikinIndoor]).rated,4);
+  const five=comb.check(outer.find(m=>m.articleNumber==='5MXM90A8'),Array(5).fill(daikinIndoor));
+  assert.equal(five.rated,9);
+  assert.equal(five.technical,undefined);
+  assert.equal(comb.check(dk2,[daikinIndoor,daikinIndoor],4.1).state,'blocked');
+  const dkDraft={brand:'Daikin',outdoor:dk2.articleNumber,rooms:['A','B'].map(name=>({
+    name,model:daikinIndoor.articleNumber,length:'5',heat:{area:'20',persons:'1',windows:'1'}
+  })),materials:{},mains:'10',mount:'bracket'};
+  assert.equal(q.evaluate(dkDraft,all).ready,true);
+  dkDraft.rooms[0].length='20.1';
+  assert.equal(q.evaluate(dkDraft,all).ready,false);
+  console.log('OK: eight LG SKU variants use exact tables and documented branch/total limits.');
 }
 {
     const feet={id:'ft',name:'LC Standfuß 600',articleNumber:'109334',category:'Befestigung & Montage/Standfüße',unit:'Stk',sellingPrice:38.29};

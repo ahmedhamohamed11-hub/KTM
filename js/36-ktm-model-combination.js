@@ -14,7 +14,36 @@
     'S09EC.NSJS':[9,2.5,'other'],'S12EC.NSJS':[12,3.5,'other'],
     'S18EC.NSKS':[18,5,'other'],'S24EC.NSKS':[24,6.6,'other']
   });
+  const lg2026='https://www.lg.com/content/dam/channelbtb/lgcom/global/business/download/airsolution/2026%20LG%20Air%20Conditioner%20Catalogue_20261027_130651_.pdf';
+  // Exact current suffixes on p48; pipe limits p57–58; cooling tables p82–94.
+  // Rows keyed by number of heads; offset is count of AA12SP.NS1 (others AA09SP.NS1).
+  // Empty cells were not verified and must never be treated as compatible.
+  const currentLG=Object.freeze({
+    'MU2R15.U18A0':[2,4.10,20,30,57,{2:[82,4.10,4.10]}],
+    'MU2R17.U18A0':[2,4.69,20,30,57,{2:[82,4.69,4.69,4.69]}],
+    'MU3R19.U24A0':[3,5.27,25,50,57,{2:[83,5.28,5.28,5.28],3:[83,5.27,5.27]}],
+    'MU3R21.U24A0':[3,6.15,25,50,57,{2:[84,5.28,6.15,6.15],3:[84,6.15,6.15,6.15]}],
+    'MU4R25.U24A0':[4,7.03,25,70,57,{2:[85,5.28,6.15,7.03],3:[85,7.03,7.03,7.03,7.03],4:[85,7.03,7.03]}],
+    'MU4R27.U24A0':[4,7.90,25,70,58,{2:[87,5.28,6.15,7.03],3:[87,7.91,7.91,7.91,7.91],4:[87,7.91,7.91]}],
+    'MU5R30.U36A0':[5,8.79,25,75,58,{2:[89,5.28,6.15,7.03],3:[89,7.91,8.79,8.79,8.79],4:[89,8.79,8.79,null,8.79,8.79],5:[90,8.79,8.79]}],
+    'MU5R36.U36A0':[5,10.55,25,85,58,{2:[92,5.28,6.15,7.03],3:[92,7.91,8.79,9.67,10.55],4:[92,10.55,10.55,null,[10.55,93],[10.55,93]],5:[93,10.55,10.55,[10.55,94],[10.55,94],[10.55,94]]}]
+  });
+  const daikinSource='https://www.daikin.eu/content/dam/Affiliates/DACE/DACE-AT/document-library/catalogues/ac/split/Daikin_Katalog_Split_SkyAir_2026.pdf';
+  const daikinIndoor=new Set(['FTXM20A','FTXM25A','FTXM35A']);
+  // Austrian catalogue, exact FTXM-A capacity classes only. No pipe/installation approval implied.
+  const daikin={
+    '2MXM40A9':[2,106,{'20,20':4,'20,25':4,'20,35':4,'25,25':4,'25,35':4}],
+    '2MXM50A8':[2,108,{'20,20':4,'20,25':4.5,'20,35':5,'25,25':5,'25,35':5,'35,35':5}],
+    '2MXM68A8':[2,110,{'20,20':4,'20,25':4.5,'20,35':5.5,'25,25':5,'25,35':6,'35,35':6.8}],
+    '3MXM40A8':[3,112,{'20,20,20':4,'20,20,25':4,'20,25,25':4}],
+    '3MXM52A8':[3,114,{'20,20,20':5.2,'20,20,25':5.2,'20,20,35':5.2,'20,25,25':5.2,'20,25,35':5.2,'20,35,35':5.2,'25,25,25':5.2,'25,25,35':5.2}],
+    '3MXM68A8':[3,116,{'20,20,20':6,'20,20,25':6.5,'20,20,35':6.8,'20,25,25':6.8,'20,25,35':6.8,'20,35,35':6.8,'25,25,25':6.8,'25,25,35':6.8,'25,35,35':6.8,'35,35,35':[6.8,118]}],
+    '4MXM68A8':[4,122,{'20,20,20,20':6.8,'25,25,25,25':6.8}],
+    '4MXM80A8':[4,128,{'20,20,20,20':7.4,'25,25,25,25':[8,130],'35,35,35,35':[8,130]}],
+    '5MXM90A8':[5,142,{'20,20,20,20,20':8.5,'20,20,20,20,25':8.7,'20,20,20,20,35':9,'25,25,25,25,25':[9,144],'25,25,25,25,35':[9,144],'25,25,25,35,35':[9,144]}]
+  };
   const outdoor=Object.freeze({
+    ...Object.fromEntries(Object.entries(currentLG).map(([m,[ports,rated]])=>[m,[ports,null,null,rated]])),
     'MU2R15.U13':[2,12,21,4.10],'MU2R17.U13':[2,12,24,4.69],
     'MU3R19.U23':[3,18,30,5.27],'MU3R21.U23':[3,18,33,6.15],
     'MU4R25.U22':[4,24,39,7.03],'MU4R27.U42':[4,24,41,7.90],
@@ -48,6 +77,10 @@
       if(Object.hasOwn(outdoor,code(m)))return 'outdoor';
       if(Object.hasOwn(indoor,code(m)))return 'indoor';
     }
+    if(maker(m)==='daikin'){
+      if(Object.hasOwn(daikin,code(m)))return 'outdoor';
+      if(daikinIndoor.has(code(m)))return 'indoor';
+    }
     const cat=clean(m.category);
     const f=family(m);
     if(!/klima|luft[\s-]*luft/i.test(cat))return '';
@@ -65,9 +98,49 @@
     const outerMaker=maker(outer);
     if(outerMaker&&inners.some(m=>maker(m)&&maker(m)!==outerMaker))return state('unknown','Keine Freigabe: Für diese Kombination unterschiedlicher Hersteller ist keine gemeinsame Tabelle hinterlegt.');
     const outerCode=code(outer);
+    const dk=outerMaker==='daikin'&&daikin[outerCode];
+    if(dk){
+      const defaultSource=daikinSource+'#page='+dk[1], modelSource=daikinSource+'#page=19';
+      if(inners.length>dk[0])return state('blocked','Dieses Außengerät hat höchstens '+dk[0]+' Anschlüsse.',{source:defaultSource});
+      if(inners.length<2)return state('incomplete','Mindestens zwei Innengeräte wählen.');
+      const ids=inners.map(code);
+      if(ids.some(id=>!daikinIndoor.has(id)))
+        return state('unknown','Für diese exakten Innengeräte ist hier noch kein Vergleich belegt.',{source:modelSource});
+      const tuple=ids.map(id=>id.slice(4,6)).sort().join(','), cell=dk[2][tuple];
+      const rated=Array.isArray(cell)?cell[0]:cell, source=Array.isArray(cell)?daikinSource+'#page='+cell[1]:defaultSource;
+      if(!Number.isFinite(rated))return state('unknown','Die gewählte Tabellenkombination ist hier noch nicht belegt.',{source});
+      if(load!=null&&(!Number.isFinite(load)||load<=0))return state('incomplete','Wenn eine Kühllast angegeben wird, muss sie größer als 0 kW sein.');
+      if(load!=null&&load>rated+1e-8)return state('blocked','Die Kühllast liegt über dem Daikin-Tabellenwert von '+decimal(rated)+' kW.',{rated,source,modelSource});
+      const technical=outerCode==='2MXM40A9'?{
+        min:3,branch:20,total:30,liquid:'1/4',gas:'3/8',
+        elevationNote:'Daikin: Außengerät über allen Innengeräten: max. 15 m außen–innen und 7,5 m zwischen Innengeräten. Außengerät tiefer als mindestens ein Innengerät: max. 7,5 m außen–innen und 15 m zwischen Innengeräten.',
+        outdoorSource:'https://www.daikin.eu/content/dam/document-library/Installer-reference-guide/ac/split/2mxm-a8/2MXM40A9.2MXM50A8_Installer%20reference%20guide_4PEN766272-4C_English.pdf#page=34',
+        indoorSource:daikinSource+'#page=30'
+      }:null;
+      return state('verified','Daikin bestätigt diese Größenkombination mit '+decimal(rated)+' kW gesamt unter Prüfbedingungen. Leitungsauslegung separat prüfen.',{rated,source,modelSource,...(technical?{technical}:{})});
+    }
     const rules=outerMaker==='lg'&&Object.hasOwn(outdoor,outerCode)?outdoor[outerCode]:null;
-    if(rules&&inners.length>rules[0])return state('blocked',`Das Außengerät hat höchstens ${rules[0]} Anschlüsse, gewählt sind ${inners.length} Innengeräte.`,{source:limitDoc});
+    const exact=outerMaker==='lg'&&currentLG[outerCode];
+    if(outerMaker==='lg'&&outerCode==='FM41AH.U34')return state('unknown','Dieses R410A-Außengerät braucht verteilerboxbezogene Planung. Für diesen Aufbau ist keine automatische Übernahme hinterlegt.',{source:lg2026+'#page=48'});
+    if(rules&&inners.length>rules[0])return state('blocked',`Das Außengerät hat höchstens ${rules[0]} Anschlüsse, gewählt sind ${inners.length} Innengeräte.`,{source:exact?lg2026+'#page=48':limitDoc});
     if(inners.length<2)return state('incomplete','Mindestens zwei Innengeräte wählen.');
+    if(exact){
+      const ids=inners.map(code);
+      const modelSource=lg2026+'#page=48';
+      if(ids.some(id=>id!=='AA09SP.NS1'&&id!=='AA12SP.NS1'))
+        return state('unknown','Für diese exakten Innengeräte ist hier noch keine geprüfte Tabelle und Leitungszuordnung vorhanden.',{source:modelSource});
+      const row=exact[5][ids.length], cell=row?.[ids.filter(id=>id==='AA12SP.NS1').length+1];
+      const rated=Array.isArray(cell)?cell[0]:cell, page=Array.isArray(cell)?cell[1]:row?.[0];
+      if(!Number.isFinite(rated))return state('unknown','Für genau diese Auswahl fehlt eine bestätigte Tabellenzeile. Nicht als passende Kombination übernehmen.',{source:modelSource});
+      const source=lg2026+'#page='+page;
+      if(load!=null&&(!Number.isFinite(load)||load<=0))return state('incomplete','Wenn eine Kühllast angegeben wird, muss sie größer als 0 kW sein.');
+      if(load!=null&&load>rated+1e-8)return state('blocked',`Die eingegebene Kühllast liegt über der Nennkälteleistung der Kombination (${decimal(rated)} kW unter Prüfbedingungen).`,{rated,source,modelSource});
+      return state('verified',`In der LG-Kombinationstabelle bestätigt: ${decimal(rated)} kW Nennkälteleistung gesamt. Das ist keine Auslegung der einzelnen Räume.`,{
+        rated,source,modelSource,technical:{branch:exact[2],total:exact[3],liquid:'1/4',gas:'3/8',
+          elevationOutdoor:15,elevationIndoor:7.5,outdoorSource:lg2026+'#page='+exact[4],
+          indoorSource:'https://www.lg.com/content/dam/channel/wcms/es/business/climatizacion/buscador-documentacion/pdf/Tarifa_LG_2025_DIGITAL_baja.pdf#page=52'}
+      });
+    }
     if(!rules)return state('unknown','Für diese Variante des Außengeräts ist keine Herstellerprüfung hinterlegt.');
     const parts=inners.map(m=>maker(m)==='lg'&&Object.hasOwn(indoor,code(m))?indoor[code(m)]:null);
     const known=parts.filter(Boolean);
@@ -168,10 +241,11 @@
       stateBox.replaceChildren(title,doc.createTextNode(result.reason));
       refs.replaceChildren();applyBox.replaceChildren();
       if(result.source){
-        const link=create('a','LG-Quelle zur Prüfung');link.href=result.source;link.target='_blank';link.rel='noopener noreferrer';
+        const sourceName=maker(current)==='lg'?'LG':maker(current)==='daikin'?'Daikin':'Hersteller';
+        const link=create('a',sourceName+'-Quelle zur Prüfung');link.href=result.source;link.target='_blank';link.rel='noopener noreferrer';
         refs.append(link);
         if(result.modelSource&&result.modelSource!==result.source){
-          const m=create('a','LG-Modellübersicht');m.href=result.modelSource;m.target='_blank';m.rel='noopener noreferrer';
+          const m=create('a',sourceName+'-Modellübersicht');m.href=result.modelSource;m.target='_blank';m.rel='noopener noreferrer';
           refs.append(doc.createTextNode(' · '),m);
         }
       }

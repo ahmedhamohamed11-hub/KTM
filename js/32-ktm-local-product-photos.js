@@ -292,12 +292,40 @@
         :'Fotozugang nicht verbunden. Bitte den Link mit Internetverbindung erneut öffnen.','error');
     }
   }
+  const photoCheckMarkup=`<section class="ktm-photo-check" aria-label="Foto-Abgleich">
+      <button type="button" class="btn btn-outline btn-sm" data-photo-check>Foto-Abgleich prüfen</button>
+      <p data-photo-check-result role="status">Die Prüfung lädt nur den aktuellen Stand. Sie veröffentlicht keine Fotos.</p>
+    </section>`;
+  function bindPhotoCheck(modal){
+    const button=modal.querySelector('[data-photo-check]'), result=modal.querySelector('[data-photo-check-result]');
+    if(!button||!result)return;
+    button.addEventListener('click',async()=>{
+      if(button.disabled)return;
+      button.disabled=true;result.textContent='Foto-Abgleich wird geprüft …';
+      try{
+        const code=teamAccess, epoch=teamEpoch;
+        const [publicPhotos,sources,team]=await Promise.all([
+          readPublic().catch(()=>null),publicSources(),code?rpc(code,'list').catch(()=>null):null
+        ]);
+        if(!modal.isConnected||epoch!==teamEpoch)return;
+        const valid=o=>o&&typeof o==='object'&&!Array.isArray(o);
+        const info=[
+          valid(sources)?Object.keys(sources).length+' Bildzuordnungen im Online-Katalog.':'Online-Katalog konnte nicht gelesen werden.',
+          valid(publicPhotos)?Object.keys(publicPhotos).length+' zusätzlich veröffentlichte Produktfotos.':'Öffentlicher Foto-Abgleich nicht erreichbar.',
+          !code?'Dieses Gerät hat keinen privaten Fotozugang.':valid(team?.photos)?Object.keys(team.photos).length+' private Team-Fotos erreichbar.':'Privater Foto-Abgleich auf diesem Gerät nicht bestätigt.'
+        ];
+        result.textContent=info.join(' ');
+      }catch{if(modal.isConnected)result.textContent='Foto-Abgleich gerade nicht erreichbar.';}
+      finally{if(modal.isConnected)button.disabled=false;}
+    });
+  }
   function teamManager(onChange){
     if(document.querySelector('[data-kmp-team-dialog]'))return;
     if(!teamAccess){
       const modal=showModal('Team-Fotos',`
-        <div data-kmp-team-dialog><p>Katalogfotos werden automatisch angezeigt. Nur zum Teilen oder Ändern eigener Fotos muss dieses Gerät berechtigt sein.</p></div>`);
+        <div data-kmp-team-dialog><p>Katalogfotos werden automatisch angezeigt. Private Team-Fotos erscheinen erst, wenn dieses Gerät über einen privaten Foto-Link verbunden wurde.</p>${photoCheckMarkup}</div>`);
       modal?.querySelector('.cancel-btn')?.replaceChildren('Schließen');
+      if(modal)bindPhotoCheck(modal);
       return;
     }
     const modal=showModal('Team-Fotos',`
@@ -307,10 +335,24 @@
         <label><input type="checkbox" data-team-rights> Ich darf die vorhandenen Fotos mit meinem Team teilen.</label>
         <button type="button" class="btn btn-primary" data-team-seed>Vorhandene Fotos teilen</button>
         <button type="button" class="btn btn-outline" data-team-disconnect>Dieses Gerät trennen</button>
+        <p>Der private Link erlaubt Zugriff auf und Änderungen an Team-Fotos. Nur für eigene Geräte oder berechtigte Teammitglieder verwenden.</p>
+        <button type="button" class="btn btn-outline" data-team-copy>Privaten Foto-Link kopieren</button>
+        ${photoCheckMarkup}
       </div>`);
     if(!modal)return;
     modal.querySelector('.cancel-btn')?.replaceChildren('Schließen');
     const status=modal.querySelector('[data-team-message]'), seed=modal.querySelector('[data-team-seed]');
+    bindPhotoCheck(modal);
+    modal.querySelector('[data-team-copy]')?.addEventListener('click',async()=>{
+      const code=teamAccess;
+      if(!code||!navigator.clipboard?.writeText){status.textContent='Kopieren ist in diesem Browser nicht verfügbar.';return;}
+      try{
+        const link=new URL('/',location.origin);
+        link.searchParams.set('team-fotos','1');link.hash='team-fotos='+code;
+        await navigator.clipboard.writeText(link.href);
+        if(modal.isConnected)status.textContent='Privater Foto-Link kopiert. Öffne ihn nur auf berechtigten Geräten.';
+      }catch{if(modal.isConnected)status.textContent='Der Browser hat das Kopieren nicht erlaubt.';}
+    });
     const disconnect=modal.querySelector('[data-team-disconnect]'), rights=modal.querySelector('[data-team-rights]');
     status.textContent=caption||'Dieses Gerät hat einen Fotozugang.';
     void loadTeam().then(info=>{if(info&&modal.isConnected&&!seeding)status.textContent='Mit Team-Fotos verbunden.';}).catch(e=>{status.textContent=e.message;});

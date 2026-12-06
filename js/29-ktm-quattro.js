@@ -98,7 +98,8 @@
   // Bosch DE/AT/LU Climate 5000 M planning guide pp. 13, 15, 16.
   // Nominal cooling for the tested configurations with only W 26 E indoors.
   const boschW26={'781.3001':[2,5.3,40],'781.3002':[3,7.9,60],'781.3003':[4,10.6,80],'781.3004':[5,12.3,80]};
-  function verifiedLimits(devices){
+  function verifiedLimits(devices,compat){
+    if(compat?.ok&&compat.technical)return compat.technical;
     const c=code(devices.outer),maker=key(devices.brand);
     if(maker==='lg'&&c===ODU)return {branch:25,total:70,min:0};
     if(maker==='lg'&&c==='MU3R19.U23')return {branch:25,total:50,min:0};
@@ -180,11 +181,11 @@
       if(loads.some(n=>n==null))warnings.push('Zuerst die Kühllast für alle Räume erfassen.');
       else if(loads.reduce((sum,n)=>sum+n,0)>compatible.rated+1e-8)warnings.push('Die Raum-Kühllast liegt über dem Tabellenwert der Kombination.');
     }
-    const pipesKnown=exactPipes(devices)&&compatible?.ok;
+    const pipesKnown=compatible?.ok&&(exactPipes(devices)||(compatible.technical?.liquid==='1/4'&&compatible.technical?.gas==='3/8'));
     if(compatible?.ok&&!pipesKnown)warnings.push('Die Rohrmaße aller gewählten Geräte sind in KTM noch nicht eindeutig hinterlegt.');
     const lengths=s.rooms.map(r=>number(r.length));
     const total=lengths.reduce((sum,n)=>sum+(n||0),0);
-    const knownLimits=verifiedLimits(devices);
+    const knownLimits=verifiedLimits(devices,compatible);
     if(lengths.some(l=>l===null||l<=0))warnings.push('Pro Raum eine positive Leitungslänge eingeben.');
     if(knownLimits&&lengths.some(l=>l!=null&&(l<knownLimits.min||l>knownLimits.branch)))
       warnings.push('Einzelstrecke laut Hersteller: '+(knownLimits.min?knownLimits.min+'–':'max. ')+knownLimits.branch+' m.');
@@ -698,6 +699,7 @@
       f('status').textContent=committed?'Für dieses Projekt ist Multi-Split bereits übernommen.':[
         'Rohrstrecken gesamt: '+current.total.toLocaleString('de-AT')+' m.',
         current.compatible?.ok?'Hersteller-Tabellenwert für diese Größenkombination: '+current.compatible.rated.toLocaleString('de-AT')+' kW gesamt. Keine Aussage zur Leistung je Raum.':'',
+        current.compatible?.technical?(current.compatible.technical.elevationNote||'Höhenunterschied laut Hersteller prüfen: '+current.compatible.technical.elevationOutdoor+' m außen zu innen, '+current.compatible.technical.elevationIndoor+' m zwischen Innengeräten.'):'',
         (()=>{const loads=s.rooms.map(r=>root.ktmHeat.heatEstimate(r.heat));if(loads.some(n=>n==null))return '';
           const sum=loads.reduce((a,b)=>a+b,0);
           return 'Summe der Raum-Richtwerte: '+sum.toLocaleString('de-AT',{maximumFractionDigits:2})+' kW.'+

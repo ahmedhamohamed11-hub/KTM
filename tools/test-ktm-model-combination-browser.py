@@ -54,8 +54,14 @@ with sync_playwright() as pw:
     assert '3 Anschlüsse' in box.inner_text()
     p.get_by_label('Innengerät 4',exact=True).select_option('')
     assert p.evaluate("picker.setOutdoor(r.x)")
+    assert box.get_attribute('data-state') == 'verified'
+    assert '5,27 kW' in box.inner_text()
+    assert p.get_by_text('LG-Quelle zur Prüfung').get_attribute('href').endswith('#page=83')
+    assert close.count()==1
+    p.get_by_label('Innengerät 2',exact=True).select_option('u')
     assert box.get_attribute('data-state') == 'unknown'
     assert not close.count()
+    p.get_by_label('Innengerät 2',exact=True).select_option('b')
     p.evaluate("r.a.sellingPrice=0")
     assert p.evaluate("picker.setOutdoor(r.a)")
     assert box.get_attribute('data-state') == 'verified'

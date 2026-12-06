@@ -11,11 +11,19 @@
             const amount=type==='list'?m?.sellingPrice:m?.purchasePrice;
             return item?.[type]!=null&&Math.abs(Number(amount)-Number(item[type]))<0.005;
         };
+        // Shared decisions affect only exact retired zero-price rows; history still resolves by ID.
+        const archive=m=>{
+            const shared=m?.customData?.ktmCatalogInactive;
+            if(!(Number(m?.sellingPrice)>0)&&shared&&['verified-duplicate','import-metadata'].includes(shared.kind)){
+                return {reason:shared.kind==='verified-duplicate'?'Nullpreis-Dublette: bepreister Katalogartikel vorhanden.':'Kein Artikel: Überschrift oder Hinweis aus einem Import.'};
+            }
+            return value(archived,m);
+        };
         return {
-            archive:m=>value(archived,m),
-            isActive:m=>!value(archived,m),
+            archive,
+            isActive:m=>!archive(m),
             needsReview,
-            isSelectable:m=>!value(archived,m)&&!needsReview(m,'list')
+            isSelectable:m=>!archive(m)&&!needsReview(m,'list')
         };
     }
     const onRequest=m=>/\b(?:preis auf anfrage|preis folgt|tagespreis|preisindex)\b/i.test(m?.notes||'');

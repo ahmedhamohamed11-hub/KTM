@@ -146,6 +146,11 @@ with sync_playwright() as pw:
     assert source_preview.get_by_text('Beispielfoto', exact=True).is_visible()
     source_preview.get_by_role('button', name='Schließen').tap()
     source_preview.wait_for(state='detached')
+    guest.get_by_role('button', name='Team-Fotos', exact=True).click()
+    guest.get_by_role('button', name='Foto-Abgleich prüfen').click()
+    guest.locator('[data-photo-check-result]').get_by_text('1 Bildzuordnungen',exact=False).wait_for()
+    assert 'keinen privaten Fotozugang' in guest.locator('[data-photo-check-result]').inner_text()
+    guest.get_by_role('button', name='Schließen', exact=True).click()
     upload(pc, '#127650')
     assert not calls and not remote
     connect(pc, 'c'*64, rejected=True)
@@ -158,6 +163,13 @@ with sync_playwright() as pw:
     dialog.locator('[data-team-rights]').check()
     seed.click()
     dialog.get_by_text('1 Fotos geteilt, 0 bereits im Team.').wait_for()
+    dialog.get_by_role('button', name='Foto-Abgleich prüfen').click()
+    dialog.get_by_text('1 private Team-Fotos erreichbar.',exact=False).wait_for()
+    pc.evaluate("()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async s=>window.__testCopiedPhotoLink=s}})")
+    dialog.get_by_role('button', name='Privaten Foto-Link kopieren').click()
+    dialog.get_by_text('Privater Foto-Link kopiert.',exact=False).wait_for()
+    assert pc.evaluate("window.__testCopiedPhotoLink") == url+'?team-fotos=1#team-fotos='+'a'*64
+
     pc.get_by_role('button', name='Schließen', exact=True).click()
     first = next(iter(remote.values()))['dataUrl']
     assert not published
