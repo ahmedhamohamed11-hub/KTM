@@ -3,7 +3,8 @@ from pathlib import Path
 from os import environ
 from urllib.parse import urlsplit
 import mimetypes
-from playwright.sync_api import sync_playwright
+import re
+from playwright.sync_api import expect, sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 PID='00000000-0000-4000-8000-000000000001'
 RID='00000000-0000-4000-8000-000000000003'
@@ -58,9 +59,9 @@ with sync_playwright() as pw:
   assert foot.locator('option[value="F2"]').count()==0
   foot.select_option('F1')
   row=foot.locator('xpath=ancestor::div[contains(@class,"ktm-std-row")]')
-  assert '2 Stk' in row.inner_text() and '76,58' in row.inner_text()
+  expect(row).to_contain_text(re.compile(r'2 Stk.*76,58',re.S))
   foot.select_option('WC1')
-  assert '1 Stk' in row.inner_text()
+  expect(row).to_contain_text('1 Stk')
   foot.select_option('omit')
   footer=page.get_by_label('Kabelkanal aus dem Materialstamm (optional)')
   assert footer.input_value()=='KM1'

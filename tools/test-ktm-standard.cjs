@@ -136,6 +136,16 @@ console.log('OK: Standardpreise, Gebinde, Bosch 5 m, Konflikte und Schiessl-Raba
         const uncatalogued=ktmStandardRows([...mats,half],device,{copperPrefs:prefs},5,{},0);
         assert.equal(uncatalogued.rows.find(r=>r.key==='gas').part.id,'gas');
     }
+    for(const [fam,indoor,outdoor] of [['EZ','CYN','CYU'],['PZ','EYN','EYU']]){
+        for(const [size,inside,outside,gas,max] of [
+            ['09','CSJI','CA3I','3/8',15],['12','CSJI','CA3I','3/8',15],
+            ['18','CSK1','CL2I','1/2',20],['24','CSK1','C24I','5/8',30]
+        ]){
+            const material={...lg,articleNumber:fam+size+indoor+'.'+inside+'+'+fam+size+outdoor+'.'+outside};
+            const {technical}=ktmStandardRows(stock,material,{},5,{},0);
+            assert.deepEqual([technical.fluid,technical.gas,technical.min,technical.max],['1/4',gas,3,max]);
+        }
+    }
     assert.equal(ktmStandardRows(stock,different,{},5,{},0).technical,null);
     assert.ok(ktmStandardRows(stock,lg,{},2,{},0).issues.some(i=>i.includes('unterschreitet')));
     assert.ok(ktmStandardRows(stock,lg,{},16,{},0).issues.some(i=>i.includes('überschreitet')));

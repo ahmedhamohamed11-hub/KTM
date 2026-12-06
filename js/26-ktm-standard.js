@@ -28,16 +28,27 @@
     const bosch35 = m => lower(m.manufacturer)==='bosch' && /climate 3000i\b/i.test([m.name,m.series].join(' ')) && Math.abs(kw(m)-3.5)<0.001 && testBosch(m,['A00.7030','7733701736'],/\b35\s*we\b/i);
     const bosch53 = m => lower(m.manufacturer)==='bosch' && /climate 3000i\b/i.test([m.name,m.series].join(' ')) && Math.abs(kw(m)-5.3)<0.001 && testBosch(m,['A00.7031','7733701737'],/\b53\s*we\b/i);
     const boschManual='https://www.bosch-homecomfort.com/web-etk/documents/doc?id=573656#page=43';
-    const lgSheet='https://www.lg.com/content/dam/channelbtb/lgcom/global/business/download/airsolution/2026%20LG%20Air%20Conditioner%20Catalogue_20261027_130651_.pdf#page=52';
+    const lgSheet='https://www.lg.com/content/dam/channelbtb/lgcom/global/business/download/airsolution/2026%20LG%20Air%20Conditioner%20Catalogue_20261027_130651_.pdf#page=27';
+    // LG 2026 catalogue, printed pp. 52–53. Match a complete pair, including only catalogue-specific OCR aliases.
+    const lgPipes=new Map();
+    for(const family of ['EZ','PZ'])for(const [size,inside,outside,insideAlias,outsideAlias,gas,max] of [
+        ['09','CSJ1','CA31','CSJI','CA3I','3/8',15],
+        ['12','CSJ1','CA31','CSJI','CA3I','3/8',15],
+        ['18','CSK1','CL21','CSK1','CL2I','1/2',20],
+        ['24','CSK1','C241','CSK1','C24I','5/8',30]
+    ]){
+        const idu=family+size+(family==='EZ'?'CYN.':'EYN.');
+        const odu=family+size+(family==='EZ'?'CYU.':'EYU.');
+        const sourceName='LG-Datenblatt ('+idu+inside+' + '+odu+outside+')';
+        for(const i of [inside,insideAlias])for(const o of [outside,outsideAlias])
+            lgPipes.set(idu+i+'+'+odu+o,{fluid:'1/4',gas,min:3,max,source:lgSheet,sourceName});
+    }
     function spec(m){
         if(bosch26(m)||bosch35(m)||bosch53(m))return {fluid:'1/4',gas:bosch53(m)?'1/2':'3/8',
             max:bosch53(m)?30:25,source:boschManual,sourceName:'Bosch-Montageanleitung'};
         if(lower(m.manufacturer)!=='lg')return null;
         const pair=String(m.articleNumber||'').trim().toUpperCase().split('+').map(x=>x.trim()).sort().join('+');
-        // Manufacturer's exact model pair uses numeral 1. Accept only the known local OCR alias, not fuzzy models.
-        if(pair==='EZ12CYN.CSJ1+EZ12CYU.CA31'||pair==='EZ12CYN.CSJI+EZ12CYU.CA3I')
-            return {fluid:'1/4',gas:'3/8',min:3,max:15,source:lgSheet,sourceName:'LG-Datenblatt (EZ12CYN.CSJ1 + EZ12CYU.CA31)'};
-        return null;
+        return lgPipes.get(pair)||null;
     }
     const configs = [
         {key:'fluid',name:'Kupferrohr · Flüssigkeit',category:'kupfer & rohrsysteme',meter:true,pipe:true},
