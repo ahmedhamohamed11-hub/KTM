@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict');
+const {lookup}=require('../js/35-ktm-photo-sources.js');
+const find=(manufacturer,articleNumber,name)=>lookup({manufacturer,articleNumber,name});
+assert.match(find('LG','MJ09PC.NSJ').url,/#page=72$/);
+assert.match(find('LG','AC09BK.NSJ').url,/#page=69$/);
+assert.match(find('Samsung','AR60F12C1AWX/EU').url,/Aussengeraet.*AR60F12C1AWX/);
+assert.match(find('Samsung','AR50F24C1BHX/EU').url,/Aussengeraet.*AR50F24C1BHX/);
+assert.match(find('Danfoss','46-114X0105').url,/114X0105$/);
+assert.equal(find('LG','46-114X0105'),null);
+assert.equal(find('Samsung','AR60F12C1AWX/XX'),null);
+assert.equal(find('Samsung','AR60F12C1AWX-T/EU'),null);
+assert.equal(find('Samsung','MIM-A00N'),null);
+assert.equal(find('LG',null,'LG MJ09PC.NSJ (Demo)'),null);
+console.log('OK: Exact and verified product/series photo-source references; no cross-variant substitution.');

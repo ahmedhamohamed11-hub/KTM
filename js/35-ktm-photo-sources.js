@@ -62,6 +62,44 @@
     add('Schiessl',['723.6168'],duct,'Produktfoto bei Schiessl');
     const danfoss='https://designcenter.danfoss.com/products/climate-solutions-for-cooling/valves/solenoid-valves/solenoid-valves-fluorinated-refrigerants-and-hydrocarbons/evr/p/032L1213';
     add('Danfoss',['032L1213','47-32032L1213'],danfoss,'Serienfoto bei Danfoss');
+    const lgHu='https://www.lg.com/content/dam/channel/wcms/hu/business/download/airsolution/LG%20RAC%20CATALOGUE%202025_ENG_20250204_175123_.pdf';
+    const lgGlobal='https://www.lg.com/content/dam/channelbtb/lgcom/global/business/download/airsolution/2026%20LG%20Air%20Conditioner%20Catalogue_20261027_130651_.pdf';
+    const inCatalog=(codes,url,page)=>add('LG',codes,url+'#page='+page,'Serienfoto im LG-Katalog');
+    inCatalog(['AC09BK.NSJ','AC12BK.NSJ','AC18BK.NSK','AC24BK.NSK','AM07BK.NSJ'],lgGlobal,69);
+    inCatalog(['H09S1PA.NS1','H12S1PA.NS1'],lgHu,24);
+    inCatalog(['H09S1DA.NS1','H12S1DA.NS1','H18S1DA.NS1','H24S1DA.NS1'],lgHu,25);
+    inCatalog(['PC18SC.NSKT','PC24SC.NSKT','S09EC.NSJS','S12EC.NSJS','S18EC.NSKS','S24EC.NSKS'],lgHu,26);
+    inCatalog(['EZ09CYN.CSJ1','EZ12CYN.CSJ1','EZ18CYN.CSK1','EZ24CYN.CSK1',
+        'MJ05PC.NSJ','MJ07PC.NSJ','MJ09PC.NSJ','MJ12PC.NSJ','MJ15PC.NSJ','MJ18PC.NSK','MJ24PC.NSK'],lgGlobal,72);
+    inCatalog(['DM07S0DA.NS0','FM41AH.U34','FM49AH.U34','FM57AH.U34',
+        'PZ12EYN.CSJ1','PZ18EYN.CSK1','PZ24EYN.CSK1','PM05SK.NSA','PM07SK.NSA','PM15SK.NSJ'],lgGlobal,48);
+    const samsungSet='https://samsung-climatesolutions.com/content/dam/dtnl-aem-samsung-seace/fr/fr-fr/documents/documentation-commerciale/rac/SAMSUNG%20-%20Fiche%20Mural%20WindFree%E2%84%A2%20COMFORT%20S2%20-%202025.pdf';
+    const kaelteShop='https://www.kaeltetechnik-shop.at/';
+    for(const [n,kw] of [['09','25'],['12','35'],['18','5'],['24','65']]){
+        add('Samsung',['AR60F'+n+'C1AWN/EU+AR60F'+n+'C1AWX/EU'],
+            kaelteShop+'Klimaanlage-Wind-Free-Standard-'+kw+'kW-RAC-AR60F'+n+'C1AWN-EU1-Samsung','WindFree-Komplettset beim Fachhändler');
+        add('Samsung',['AR60F'+n+'C1AWX/EU'],
+            kaelteShop+'Aussengeraet-Wind-Free-Standard-'+kw+'kW-RAC-AR60F'+n+'C1AWX-EU-Samsung','Außengerät beim Fachhändler');
+        add('Samsung',['AR50F'+n+'C1BHX/EU'],
+            kaelteShop+'Aussengeraet-Airise-Living-'+kw+'kW-RAC-AR50F'+n+'C1BHX-EU-Samsung','Außengerät beim Fachhändler');
+    }
+    add('Samsung',['AR60F24C1AWN/EU'],samsungSet+'#page=1','Serienfoto im Samsung-Datenblatt');
+    add('Samsung',['AR50F24C1BHN/EU+AR50F24C1BHX/EU'],
+        'https://www.dynoair24.de/klimaanlagen/klimaanlage-sets/monosplit-und-multisplit-set/monosplit-klimaanlagen/wandgeraete/samsung-set-airise-living-ar50f24c1bhn-ar50f24c1bhx-wandgeraet-6-5-kw-raumgroesse-65-75-m-r32','Set auf der Händler-Artikelseite');
+    add('Samsung',['MIM-H04EN','MWR-SH11N'],
+        'https://www.samsung.com/at/business/climate/controls/','Artikelabbildung auf der Samsung-Zubehörseite');
+    const danRoot='https://designcenter.danfoss.com/products/climate-solutions-for-cooling/';
+    for(const code of ['114X0105','114X0225','114X0449','114X0565'])
+        add('Danfoss',[code,'46-'+code],danRoot+'condensing-units/optyma/optyma/p/'+code,'Danfoss-Produktseite mit Abbildung');
+    add('Danfoss',['068N5603','47-32068N5603'],danRoot+'valves/expansion-valves/thermostatic-expansion-valves/td-1---tde-1/p/068N5603','Danfoss-Produktseite mit Abbildung');
+    add('Danfoss',['018F6701','47-32018F6701'],
+        'https://designcenter.danfoss.com/de-at/products/sensing-solutions/valves/coils-for-solenoid-valves/ba-bd-bb-be-bf-bg-bn-bo-bj-bx-by-bq-am-az-as-ap/p/018F6701','Danfoss-Produktseite mit Abbildung');
+    add('Castel',['47-3230-9300-RA6','9300/RA6'],
+        'https://www.schiessl-kaelte.com/en_AT/Shop/Refrigeration-components/Refrigeration-components/System-components/Valves-flanges/Solenoid-valves/Solenoid-valve-coils/Castel-solenoid-valve-coil-without-plug-HF-2-9300-RA6-8W-220-230V-AC-50-60Hz~p126409','Castel-Artikelseite bei Schiessl');
+    add('Honeywell',['47-3230-124','MS-124'],
+        'https://www.schiessl-kaelte.com/en_AT/Shop/Refrigeration-components/Refrigeration-components/System-components/Valves-flanges/Solenoid-valves/2-way/Honeywell-solenoid-valve-with-coil-MS-124-3-4-UNF~p126506','Honeywell-Artikelseite bei Schiessl');
+    add('Honeywell',['47-32MC-00001','MC-062'],
+        'https://www.schiessl-kaelte.com/en_DE/Shop/Refrigeration-components/Refrigeration-components/System-components/Valves-flanges/Solenoid-valves/Solenoid-valve-coils/Honeywell-solenoid-valve-coil-MC-062-230V-f.MA.MD062~p47062','Honeywell-Artikelseite bei Schiessl');
     function lookup(m){
         if(!m)return null;
         const brand=clean(m.manufacturer)||((m.supplier==='Schiessl'&&clean(m.articleNumber)==='723.6168')?'Schiessl':'');
