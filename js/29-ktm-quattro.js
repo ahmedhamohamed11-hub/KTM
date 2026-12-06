@@ -134,7 +134,7 @@
     if(want==='m'&&!meter(m)||want==='Stk'&&!['stk','set'].includes(root.ktmCatalogUnit(m.unit)))return false;
     if(id==='liquid')return matchedPipe(m,'1/4');
     if(id==='gas')return matchedPipe(m,'3/8');
-    if(id==='comm')return /kommunikation|verbindungsleitung|steuerleitung/.test(key(m.name));
+    if(id==='comm')return root.ktmInstallMaterials.commCandidate(m);
     if(id==='mains')return /zuleitung|installationskabel|\bnym\b/.test(key(m.name))&&!/kommunikation|verbindungsleitung|steuerleitung/.test(key(m.name));
     if(id==='drain')return /kondensat.*schlauch|schlauch/.test(key(m.name));
     if(id==='duct')return /kanal|duct/.test(key(m.name))&&!/bogen|deckel|endstuck|endstück|abschluss|verbinder|abzweig|kappe|winkel/.test(key(m.name));
@@ -215,13 +215,14 @@
       const chosen=s.materials[id];
       const proposed=opts.filter(m=>!conflict.has(root.ktmCatalogKey(m))&&price(m).listNet>0);
       const dimension=id==='liquid'?'1/4':id==='gas'?'3/8':null;
-      const preferred=dimension?root.ktmInstallMaterials.preferredPipe(proposed,dimension,price,s.copperPreferences):id==='drain'?root.ktmInstallMaterials.preferredDrain(proposed):id==='mains'?electrical.preferredCable(proposed,reference):null;
+      const preferred=dimension?root.ktmInstallMaterials.preferredPipe(proposed,dimension,price,s.copperPreferences):id==='drain'?root.ktmInstallMaterials.preferredDrain(proposed):id==='comm'?root.ktmInstallMaterials.preferredComm(proposed):id==='mains'?electrical.preferredCable(proposed,reference):null;
       const selected=chosen!=null?opts.find(m=>String(m.id)===String(chosen))||(id==='bracket'?mounting.resolveLegacy(chosen,opts,materials):null):preferred||(proposed.length===1?proposed[0]:null);
       pick[id]={opts,selected};
     }
     function line(group,label,m,unit,qty,netOverride){
       if(qty===0)return;
-      const p=m&&installPrice(electrical.applyLaborPrice(m,netOverride),discounts,unit);
+      const p=m&&(label===partDefs[2][1]?root.ktmInstallMaterials.communicationPrice(m,discounts,0,unit):
+        installPrice(electrical.applyLaborPrice(m,netOverride),discounts,unit));
       const problem=qty===null||qty<0||!Number.isFinite(qty)?'Menge fehlt':
         !m?'Katalogartikel fehlt oder ist nicht eindeutig':conflict.has(root.ktmCatalogKey(m))?'Preiswiderspruch':!p?.known||p.saleGross<=0?'gültiger Listenpreis fehlt':null;
       lines.push({group,label,m,unit,qty,price:problem?null:p,problem});
@@ -413,7 +414,7 @@
       '<div class="form-group"><label>Projektname (optional)</label><input data-kq="title" maxlength="160" placeholder="Klima – Kundenname"></div></section>'+
       '<section class="panel"><h3>1. Zimmer und Kühllast</h3><label>Zimmer / Innengeräte<select data-kq="roomCount">'+[2,3,4,5].map(n=>'<option>'+n+'</option>').join('')+'</select></label><p>Gib je Zimmer die Fläche oder die Raummaße ein. KTM berechnet daraus einen Richtwert für die Kühlleistung.</p><div class="kq-rooms"></div></section>'+
       '<section class="panel" data-kq-stage="units"><h3>2. Marke und Geräte</h3><p data-kq-load aria-live="polite"></p><div class="kq-materials"><label>Marke<select data-kq="brand"></select></label><label>Außengerät<select data-kq="outdoor"></select></label></div><div class="kq-materials" data-kq-indoors></div><div data-kq-suggestions aria-live="polite"></div></section>'+
-      '<section class="panel" data-kq-stage="paths"><h3>3. Leitungswege und Außengerät</h3><div class="kq-materials" data-kq-paths></div><p>Eigene Gruppe: Gerät, Zuleitung und Konsole. Kabeltyp und Montageart nach Baustelle wählen.</p><div class="form-row"><div class="form-group"><label>Länge der Zuleitung zum Außengerät (m, 0 = Bestand)</label><input type="number" min="0" step="any" data-kq="mains" inputmode="decimal"></div><div class="form-group"><label>Aufstellung</label><select data-kq="mount"><option value="bracket">Konsole / Aufstellung aus Katalog</option><option value="skip">Keine Konsole erforderlich / separat</option></select></div></div>'+
+      '<section class="panel" data-kq-stage="paths"><h3>3. Leitungswege und Außengerät</h3><div class="kq-materials" data-kq-paths></div><p>Eigene Gruppe: Gerät, Zuleitung und Konsole. Kabeltyp und Montageart nach Baustelle wählen. Kommunikationskabel je Innengerät laut Herstellerunterlage prüfen.</p><div class="form-row"><div class="form-group"><label>Länge der Zuleitung zum Außengerät (m, 0 = Bestand)</label><input type="number" min="0" step="any" data-kq="mains" inputmode="decimal"></div><div class="form-group"><label>Aufstellung</label><select data-kq="mount"><option value="bracket">Konsole / Aufstellung aus Katalog</option><option value="skip">Keine Konsole erforderlich / separat</option></select></div></div>'+
       '<div data-kq-electrical></div><p data-kq-source></p></section>'+
       '<section class="panel" data-kq-stage="materials"><h3>4. Standardmaterial und Preise</h3><details class="kq-template"><summary>Montagevorlagen</summary><p>Vorlagen gelten in diesem Browser. Sie speichern Artikel und Montageart, keine Kunden, Räume, Längen oder Preise.</p><div class="kq-materials"><label>Vorlage auswählen<select data-kq="template"></select></label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="templateUse">Vorlage anwenden</button><button type="button" class="btn btn-outline" data-kq="templateDelete">Löschen</button></div><label>Name für neue Vorlage<input data-kq="templateName" maxlength="60" placeholder="z. B. LG Quattro mit Wandkonsole"></label><div><button type="button" class="btn btn-outline" data-kq="templateSave">Als Vorlage speichern</button></div></div></details><div class="kq-materials"></div><p data-kq="status" aria-live="polite"></p><div class="kq-blockers" aria-live="polite"></div><div class="kq-prices"></div><div class="kq-duct"></div><div class="kq-preview"></div>'+
       '<label class="ktm-std-confirm"><input type="checkbox" data-kq="confirm"> Gerätekombination, Leitungslängen, Höhenunterschiede, Material und Montage vor Ort geprüft.</label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="draft">Projekt als Entwurf speichern</button><button type="button" class="btn btn-primary" data-kq="commit">Material ins Projekt übernehmen</button></div></section><div data-kq-draft-host></div>';

@@ -117,7 +117,19 @@
             root.ktmCatalogUnit(m.unit)==='bund'&&Number(m.bundleLength)===30);
         return exact.length===1?exact[0]:null;
     }
-    root.ktmInstallMaterials={preferredDrain,pipeDimension:installPipeDimension,preferredPipe:preferredInstallPipe,price:installPrice,readCopperPreferences,rememberInstallPipe};
+    const commSku=new Set(['5300315','5300320','5300100','5300200','12182184']);
+    const commGauge=m=>String(m?.name||'').normalize('NFKC').match(/(?:^|[^\d])([45])\s*[xg×]\s*1[,.]5(?![\d,.])/i)?.[1]||'';
+    const commDefault=m=>/^kommunikationskabel\s+4\s*[x×]\s*1[,.]5\s*mm[²2]$/i.test(String(m.name||'').trim())&&root.ktmCatalogUnit(m.unit)==='m';
+    const commCandidate=m=>/kommunikation|verbindungsleitung|steuerleitung/i.test(m.name||'')||
+        Boolean(commGauge(m)&&commSku.has(String(m.articleNumber||'').replace(/\s+/g,'')));
+    const preferredComm=opts=>{const hits=opts.filter(commDefault);return hits.length===1?hits[0]:null;};
+    function communicationPrice(m,discounts,discount,unit){
+        const p=installPrice(m,discounts,discount,unit);
+        if(m?.customData?.ktmEkSource&&p.recordedEkNet>0)return {...p,ekSource:'Eigener Kalkulations-EK'};
+        if(p.ekNet!=null||unit!=='m'||!p.known||!commGauge(m)||!commCandidate(m))return p;
+        return {...p,ekNet:1,ekGross:1.2,ekSource:'Eigener Kalkulations-EK'};
+    }
+    root.ktmInstallMaterials={preferredDrain,pipeDimension:installPipeDimension,preferredPipe:preferredInstallPipe,price:installPrice,readCopperPreferences,rememberInstallPipe,commCandidate,preferredComm,communicationPrice};
     const emptyHeat=()=>({roomLength:'',roomWidth:'',height:'',area:'',windows:'',persons:'',dir:'sued',shade:'normal',building:'normal'});
     const decimal=v=>/^\d+(?:[.,]\d+)?$/.test(String(v??'').trim())?Number(String(v).trim().replace(',','.')):NaN;
     const finitePositive=v=>Number.isFinite(v)&&v>0;
@@ -205,7 +217,8 @@
     function usableFor(m,c,r) {
         if(lower(m.category).split('/')[0].trim()!==c.category)return false;
         if(c.key==='mount')return mounting.eligible(m);
-        if(c.nameCheck && !c.nameCheck.test(m.name||''))return false;
+        if(c.key==='comm'){if(!commCandidate(m))return false;}
+        else if(c.nameCheck && !c.nameCheck.test(m.name||''))return false;
         if(c.key==='duct' && /bogen|deckel|formteile|endst[üu]ck|abschluss|verbinder|abzweig|kappe|winkel/i.test(m.name||''))return false;
         if(c.meter&&!configuredMeter(m)) return false;
         if(!c.meter&&!(c.key==='small'?['set','satz','stk','psch','pauschal']:['set','stk','psch','pauschal']).includes(root.ktmCatalogUnit(m.unit)))return false;
@@ -223,7 +236,7 @@
         const distinct=(values)=>[...new Map(values.slice().reverse().map(v=>[ktmCatalogKey(v),v])).values()].reverse();
         const clashes=ktmCatalogConflicts(materials,discounts);
         const build=(part,key,title,qty,unit,candidates,optional,labor=false,netOverride)=>{
-            const price=part ? installPrice(electrical.applyLaborPrice(part,netOverride),discounts,labor?0:discount,unit) : null;
+            const price=part ? (key==='comm'?communicationPrice:installPrice)(electrical.applyLaborPrice(part,netOverride),discounts,labor?0:discount,unit) : null;
             return {part,key,title,qty,unit,candidates,optional,labor,price,conflict:part && clashes.has(ktmCatalogKey(part))};
         };
         const rows=[build(model,'device','Klimaset',1,model.unit,[],false)];
@@ -234,7 +247,7 @@
             const candidates=c.pipe?priced:matching;
             const preferredBasics=priced.filter(m=>
                 c.key==='duct'&&String(m.articleNumber||'').replace(/\s+/g,'')==='4100200'&&/80\s*[x×]\s*60/.test(m.name||'')||
-                c.key==='comm'&&/^kommunikationskabel\s+4\s*[x×]\s*1[,.]5\s*mm[²2]$/i.test(String(m.name||'').trim())&&root.ktmCatalogUnit(m.unit)==='m');
+                c.key==='comm'&&commDefault(m));
             const automatic=c.optional?null:
                 (c.pipe?preferredInstallPipe(priced,dimensions[c.key],price,choices.copperPrefs):c.key==='drain'?preferredDrain(priced):null)||
                 (preferredBasics.length===1?preferredBasics[0]:null)||(priced.length===1?priced[0]:null);
@@ -493,7 +506,9 @@
             ${standard.rows.map(r=>`<div class="ktm-std-row"><label>${E(r.title)}${(r.key==='device'||['supply','breaker','elecLabor','assembly'].includes(r.key))?`<strong>${E(r.part?.name||'')}</strong>`:
              `<select data-stdpart="${r.key}">${opt('',r.candidates.length?'Artikel wählen …':'Kein passender Katalogartikel',r.part?.id||'')}${r.optional?opt('omit','Nicht übernehmen',S.choices[r.key]):''}
              ${materialOptions(r)}</select>`}</label>
-             ${r.part?`<div class="ktm-std-line"><span>${r.qty.toLocaleString('de-AT')} ${E(r.unit||'')}</span><span>Liste netto je Einheit: <strong>${r.conflict?'Konflikt':cash(r.price.listNet)}</strong></span>${r.key==='mount'&&!r.conflict&&r.price.known?'<span>Position netto: <strong>'+cash(r.price.saleNet*r.qty)+'</strong></span>':''}<span>Kunde brutto: <strong>${r.conflict?'Konflikt':cash(r.price.saleGross)}</strong></span><span>EK: ${r.conflict?'Konflikt':r.price.ekGross==null?'Rabatt/EK nicht bekannt':cash(r.price.ekNet)+' netto · '+cash(r.price.ekGross)+' brutto'+(r.unit?' je '+E(r.unit):'')}</span><button type="button" class="btn btn-sm btn-outline" data-std-detail="${E(String(r.part.id))}">Im Materialstamm</button></div>${ekBenchmark(r)}`:''}</div>`).join('')}
+             ${r.key==='comm'?'<small>'+(standard.technical?.source===lgSheet?'Bei diesem LG-Set nennt der <a href="'+E(lgSheet)+'" target="_blank" rel="noopener noreferrer">Herstellerkatalog</a> 4 × 1,0 mm² inkl. Schutzleiter. ':'')+
+                'Art und Adernzahl nach Gerätemontageanleitung prüfen. Die Katalogauswahl ist nur für die Kalkulation.</small>':''}
+             ${r.part?`<div class="ktm-std-line"><span>${r.qty.toLocaleString('de-AT')} ${E(r.unit||'')}</span><span>Liste netto je Einheit: <strong>${r.conflict?'Konflikt':cash(r.price.listNet)}</strong></span>${r.key==='mount'&&!r.conflict&&r.price.known?'<span>Position netto: <strong>'+cash(r.price.saleNet*r.qty)+'</strong></span>':''}<span>Kunde brutto: <strong>${r.conflict?'Konflikt':cash(r.price.saleGross)}</strong></span><span>${r.price.ekSource==='Eigener Kalkulations-EK'?'Kalkulations-EK':'EK'}: ${r.conflict?'Konflikt':r.price.ekGross==null?'Rabatt/EK nicht bekannt':cash(r.price.ekNet)+' netto · '+cash(r.price.ekGross)+' brutto'+(r.unit?' je '+E(r.unit):'')}</span><button type="button" class="btn btn-sm btn-outline" data-std-detail="${E(String(r.part.id))}">Im Materialstamm</button></div>${ekBenchmark(r)}`:''}</div>`).join('')}
             <div data-std-duct></div>
             ${issues.length?`<ul class="ktm-std-issues">${issues.map(x=>`<li>${E(x)}</li>`).join('')}</ul>`:`<div class="ktm-std-total">Netto nach Rabatt <strong>${cash(calc.netAfter)}</strong> · USt. <strong>${cash(calc.vatAmount)}</strong> · Kunde brutto <strong>${cash(calc.total)}</strong></div>`}
             <label class="ktm-std-confirm"><input id="ktmStdConfirm" type="checkbox" ${S.confirmed?'checked':''}> Maße, Leitungen und ausgewählte Standardartikel für dieses Projekt geprüft.</label>

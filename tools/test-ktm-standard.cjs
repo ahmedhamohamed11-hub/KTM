@@ -44,6 +44,16 @@ assert.match(ktmStandardRows(missing,set,{},5,{},20).issues.join(' '),/Netto-Lis
     assert.equal(ktmCatalogPrice(hose,{...rates,'Lieferant:Climastore':0},0).ekGross,67.12);
     assert.equal(ktmCatalogPrice({...hose,supplier:'Schiessl'},rates,0).ekGross,null);
 }
+{
+    const c=global.ktmInstallMaterials;
+    const cable={name:'H05VV 5G 1,5gr',articleNumber:'530 0320',supplier:'Technocold',
+      unit:'Bund',bundleLength:100,sellingPrice:168.05,purchasePrice:0};
+    assert.ok(c.commCandidate(cable));
+    assert.deepEqual([c.communicationPrice(cable,{},0,'m').ekNet,c.communicationPrice(cable,{},0,'m').ekGross],[1,1.2]);
+    assert.equal(c.communicationPrice({...cable,purchasePrice:115},{},0,'m').ekNet,1.15);
+    assert.ok(Math.abs(c.communicationPrice(cable,{'Lieferant:Technocold':10},0,'m').ekNet-1.51245)<1e-8);
+    assert.equal(c.communicationPrice(cable,{},0,'Bund').ekNet,null);
+}
 const priceGroup = {sellingPrice:100,unit:'Stk',manufacturer:'LG',supplier:'Klimastore'};
 const rates = {'Lieferant:Klimastore':30,LG:20,Meterware:100,'4156':100};
 assert.equal(ktmCatalogPrice(priceGroup,rates).ekNet,70);

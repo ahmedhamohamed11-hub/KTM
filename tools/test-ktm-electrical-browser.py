@@ -43,6 +43,7 @@ with sync_playwright() as pw:
       ['L3','Isoliertes Kupferrohr 3/8″ · andere Serie','Kupfer & Rohrsysteme/Kupferrohre','m','3/8″',5,'Test','ANDERS',{}],
       ['K1','Kommunikationskabel 4x1,5 mm2','Elektroinstallation','m','',2,'Test','K1',{customData:{ktmEkBenchmark:{net:2.33,unit:'m',url:'https://example.test/price',label:'Preisquelle Test'}}}],
       ['K2','Kommunikationsleitung andere Ausführung','Elektroinstallation','m','',5,'Test','K2',{}],
+      ['K5','H05VV 5G 1,5gr','Elektroinstallation/Anschlussleitungen','Bund','',168.05,'Test','530 0320',{bundleLength:100}],
       ['S1','Kondensatschlauch','Kondensat/Kondensatschläuche','m','',3,'Test','S1',{}],
       ['KK1','Kabelkanal','Kabelkanäle','Stange','80×60',24,'Test','KK1',{bundleLength:2}],
       ['KM1','Optimal Kanal 80×60','Kabelkanäle/Rohrleitungskanäle','m','',10.7,'Test','410 0200',{}],
@@ -63,6 +64,12 @@ with sync_playwright() as pw:
   expect(page.locator('[data-std-electrical]')).to_contain_text('B-/C-Charakteristik hier nicht angegeben')
   expect(page.locator('[data-stdpart="comm"]')).to_have_value('K1')
   expect(page.get_by_text('Online-Vergleich (kein bestätigter EK):')).to_contain_text('2,33 € netto/m')
+  expect(page.get_by_text('Bei diesem LG-Set nennt der',exact=False)).to_contain_text('4 × 1,0 mm² inkl. Schutzleiter')
+  comm=page.locator('[data-stdpart="comm"]')
+  comm.select_option('K5')
+  expect(comm).to_have_value('K5')
+  expect(comm.locator('xpath=ancestor::div[contains(@class,"ktm-std-row")]')).to_contain_text('Kalkulations-EK: 1,00 € netto · 1,20 € brutto je m')
+  comm.select_option('K1')
   expect(page.locator('[data-stdpart="duct"]')).to_have_value('KM1')
   page.locator('#ktmStdProject').select_option('')
   page.locator('#ktmStdSave').click()
@@ -97,7 +104,7 @@ with sync_playwright() as pw:
   page.get_by_text('Angebotsentwurf angelegt.',exact=False).wait_for()
   quote=page.evaluate("""async()=>Object.fromEntries((await db.getAll('offers'))[0].positions.map(x=>[x.materialId,[x.quantity,x.unit,x.discount]]))""")
   assert page.evaluate("async()=> (await db.getAll('offers'))[0].positions.find(x=>x.materialId==='P').price")==325.5
-  assert page.evaluate("async()=> (await db.getAll('offers'))[0].positions.find(x=>x.materialId==='K1').purchasePriceNet == null")
+  assert page.evaluate("async()=> (await db.getAll('offers'))[0].positions.find(x=>x.materialId==='K1').purchasePriceNet")==1
   assert quote['Z']==[12.5,'m',20] and quote['LS']==[1,'Stk',20] and quote['E']==[1,'Stk',0] and quote['P']==[1,'Stk',0],quote
   page.evaluate("p=>{document.querySelector('.modal-overlay')?.remove();app.navigate('projects',p)}",PID)
   project.get_by_role('button',name='Klima kalkulieren').click()
