@@ -12,7 +12,7 @@ url = 'http://127.0.0.1:8765/'
 sku = '00000000-0000-4000-8000-000000000426'
 test_item = dict(id=sku, name='Fotoabgleich Testgerät', manufacturer='Muster',
                  articleNumber='P-9000', category='Kabelkanäle', unit='Stk', sellingPrice=10)
-codes = {'a'*64: 'Ahmed', 'b'*64: 'Suhaib'}
+codes = {'a'*64: 'Team-Fotos'}
 remote = {}
 fails = False
 calls = []
@@ -44,7 +44,7 @@ def photo_rpc(route):
     route.fulfill(json={'data': result, 'error': None})
 
 
-def setup(browser, width):
+def setup(browser, width, activation=None):
     context = browser.new_context(viewport={'width': width, 'height': 850}, service_workers='block',
                                   is_mobile=width < 400, has_touch=width < 400)
     page = context.new_page()
@@ -59,14 +59,18 @@ def setup(browser, width):
         file = root / (u.path.lstrip('/') or 'index.html')
         if not file.is_file():
             return route.fulfill(status=404, body='Not found')
+        if u.path == '/js/01-core-db-sync.js':
+            mock = '''
+              sb = {rpc:async (_fn,args)=>await (await fetch('/test-photo-rpc',{method:'POST',
+                headers:{'content-type':'application/json'},body:JSON.stringify(args)})).json()};
+            '''
+            return route.fulfill(body=file.read_text()+mock, content_type='application/javascript')
         return route.fulfill(path=file, content_type=mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
 
     page.route('**/*', serve)
-    page.goto(url)
+    page.goto(url+('?team-fotos=1#team-fotos='+activation if activation else ''))
     page.locator('.ktm-evap-hero').wait_for()
     page.evaluate('''async item=>{
-      sb = {rpc:async (_fn,args)=>await (await fetch('/test-photo-rpc',{method:'POST',
-          headers:{'content-type':'application/json'},body:JSON.stringify(args)})).json()};
       await db.clear('materials');
       await db.addLocalOnly('materials',item);
       app.navigate('materials');
@@ -76,15 +80,17 @@ def setup(browser, width):
 
 
 def connect(page, code, rejected=False):
-    page.get_by_role('button', name='Team-Fotos', exact=True).click()
-    dialog = page.locator('[data-kmp-team-dialog]')
-    dialog.get_by_label('Foto-Code').fill(code)
-    page.get_by_role('button', name='Verbinden', exact=True).click()
+    page.goto(url+'?team-fotos=1#team-fotos='+code)
     if rejected:
-        dialog.get_by_text('Foto-Code ungültig oder gesperrt.').wait_for()
-        page.get_by_role('button', name='Abbrechen', exact=True).click()
+        page.get_by_text('Dieser Team-Foto-Link ist nicht mehr gültig.').wait_for()
+        assert page.evaluate("localStorage.getItem('ktm-photo-team-access-v1')") is None
     else:
-        dialog.wait_for(state='detached')
+        page.wait_for_function("code=>localStorage.getItem('ktm-photo-team-access-v1')===code",arg=code)
+    assert page.evaluate('location.hash+location.search') == ''
+    page.locator('.ktm-evap-hero').wait_for()
+    page.evaluate("app.navigate('materials')")
+    page.locator('#matSearch').fill('Fotoabgleich')
+
 
 
 def upload(page, color):
@@ -113,7 +119,7 @@ def expect_photo(page, src):
 with sync_playwright() as pw:
     executable = environ.get('KTM_CHROMIUM', '/usr/bin/chromium')
     browser = pw.chromium.launch(executable_path=executable, args=['--no-sandbox', '--disable-dev-shm-usage'])
-    pc, phone = setup(browser, 1200), setup(browser, 390)
+    pc = setup(browser, 1200)
     upload(pc, '#127650')
     assert not calls and not remote
     connect(pc, 'c'*64, rejected=True)
@@ -128,7 +134,9 @@ with sync_playwright() as pw:
     dialog.get_by_text('1 Fotos geteilt, 0 bereits im Team.').wait_for()
     pc.get_by_role('button', name='Schließen', exact=True).click()
     first = next(iter(remote.values()))['dataUrl']
-    connect(phone, 'b'*64)
+    phone = setup(browser, 390, activation='a'*64)
+    assert phone.evaluate('location.hash') == ''
+    phone.wait_for_function("code=>localStorage.getItem('ktm-photo-team-access-v1')===code",arg='a'*64)
     expect_photo(phone, first)
     fails = True
     upload(pc, '#b04311')
@@ -147,4 +155,4 @@ with sync_playwright() as pw:
     phone.get_by_role('button', name='Dieses Gerät trennen').click()
     phone.wait_for_function('''id=>!document.querySelector('[data-kmp-thumb="'+id+'"] img')''', arg=sku)
     assert pc.evaluate("async id=>(await db.get('materials',id)).sellingPrice", sku) == 10
-    print('Team photo UI: denied code, local-only before connecting, seed approval, mobile display, queued offline edit, refresh and disconnect passed.')
+    print('Team photo UI: denied invalid link, same link used on two devices, local-only before connecting, seed approval, mobile display, queued offline edit, refresh and disconnect passed.')

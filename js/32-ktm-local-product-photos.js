@@ -216,26 +216,35 @@
     try{await loadTeam();await syncPending();}
     catch(e){if(e.invalidTeamCode&&listing){teamCache.clear();listing=null;repaint();}}
   }
+  let attempt=0;
+  async function connectFromLink(){
+    const code=root.__ktmTakePhotoLink?.();
+    delete root.__ktmTakePhotoLink;
+    if(code==null)return;
+    const turn=++attempt, epoch=teamEpoch;
+    if(!code){showToast('Dieser Team-Foto-Link ist ungültig.','error');return;}
+    try{
+      const info=await rpc(code,'list');
+      if(turn!==attempt||epoch!==teamEpoch)return;
+      if(!info?.team||!info.photos)throw Error('Foto-Cloud nicht verfügbar.');
+      localStorage.setItem(teamKey,code);
+      ++teamEpoch;teamAccess=code;listing=info;teamCache.clear();refreshing=null;
+      document.querySelector('[data-kmp-team-dialog]')?.closest('.modal-overlay')?.remove();
+      refreshText('Team-Fotos verbunden.');
+      showToast('Team-Fotos verbunden.','success');
+      void syncPending();
+    }catch(error){
+      if(turn===attempt&&epoch===teamEpoch)showToast(error.invalidTeamCode
+        ?'Dieser Team-Foto-Link ist nicht mehr gültig.'
+        :'Fotozugang nicht verbunden. Bitte den Link mit Internetverbindung erneut öffnen.','error');
+    }
+  }
   function teamManager(onChange){
     if(document.querySelector('[data-kmp-team-dialog]'))return;
     if(!teamAccess){
-      const modal=showModal('Team-Fotos verbinden',`
-        <div data-kmp-team-dialog><p>Foto-Code von Ahmed oder Suhaib eingeben. Er gilt nur für die Produktfotos, nicht für die restliche App.</p>
-        <label>Foto-Code <input type="password" maxlength="80" autocomplete="off" spellcheck="false" data-team-code></label>
-        <p data-team-message role="status"></p></div>`,async overlay=>{
-          const input=overlay.querySelector('[data-team-code]'), status=overlay.querySelector('[data-team-message]');
-          const code=input.value.replace(/\s+/g,'').toLowerCase();
-          if(!/^[a-f0-9]{64}$/.test(code)){status.textContent='Bitte den vollständigen Foto-Code eingeben.';return;}
-          try{
-            const info=await rpc(code,'list');
-            if(!overlay.isConnected)return;
-            if(!info?.team||!info.photos)throw Error('Foto-Cloud nicht verfügbar.');
-            localStorage.setItem(teamKey,code);++teamEpoch;teamAccess=code;listing=info;teamCache.clear();
-            overlay.remove();refreshText('Team-Fotos verbunden.');onChange?.();
-            void syncPending();
-          }catch(e){status.textContent=e.message;}
-        });
-      modal?.querySelector('.save-btn')?.replaceChildren('Verbinden');
+      const modal=showModal('Team-Fotos',`
+        <div data-kmp-team-dialog><p>Öffne euren privaten Team-Foto-Link einmal in dem Browser, in dem du KTM verwendest. Du musst nichts eingeben.</p></div>`);
+      modal?.querySelector('.cancel-btn')?.replaceChildren('Schließen');
       return;
     }
     const modal=showModal('Team-Fotos',`
@@ -251,7 +260,7 @@
     const status=modal.querySelector('[data-team-message]'), seed=modal.querySelector('[data-team-seed]');
     const disconnect=modal.querySelector('[data-team-disconnect]'), rights=modal.querySelector('[data-team-rights]');
     status.textContent=caption||'Dieses Gerät hat einen Fotozugang.';
-    void loadTeam().then(info=>{if(info&&modal.isConnected&&!seeding)status.textContent='Verbunden als '+info.name+'.';}).catch(e=>{status.textContent=e.message;});
+    void loadTeam().then(info=>{if(info&&modal.isConnected&&!seeding)status.textContent='Mit Team-Fotos verbunden.';}).catch(e=>{status.textContent=e.message;});
     seed.disabled=true;
     rights.addEventListener('change',()=>{seed.disabled=!rights.checked||seeding;});
     disconnect.addEventListener('click',()=>{
@@ -299,6 +308,7 @@
     });
   }
   if(typeof document!=='undefined'&&typeof root.setInterval==='function'&&!(typeof process!=='undefined'&&process.versions?.node)){
+    void connectFromLink();
     root.setInterval(checkTeam,25000);
     root.addEventListener('online',checkTeam);
     document.addEventListener('visibilitychange',checkTeam);

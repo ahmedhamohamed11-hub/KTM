@@ -11,6 +11,24 @@
     <meta name="apple-mobile-web-app-title" content="KTM">
     <meta name="application-name" content="KTM">
     <title>KTM – Kälte Technik Management</title>
+    <script>
+      // Strip the private team link from the current URL before the app loads.
+      // The token is in the fragment, never in the HTTP request.
+      (() => {
+        const url = new URL(location.href);
+        const prefix = '#team-fotos=';
+        if (url.searchParams.get('team-fotos') !== '1' || !url.hash.startsWith(prefix)) return;
+        const value = url.hash.slice(prefix.length);
+        url.searchParams.delete('team-fotos');
+        history.replaceState(history.state, '', url.pathname + url.search);
+        let photoLink = /^[a-f0-9]{64}$/.test(value) ? value : '';
+        window.__ktmTakePhotoLink = () => {
+          const pending = photoLink;
+          photoLink = null;
+          return pending;
+        };
+      })();
+    </script>
     <link rel="manifest" href="/manifest.json">
     <link rel="icon" type="image/png" sizes="192x192" href="/logo-192.png">
     <link rel="icon" type="image/png" sizes="512x512" href="/logo-512.png">
@@ -248,7 +266,7 @@
     <script defer src="js/29-ktm-backup.js?v=quattro-1"></script>
     <script defer src="js/01-core-db-sync.js?v=lieferant-1"></script>
     <script defer src="js/02-ui-helpers.js?v=quattro-1"></script>
-    <script defer src="js/32-ktm-local-product-photos.js?v=team-photo-1"></script>
+    <script defer src="js/32-ktm-local-product-photos.js?v=team-photo-link-1"></script>
     <script defer src="js/03-pages.js?v=lieferant-1"></script>
     <script defer src="js/04-projekt-technik.js?v=3417fc442f"></script>
     <script defer src="js/05-plan-editor.js?v=633eac9b89"></script>
