@@ -13,8 +13,13 @@
     return /^(?=[A-Z0-9./+\-]*\d)[A-Z0-9][A-Z0-9./+\-]{3,119}$/i.test(candidate)?candidate:'';
   }
   const identity=m=>JSON.stringify([clean(m.manufacturer).toLowerCase(),photoArticle(m).toLowerCase()]);
-  const eligible=m=>m&&clean(m.manufacturer)&&photoArticle(m);
-  const key=m=>JSON.stringify([uid(m),identity(m)]);
+  const skuEligible=m=>m&&clean(m.manufacturer)&&photoArticle(m);
+  const fields=['name','category','size','manufacturer','articleNumber','unit'];
+  const hasLocalIdentity=m=>m&&clean(m.id)&&clean(m.name)&&clean(m.category);
+  const snapshot=m=>JSON.stringify(fields.map(f=>clean(m?.[f])));
+  const eligible=m=>skuEligible(m)||hasLocalIdentity(m);
+  const key=m=>JSON.stringify([uid(m),skuEligible(m)?identity(m):'material:'+snapshot(m)]);
+  const imageLabel=label=>['Serienfoto','Beispielfoto'].includes(label)?label:null;
   const MiB=1024*1024;
   const dataPattern=/^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/i;
   let database;
@@ -104,9 +109,9 @@
         if(!el.isConnected||!encodedBytes(photo?.dataUrl,4*MiB))return;
         const img=document.createElement('img');img.src=photo.dataUrl;img.alt=m.name||m.articleNumber;
         el.replaceChildren(img);
-        if(photo.label==='Serienfoto'){
-          const tag=document.createElement('span');tag.className='ktm-photo-series-tag';tag.textContent='Serienfoto';
-          el.append(tag);img.alt+=' · Serienfoto';
+        if(imageLabel(photo.label)){
+          const tag=document.createElement('span');tag.className='ktm-photo-series-tag';tag.textContent=photo.label;
+          el.append(tag);img.alt+=' · '+photo.label;
         }
       }catch(error){console.warn('Lokale Produktfoto-Anzeige nicht verfügbar.',error);}
     };
@@ -210,8 +215,12 @@
     });
   }
   function exactMatches(items,materials){
-    const groups=new Map();
-    for(const m of materials)if(eligible(m)){
+    const groups=new Map(), byId=new Map();
+    for(const m of materials)if(hasLocalIdentity(m)){
+      const id=uid(m);
+      byId.set(id,byId.has(id)?null:m);
+    }
+    for(const m of materials)if(skuEligible(m)){
       const id=identity(m);
       if(!groups.has(id))groups.set(id,[]);
       groups.get(id).push(m);
@@ -219,8 +228,16 @@
     const groupedCandidates=new Map();
     let skipped=0;
     for(const entry of items){
-      if(!eligible(entry)||!encodedBytes(entry.dataUrl,4*MiB)){skipped++;continue;}
-      const matches=(groups.get(identity(entry))||[]).filter(m=>entry.materialId==null||uid(m)===String(entry.materialId));
+      if(!entry||!encodedBytes(entry.dataUrl,4*MiB)){skipped++;continue;}
+      let matches=[];
+      if(entry.materialSnapshot!==undefined){
+        const m=byId.get(clean(entry.materialId));
+        const raw=entry.materialSnapshot;
+        if(m&&raw&&fields.every(f=>typeof raw[f]==='string')&&snapshot(m)===snapshot(raw)&&entry.label==='Beispielfoto')
+          matches=[m];
+      }else if(skuEligible(entry)){
+        matches=(groups.get(identity(entry))||[]).filter(m=>entry.materialId==null||uid(m)===String(entry.materialId));
+      }
       if(matches.length!==1){skipped++;continue;}
       const material=matches[0], k=key(material);
       if(!groupedCandidates.has(k))groupedCandidates.set(k,[]);
@@ -238,7 +255,7 @@
     let pending=[],previewRows=[],skippedCount=0,generation=0;
     const modal=showModal('Produktfoto-Paket lokal laden',`
       <div data-kmp-pack>
-        <p>Das Foto-Paket aus deinen Downloads wählen (JSON oder als TXT heruntergeladen). Die Zuordnung prüft Hersteller und vollständige Artikelnummer.
+        <p>Das Foto-Paket aus deinen Downloads wählen (JSON oder als TXT heruntergeladen). Die Zuordnung prüft Hersteller und Artikelnummer. Bei Material ohne eindeutige Nummer werden der konkrete Materialeintrag und seine Angaben geprüft.
           Doppelte und nicht eindeutige Treffer werden übersprungen. Nur Bilder ändern sich, keine Artikel oder Preise.</p>
         <label><input type="checkbox" data-kmp-replace disabled> Vorhandene Fotos durch dieses Paket ersetzen</label>
         <small>Frühere Bilder bleiben lokal erhalten. Unter „Foto“ kannst du sie wiederherstellen.</small>
@@ -262,7 +279,7 @@
               if(!replacing&&await get(exchangeKey(baseKey))){failures++;continue;}
               if(replacing&&row.existing)existing++;
               rows.push({key:target,photo:{dataUrl:jpeg(img),savedAt:new Date().toISOString(),
-                ...(row.entry.label==='Serienfoto'?{label:'Serienfoto'}:{})}});
+                ...(imageLabel(row.entry.label)?{label:row.entry.label}:{})}});
             }catch{failures++;}
           }
           const n=await write(rows,{keepExisting:!replacing});
@@ -285,7 +302,7 @@
         const img=document.createElement('img');img.src=row.entry.dataUrl;img.alt='';
         img.loading='lazy';img.style.cssText='width:44px;height:36px;object-fit:contain;vertical-align:middle;margin-right:8px';
         const title=[row.material.manufacturer,photoArticle(row.material),row.material.name].filter(Boolean).join(' · ');
-        li.append(img,document.createTextNode(title+(replace.checked&&row.existing?' (ersetzt vorhandenes Foto)':'')));
+        li.append(img,document.createTextNode(title+(imageLabel(row.entry.label)?' · '+row.entry.label:'')+(replace.checked&&row.existing?' (ersetzt vorhandenes Foto)':'')));
         preview.append(li);
       }
       const skipped=skippedCount+previewRows.length-pending.length;

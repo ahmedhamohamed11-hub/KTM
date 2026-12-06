@@ -131,6 +131,27 @@ with sync_playwright() as pw:
     page.get_by_role('button',name='Foto entfernen',exact=True).click()
     editor.wait_for(state='detached')
     assert card.locator('img').get_attribute('src') == old
+    example_fields={'manufacturer':'','articleNumber':'STD-1234','name':'Kabelkanal 80x60 mm','category':'Kabelkanäle','size':'80x60','unit':'Stk'}
+    page.evaluate("""async m=>{await db.addLocalOnly('materials',{...m,id:'TEST-CABLE-1',sellingPrice:5});app.navigate('materials');}""",example_fields)
+    page.get_by_role('button',name='Foto-Paket laden',exact=True).click()
+    examples=[
+       {'materialId':'TEST-CABLE-1','materialSnapshot':dict(example_fields,size='100x60'),'label':'Beispielfoto','dataUrl':photo},
+       {'materialId':'TEST-WRONG-ID','materialSnapshot':example_fields,'label':'Beispielfoto','dataUrl':photo},
+       {'materialId':'TEST-CABLE-1','materialSnapshot':example_fields,'label':'Beispielfoto','dataUrl':photo},
+    ]
+    pack.locator('input[type=file]').set_input_files({
+     'name':'Materialfotos.json','mimeType':'application/json','buffer':json.dumps({'version':1,'items':examples}).encode()
+    })
+    pack.get_by_text('1 eindeutige Zuordnung(en), 2 übersprungen.',exact=True).wait_for()
+    pack.locator('[data-kmp-pack-confirm]').check()
+    page.locator('.modal-overlay').filter(has=pack).get_by_role('button',name='Speichern').click()
+    pack.wait_for(state='detached')
+    page.locator('#matSearch').fill('Kabelkanal 80x60')
+    material_card=page.locator('.mat-product').filter(has_text='Kabelkanal 80x60 mm')
+    material_card.scroll_into_view_if_needed()
+    material_card.get_by_text('Beispielfoto',exact=True).wait_for()
+    assert material_card.locator('img').get_attribute('src').startswith('data:image/jpeg')
+    assert page.evaluate("""async()=>!(await db.get('materials','TEST-CABLE-1')).image""")
     assert not errors, errors
     print('OK 390 px: Bildzuschnitt, private exakte Foto-Paketzuordnung, lokale Speicherung und Rückfall auf bestehendes Foto.')
     browser.close()
