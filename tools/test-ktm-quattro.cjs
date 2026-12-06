@@ -133,6 +133,18 @@ console.log('OK: geprüfte Preiskorrektur, Preisquelle, kein Überschreiben / ke
   assert.equal(q.evaluate(dkDraft,all).ready,true);
   dkDraft.rooms[0].length='20.1';
   assert.equal(q.evaluate(dkDraft,all).ready,false);
+  const oldFive=ac('lold','LG','MU5R30.U42','8,8','MU5R30.U42');
+  const fit=q.recommendMulti([...exactTable,oldFive],Array(5).fill(1.3),{brand:'LG',outdoor:'MU5R30.U42'});
+  assert.equal(fit[0].outer.articleNumber,'MU5R30.U36A0');
+  assert.deepEqual(fit[0].rooms.map(m=>m.articleNumber),Array(5).fill('AA09SP.NS1'));
+  assert.ok(fit[0].canPlan);
+  assert.equal(q.recommendMulti([...exactTable,oldFive],Array(5).fill(6),{brand:'LG'}).length,0);
+  assert.equal(q.recommendMulti(exactTable,Array(5).fill(1.3),{brand:'LG',roomLengths:[26,5,5,5,5]}).length,0);
+  const fiveLoad=[1.5,1.5,1.5,1.5,1.5];
+  const noLow=exactTable.map(m=>m.articleNumber==='MU5R30.U36A0'?{...m,sellingPrice:0}:m);
+  assert.equal(q.recommendMulti(noLow,fiveLoad,{brand:'LG'})[0].outer.articleNumber,'MU5R36.U36A0');
+  assert.equal(q.recommendMulti(all,[1.5,1.5],{brand:'Daikin'})[0].outer.articleNumber,'2MXM40A9');
+  assert.equal(q.recommendMulti(all,[1.5,1.5,1.5],{brand:'Bosch'})[0].outer.articleNumber,'781.3002');
   console.log('OK: eight LG SKU variants use exact tables and documented branch/total limits.');
 }
 {

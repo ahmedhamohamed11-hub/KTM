@@ -40,6 +40,9 @@ with sync_playwright() as pw:
       ['multi','Multi-Split einzel','Bosch','1,8','Klimaset',200,'MULTI'],
       ['wrongClass','Bosch Nur Innengerät','Bosch','1,9','Innengerät Single-Split',100,'WRONGCLASS'],
       ['multi-od','LG Außen','LG','7,9','Außengerät Multi-Split',500,'MU4R27.U42'],
+      ['multi-5-new','LG Fünfer aktuell','LG','8,79','Außengerät Multi-Split',500,'MU5R30.U36A0'],
+      ['multi-5-old','LG Fünfer Alt','LG','8,8','Außengerät Multi-Split',500,'MU5R30.U42'],
+      ['multi-5-noprice','LG Fünfer ohne Preis','LG','10,55','Außengerät Multi-Split',0,'MU5R36.U36A0'],
       ['multi-i1','LG Innen A','LG','2,5','Innengerät Multi-Split',300,'AA09SP.NS1'],
       ['multi-i2','LG Innen B','LG','3,5','Innengerät Multi-Split',300,'AA12SP.NS1'],
       ['unsupported','LG ohne Kombinationsnachweis','LG','1,5','Innengerät Multi-Split',300,'PM05SK.NSA']
@@ -135,10 +138,10 @@ with sync_playwright() as pw:
   assert 'LG MU4R27.U42' in combo.inner_text()
   assert page.locator('[data-kq=brand]').input_value()==''
   assert rooms.nth(1).get_by_label('Raumlänge (m)').input_value()=='4.1'
-  page.locator('[data-kq=brand]').select_option('LG')
-  page.locator('[data-kq=outdoor]').select_option('MU4R27.U42')
-  for i in range(4):
-    page.locator('[data-kq-model]').nth(i).select_option('AA09SP.NS1')
+  combo.get_by_role('button',name='Gerätevorschlag übernehmen').click()
+  assert page.locator('[data-kq=brand]').input_value()=='LG'
+  assert page.locator('[data-kq=outdoor]').input_value()=='MU4R27.U42'
+  assert [page.locator('[data-kq-model]').nth(i).input_value() for i in range(4)]==['AA09SP.NS1']*4
   assert 'Tabelle belegt' in combo.inner_text()
   rooms.first.get_by_label('Raumlänge (m)').fill('30')
   assert 'über dem Tabellenwert' in page.locator('[data-kq=status]').inner_text()
@@ -155,6 +158,19 @@ with sync_playwright() as pw:
   page.get_by_role('button',name='Berechnung weiterbearbeiten').click()
   assert rooms.first.get_by_label('Raumlänge (m)').input_value()=='5.5'
   assert rooms.first.get_by_label('Raumhöhe (m)').input_value()=='2.8'
+  page.get_by_role('button',name='Neue Multi-Split-Berechnung').click()
+  page.locator('[data-kq=roomCount]').select_option('5')
+  assert rooms.count()==5
+  for i in range(5):rooms.nth(i).get_by_label('Fläche (m²)').fill('10')
+  page.locator('[data-kq=brand]').select_option('LG')
+  page.locator('[data-kq=outdoor]').select_option('MU5R30.U42')
+  assert 'Passenderes Außengerät' in combo.inner_text() and 'MU5R30.U36A0' in combo.inner_text()
+  assert 'MU5R36' not in combo.inner_text()
+  combo.get_by_role('button',name='Gerätevorschlag übernehmen').click()
+  assert page.locator('[data-kq=outdoor]').input_value()=='MU5R30.U36A0'
+  assert [page.locator('[data-kq-model]').nth(i).input_value() for i in range(5)]==['AA09SP.NS1']*5
+  assert 'Tabelle belegt' in combo.inner_text()
+  assert page.evaluate("async()=> (await db.getAll('projectMaterials')).length")==0
   assert not errors,errors
   print('OK 390 px: Fläche und Volumen, Höhe wirkt im Überschlag, isolierte Raumdaten, exakte/kleinere/nächstgrößere Single-Sets, begrenzte LG-Multi-Vorauswahl und Quattro-Entwurf.')
   b.close()

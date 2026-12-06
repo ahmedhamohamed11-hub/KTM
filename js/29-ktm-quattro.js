@@ -166,6 +166,52 @@
     options.sort((a,b)=>a.nominal-b.nominal||a.rated-b.rated||a.codes.join().localeCompare(b.codes.join()));
     return {state:options.length?'present':'none',options:options.slice(0,3)};
   }
+  // Recommendations only use exact combinations already checked in the manufacturer tables.
+  function recommendMulti(materials,loads,{brand='',outdoor='',discounts={},roomLengths=[]}={}){
+    if(loads.length<2||loads.length>5||loads.some(n=>!Number.isFinite(n)||n<=0))return [];
+    const total=loads.reduce((a,b)=>a+b,0);
+    const conflicts=root.ktmCatalogConflicts(materials,discounts);
+    const priced=m=>m&&root.ktmCatalogUnit(m.unit)==='stk'&&!root.ktmMaterialCatalog?.onRequest(m)&&
+      !conflicts.has(root.ktmCatalogKey(m))&&installPrice(m,discounts,'Stk').listNet>0;
+    const fits=[];
+    for(const outer of outdoorOptions(materials,brand,loads.length).filter(priced)){
+      const maker=key(outer.manufacturer), selected=code(outer);
+      const selection=indoorOptions(materials,outer.manufacturer,outer).filter(priced);
+      // The exact set is deliberately small. A catalogue listing alone is not a combination table.
+      const exact=selection.map(m=>{
+        const sku=code(m);
+        const kw=maker==='lg'?models[sku]?.nominal:
+          maker==='bosch'&&boschW26[selected]&&sku==='781.0002'?2.6:
+          maker==='daikin'?({FTXM20A:2,FTXM25A:2.5,FTXM35A:3.5})[sku]:null;
+        return {m,kw};
+      }).filter(x=>Number.isFinite(x.kw)&&x.kw>0);
+      if(!exact.length)continue;
+      let viable=[[]];
+      for(const need of loads)viable=viable.flatMap(tuple=>exact.filter(x=>x.kw+1e-8>=need).map(x=>[...tuple,x]));
+      const seen=new Map();
+      for(const tuple of viable){
+        const rooms=tuple.map(x=>x.m);
+        const devices={brand:outer.manufacturer,outer,inners:rooms};
+        const checked=checkDevices({brand:devices.brand},devices,root.ktmCheckQuattroCombination);
+        if(!checked.ok||!Number.isFinite(checked.rated)||checked.rated+1e-8<total)continue;
+        const limits=verifiedLimits(devices,checked);
+        if(limits&&(roomLengths.some(n=>n>0&&(n<limits.min||n>limits.branch))||
+            roomLengths.reduce((a,b)=>a+(b||0),0)>limits.total+1e-8))continue;
+        const canPlan=Boolean(limits&&(exactPipes(devices)||limits.liquid==='1/4'&&limits.gas==='3/8'));
+        const options={outer,rooms,rated:checked.rated,source:checked.source,canPlan,nominal:tuple.reduce((a,x)=>a+x.kw,0)};
+        const signature=rooms.map(code).sort().join();
+        if(!seen.has(signature))seen.set(signature,options);
+      }
+      fits.push(...seen.values());
+    }
+    return fits.sort((a,b)=>
+      (outdoor?Number(code(b.outer)===outdoor)-Number(code(a.outer)===outdoor):0)||
+      Number(b.canPlan)-Number(a.canPlan)||
+      a.nominal-b.nominal||a.rated-b.rated||
+      outdoorPorts(a.outer)-outdoorPorts(b.outer)||
+      positiveCapacity(a.outer)-positiveCapacity(b.outer)||
+      code(a.outer).localeCompare(code(b.outer)));
+  }
   function evaluate(s,materials,discounts={},checkCombination=root.ktmCheckQuattroCombination){
     const conflict=root.ktmCatalogConflicts(materials,discounts);
     const warnings=[],lines=[],groups=[];
@@ -414,7 +460,7 @@
       '<div class="form-row" data-kq-section="new"><div class="form-group"><label>Vorname</label><input data-kq="first" autocomplete="given-name" maxlength="80"></div><div class="form-group"><label>Nachname</label><input data-kq="last" autocomplete="family-name" maxlength="80"></div></div>'+
       '<div class="form-group"><label>Projektname (optional)</label><input data-kq="title" maxlength="160" placeholder="Klima – Kundenname"></div></section>'+
       '<section class="panel"><h3>1. Zimmer und Kühllast</h3><label>Zimmer / Innengeräte<select data-kq="roomCount">'+[2,3,4,5].map(n=>'<option>'+n+'</option>').join('')+'</select></label><div class="kq-rooms"></div></section>'+
-      '<section class="panel" data-kq-stage="units"><h3>2. Marke und Geräte</h3><p data-kq-load aria-live="polite"></p><div class="kq-materials"><label>Marke<select data-kq="brand"></select></label><label>Außengerät<select data-kq="outdoor"></select></label></div><div class="kq-materials" data-kq-indoors></div><div data-kq-suggestions aria-live="polite"></div></section>'+
+      '<section class="panel" data-kq-stage="units"><h3>2. Marke und Geräte</h3><p data-kq-load aria-live="polite"></p><div data-kq-suggestions aria-live="polite"></div><div class="kq-materials"><label>Marke<select data-kq="brand"></select></label><label>Außengerät<select data-kq="outdoor"></select></label></div><div class="kq-materials" data-kq-indoors></div></section>'+
       '<section class="panel" data-kq-stage="paths"><h3>3. Leitungswege und Außengerät</h3><div class="kq-materials" data-kq-paths></div><h4>Außengerät</h4><div class="form-row"><div class="form-group"><label>Länge der Zuleitung zum Außengerät (m, 0 = Bestand)</label><input type="number" min="0" step="any" data-kq="mains" inputmode="decimal" placeholder="0 = Bestand"></div><div class="form-group"><label>Aufstellung</label><select data-kq="mount"><option value="bracket">Konsole / Aufstellung aus Katalog</option><option value="skip">Keine Konsole erforderlich / separat</option></select></div></div>'+
       '<div data-kq-mains-article></div><div data-kq-electrical></div><details><summary>Geräteunterlage</summary><p data-kq-source></p></details></section>'+
       '<section class="panel" data-kq-stage="materials"><h3>4. Standardmaterial und Preise</h3><details class="kq-template"><summary>Montagevorlagen</summary><p>Vorlagen gelten in diesem Browser. Sie speichern Artikel und Montageart, keine Kunden, Räume, Längen oder Preise.</p><div class="kq-materials"><label>Vorlage auswählen<select data-kq="template"></select></label><div class="ktm-std-actions"><button type="button" class="btn btn-outline" data-kq="templateUse">Vorlage anwenden</button><button type="button" class="btn btn-outline" data-kq="templateDelete">Löschen</button></div><label>Name für neue Vorlage<input data-kq="templateName" maxlength="60" placeholder="z. B. LG Quattro mit Wandkonsole"></label><div><button type="button" class="btn btn-outline" data-kq="templateSave">Als Vorlage speichern</button></div></div></details><div class="kq-materials"></div><div class="ktm-std-total" data-kq-total aria-live="polite"></div><details class="ktm-quick-fold"><summary>Leistungs- und Leitungsdaten</summary><p data-kq-tech></p></details><p data-kq="status" aria-live="polite"></p><div class="kq-blockers" aria-live="polite"></div><div class="kq-prices"></div><details class="ktm-quick-fold"><summary>Kabelkanal: Kaufmenge</summary><div class="kq-duct"></div></details><div class="kq-preview"></div>'+
@@ -593,29 +639,15 @@
       if(select.dataset.options!==signature){select.replaceChildren(new Option(empty,''),...rows.map(([text,id])=>new Option(text,id)));select.dataset.options=signature;}
       if(select.value!==value)select.value=value;
     }
-    function recommendAvailable(outers,loads,total){
-      const picks=[];
-      for(const outer of outers){
-        const maker=key(outer.manufacturer),choices=indoorOptions(materials,outer.manufacturer,outer);
-        const outs=code(outer);
-        if(maker==='bosch'&&boschW26[outs]){
-          const [count,rated]=boschW26[outs];
-          const indoor=choices.find(m=>code(m)==='781.0002');
-          if(indoor&&count===loads.length&&rated>=total&&loads.every(n=>n<=positiveCapacity(indoor)))
-            picks.push({outer,rooms:loads.map(()=>indoor),rated});
-        }
-        if(maker==='lg'&&[ODU,'MU3R19.U23'].includes(outs)){
-          const exact=choices.filter(m=>Object.hasOwn(models,code(m)));
-          let sets=[[]];
-          for(const need of loads)sets=sets.flatMap(rows=>exact.filter(m=>models[code(m)].nominal>=need).map(m=>[...rows,m]));
-          for(const rows of sets){
-            const r=checkDevices({...s,brand:'LG'},{brand:'LG',outer,inners:rows},root.ktmCheckQuattroCombination);
-            if(r.ok&&r.rated>=total)picks.push({outer,rooms:rows,rated:r.rated});
-          }
-        }
+    let recommendationSignature='',recommendationMaterials,recommendations=[];
+    function currentSuggestions(loads){
+      const roomLengths=s.rooms.map(r=>number(r.length));
+      const signature=JSON.stringify([loads,s.brand,s.outdoor,roomLengths]);
+      if(recommendationSignature!==signature||recommendationMaterials!==materials){
+        recommendations=recommendMulti(materials,loads,{brand:s.brand,outdoor:s.outdoor,discounts:dd,roomLengths});
+        recommendationSignature=signature;recommendationMaterials=materials;
       }
-      return picks.sort((a,b)=>a.rated-b.rated||
-        a.rooms.reduce((n,m)=>n+positiveCapacity(m),0)-b.rooms.reduce((n,m)=>n+positiveCapacity(m),0))[0];
+      return recommendations;
     }
     function renderMultiSuggestions(){
       const loads=s.rooms.map(r=>root.ktmHeat.heatEstimate(r.heat));
@@ -629,7 +661,7 @@
       });
       const caption=m=>[m.name,code(m),positiveCapacity(m)?positiveCapacity(m).toLocaleString('de-AT')+' kW':''].filter(Boolean).join(' · ');
       const known=!!s.brand&&!!s.outdoor&&s.rooms.every(r=>!!r.model);
-      host.querySelector('[data-kq-load]').textContent=complete?'Kühllast gesamt (Überschlag): '+total.toLocaleString('de-AT',{maximumFractionDigits:2})+' kW. Leistung je Zimmer, Kombination und Anschlüsse gesondert prüfen.':'Zuerst eine Kühllast für jedes Zimmer erfassen.';
+      host.querySelector('[data-kq-load]').textContent=complete?'Kühllast gesamt (Überschlag): '+total.toLocaleString('de-AT',{maximumFractionDigits:2})+' kW.':'Zuerst eine Kühllast für jedes Zimmer erfassen.';
       const brandSelect=f('brand'),outerSelect=f('outdoor');
       setOpts(brandSelect,brandChoices.map(b=>[b,b]),brandChoices.length?'Marke wählen …':'Keine passenden Außengeräte im Materialstamm',s.brand);
       brandSelect.disabled=!complete||committed;
@@ -654,26 +686,37 @@
         const link=document.createElement('a');link.href=source;link.target='_blank';link.rel='noopener noreferrer';
         link.textContent='Herstellerunterlage · '+s.brand;sourceBox.append(link);
       }
-      const result=complete&&known?evaluate(s,materials,dd):null;
-      if(!complete){multiSuggestions.textContent='Modelle werden nach der Raum-Kühllast vorgeschlagen.';return;}
-      if(!s.brand){
-        const all=byLoad(outdoorOptions(materials,'',max),total).slice(0,4);
-        multiSuggestions.textContent=all.length?'Außengeräte aus dem Katalog zur Vorauswahl: '+all.map(m=>clean(m.manufacturer)+' '+code(m)).join(' · ')+'. Noch keine Kombinationsfreigabe.':'Keine Multi-Außengeräte für diese Zimmerzahl im Materialstamm.';
+      if(!complete){multiSuggestions.textContent='Gib pro Zimmer die Fläche ein. Danach zeigt KTM einen Gerätevorschlag.';return;}
+      if(committed){multiSuggestions.textContent='Diese Geräte sind im Projekt übernommen.';return;}
+      const result=known?evaluate(s,materials,dd):null;
+      const sufficient=result?.compatible?.ok&&result.compatible.rated+1e-8>=total&&
+        result.devices.inners.every((m,i)=>positiveCapacity(m)+1e-8>=loads[i]);
+      if(sufficient){multiSuggestions.textContent='Kombination in der hinterlegten Tabelle belegt. Leistungsangaben und Leitungswege vor Übernahme prüfen.';return;}
+      const fit=currentSuggestions(loads)[0];
+      if(!fit){
+        multiSuggestions.textContent=(result?.compatible?.reason&&!result.compatible.ok?result.compatible.reason+' ':'')+
+          (s.brand?'Kein belegter, bepreister Vorschlag für diese Marke und Kühllast. Andere Marke wählen oder als Entwurf speichern.':
+            'Für diese Kühllast ist kein belegtes, bepreistes Set im Materialstamm. Wähle eine Marke zur manuellen Prüfung.');
         return;
       }
-      if(complete&&s.outdoor&&!indoors.length){multiSuggestions.textContent='Keine als Multi-Split geeigneten Innengeräte dieser Marke im eigenen Katalog eindeutig gekennzeichnet. Speichern ist als Entwurf möglich.';return;}
-      if(result){multiSuggestions.textContent=result.compatible?.ok?'Kombination in der hinterlegten Tabelle belegt. Leistungsangaben und Leitungswege vor Übernahme prüfen.':result.compatible?.reason||'';return;}
-      multiSuggestions.textContent=s.outdoor?'Je Zimmer ein Innengerät auswählen. Leistungen sind Richtwerte, keine Kombinationsfreigabe.':'Die Modelle stehen nach Anschlusszahl und Kühllast zur Wahl.';
-      if(!s.outdoor){
-        const fit=recommendAvailable(outers,loads,total);
-        if(fit){
-          const para=document.createElement('p');
-          para.textContent='Belegter Vorschlag zur Prüfung: '+code(fit.outer)+' · '+fit.rated.toLocaleString('de-AT')+' kW gesamt. Innen: '+fit.rooms.map(code).join(' · ');
-          const btn=document.createElement('button');btn.type='button';btn.className='btn btn-sm btn-outline';btn.textContent='Gerätevorschlag übernehmen';
-          btn.addEventListener('click',()=>{s.outdoor=code(fit.outer);resetElectricChecks();s.rooms.forEach((r,i)=>r.model=code(fit.rooms[i]));s.materials={};change();});
-          multiSuggestions.append(para,btn);
-        }
-      }
+      const alternate=s.outdoor&&code(fit.outer)!==s.outdoor;
+      multiSuggestions.innerHTML='<div class="ktm-auto-multi"><strong>'+E(alternate?'Passenderes Außengerät zur Prüfung':'Gerätevorschlag zur Prüfung')+'</strong>'+
+        '<p>'+E(clean(fit.outer.manufacturer)+' '+code(fit.outer))+' · '+E(fit.rated.toLocaleString('de-AT'))+' kW gesamt laut Tabelle</p>'+
+        '<ul>'+fit.rooms.map((m,i)=>'<li>'+E((s.rooms[i].name||'Zimmer '+(i+1))+': '+code(m))+'</li>').join('')+'</ul>'+
+        '<small>'+E(fit.canPlan?'Kühllast ist ein Richtwert. Leistung je Zimmer und Leitungswege vor Ort prüfen.':
+          'Gerätekombination belegt. Rohrmaße und Anschlüsse manuell prüfen; keine automatische Materialübernahme für dieses Set.')+'</small>'+
+        '<div><button type="button" class="btn btn-primary" data-kq-apply-suggestion>Gerätevorschlag übernehmen</button></div></div>';
+      multiSuggestions.querySelector('[data-kq-apply-suggestion]').onclick=()=>{
+        s.brand=clean(fit.outer.manufacturer);
+        if(s.outdoor!==code(fit.outer))resetElectricChecks();
+        s.outdoor=code(fit.outer);
+        s.rooms.forEach((r,i)=>r.model=code(fit.rooms[i]));
+        // Preserve unrelated choices such as duct and mount. Pipe and mains
+        // suggestions must be reconsidered if the selected outdoor unit changes.
+        delete s.materials.liquid;delete s.materials.gas;delete s.materials.mains;
+        change();
+        f('outdoor').focus({preventScroll:true});
+      };
     }
     f('brand').addEventListener('change',()=>{s.brand=f('brand').value;s.outdoor='';s.materials={};resetElectricChecks();for(const r of s.rooms)r.model='';change();});
     f('outdoor').addEventListener('change',()=>{s.outdoor=f('outdoor').value;s.materials={};resetElectricChecks();for(const r of s.rooms)r.model='';change();});
@@ -770,6 +813,6 @@
     });
     draw();
   }
-  root.ktmQuattro={render,open,eligible,evaluate,outdoorOptions,indoorOptions,outdoorPorts,suggested,manufacturer,priceChange,ductPlan,rodCount,rankMultiChecks,isDuct:m=>eligible(m,partDefs[4])};
+  root.ktmQuattro={render,open,eligible,evaluate,outdoorOptions,indoorOptions,outdoorPorts,suggested,manufacturer,priceChange,ductPlan,rodCount,rankMultiChecks,recommendMulti,isDuct:m=>eligible(m,partDefs[4])};
   if(typeof module!=='undefined')module.exports=root.ktmQuattro;
 })(globalThis);

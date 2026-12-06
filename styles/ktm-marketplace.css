@@ -210,3 +210,5 @@
 @media(max-width:480px){.pc-project-actions{gap:.4rem;padding-inline:.75rem}.pc-project-actions .btn{flex:1 1 auto}}
 
 .pc-room-plan{display:grid;gap:.45rem;margin-top:.55rem}.pc-room-plan label,.pc-room-plan select{display:block;width:100%;min-width:0}.pc .pc-basket-entry{flex:1 1 11rem;min-width:0;overflow-wrap:anywhere}
+
+.ktm-auto-multi{padding:.75rem;margin:.5rem 0 .8rem;border:1px solid var(--border);border-radius:8px}.ktm-auto-multi p,.ktm-auto-multi ul{margin:.35rem 0}.ktm-auto-multi ul{padding-left:1.15rem}.ktm-auto-multi .btn{margin-top:.55rem}
