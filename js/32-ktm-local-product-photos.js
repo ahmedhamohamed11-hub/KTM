@@ -53,6 +53,8 @@
       }
     });
   }
+  const exchangeKey=k=>'photo-pack-replacement:'+k;
+  async function getDisplayed(k){return await get(exchangeKey(k))||await get(k);}
   function encodedBytes(data,limit){
     if(typeof data!=='string'||data.length>Math.ceil(limit/3)*4+64)return null;
     const match=data.match(dataPattern);
@@ -98,7 +100,7 @@
       try{
         const m=byId.get(el.dataset.kmpThumb);
         if(!eligible(m))return;
-        const photo=await get(key(m));
+        const photo=await getDisplayed(key(m));
         if(!el.isConnected||!encodedBytes(photo?.dataUrl,4*MiB))return;
         const img=document.createElement('img');img.src=photo.dataUrl;img.alt=m.name||m.articleNumber;
         el.replaceChildren(img);
@@ -145,7 +147,8 @@
         try{
           const current=(await db.getAll('materials')).find(x=>uid(x)===uid(m));
           if(!eligible(current)||key(current)!==key(m))throw Error('Der Artikel wurde geändert. Bitte suche ihn erneut aus.');
-          await write([{key:key(m),photo:{dataUrl:jpeg(image,edges()),savedAt:new Date().toISOString()}}]);
+          const target=await get(exchangeKey(key(m)))?exchangeKey(key(m)):key(m);
+          await write([{key:target,photo:{dataUrl:jpeg(image,edges()),savedAt:new Date().toISOString()}}]);
           overlay.remove();onChange?.();
           showToast('Produktfoto auf diesem Browser gespeichert.','success');
         }catch(error){state.textContent=error.message||'Produktfoto konnte nicht gespeichert werden.';}
@@ -186,14 +189,23 @@
       }catch(error){if(turn===generation)status.textContent=error.message;}
       finally{URL.revokeObjectURL(url);}
     });
-    try{const before=await get(key(m));if(before){remove.hidden=false;status.textContent='Ein lokales Foto ist bereits vorhanden.';}}
+    let exchanged=false;
+    try{
+      exchanged=Boolean(await get(exchangeKey(key(m))));
+      if(exchanged||await get(key(m))){
+        remove.hidden=false;
+        if(exchanged)remove.textContent='Vorheriges Foto wiederherstellen';
+        status.textContent=exchanged?'Das frühere Foto bleibt lokal erhalten.':'Ein lokales Foto ist bereits vorhanden.';
+      }
+    }
     catch{status.textContent='Lokale Fotos sind in diesem Browser nicht verfügbar.';}
     remove.addEventListener('click',async()=>{
       if(remove.disabled)return;
-      if(!await showConfirm('Nur dieses lokale Foto entfernen? Das bisherige Katalogbild bleibt erhalten.',
-          {title:'Lokales Foto entfernen',okText:'Foto entfernen'}))return;
+      if(!await showConfirm(
+          exchanged?'Dieses neue Bild zurücknehmen und das frühere Bild wieder anzeigen?':'Nur dieses lokale Foto entfernen? Das bisherige Katalogbild bleibt erhalten.',
+          exchanged?{title:'Vorheriges Foto wiederherstellen',okText:'Wiederherstellen'}:{title:'Lokales Foto entfernen',okText:'Foto entfernen'}))return;
       remove.disabled=true;
-      try{await write([{key:key(m)}],{remove:true});modal.remove();onChange?.();}
+      try{await write([{key:exchanged?exchangeKey(key(m)):key(m)}],{remove:true});modal.remove();onChange?.();}
       catch(error){status.textContent=error.message;remove.disabled=false;}
     });
   }
@@ -223,73 +235,90 @@
   }
   function bulk(onChange){
     if(document.querySelector('[data-kmp-pack]'))return;
-    let pending=[],generation=0;
+    let pending=[],previewRows=[],skippedCount=0,generation=0;
     const modal=showModal('Produktfoto-Paket lokal laden',`
       <div data-kmp-pack>
         <p>Das Foto-Paket aus deinen Downloads wählen (JSON oder als TXT heruntergeladen). Die Zuordnung prüft Hersteller und vollständige Artikelnummer.
-          Doppelte und nicht eindeutige Treffer werden übersprungen; vorhandene lokale Fotos bleiben erhalten.</p>
+          Doppelte und nicht eindeutige Treffer werden übersprungen. Nur Bilder ändern sich, keine Artikel oder Preise.</p>
+        <label><input type="checkbox" data-kmp-replace disabled> Vorhandene Fotos durch dieses Paket ersetzen</label>
+        <small>Frühere Bilder bleiben lokal erhalten. Unter „Foto“ kannst du sie wiederherstellen.</small>
         <input aria-label="JSON-Bildpaket auswählen" type="file" accept=".json,.txt,application/json,text/plain" data-kmp-json>
         <p data-kmp-pack-status aria-live="polite"></p><ul data-kmp-preview></ul>
         <label><input type="checkbox" data-kmp-pack-confirm> Ich habe die Zuordnung geprüft und darf diese Bilder verwenden.</label>
       </div>`, async overlay=>{
         if(!pending.length||!confirm.checked)return;
-        file.disabled=true;
+        const replacing=replace.checked;
+        file.disabled=true;replace.disabled=true;confirm.disabled=true;save.disabled=true;
         try{
           const live=await db.getAll('materials');
           const matched=exactMatches(pending.map(x=>x.entry),live).pending;
           const byKey=new Map(matched.map(x=>[key(x.material),x.entry]));
-          const rows=[];let failures=pending.length-matched.length;
+          const rows=[];let failures=pending.length-matched.length, existing=0;
           for(const row of pending){
             if(byKey.get(key(row.material))!==row.entry)continue;
             try{
               const img=await imageFrom(row.entry.dataUrl);
-              rows.push({key:key(row.material),photo:{dataUrl:jpeg(img),savedAt:new Date().toISOString(),
+              const baseKey=key(row.material), target=replacing?exchangeKey(baseKey):baseKey;
+              if(!replacing&&await get(exchangeKey(baseKey))){failures++;continue;}
+              if(replacing&&row.existing)existing++;
+              rows.push({key:target,photo:{dataUrl:jpeg(img),savedAt:new Date().toISOString(),
                 ...(row.entry.label==='Serienfoto'?{label:'Serienfoto'}:{})}});
             }catch{failures++;}
           }
-          const n=await write(rows,{keepExisting:true});
+          const n=await write(rows,{keepExisting:!replacing});
           overlay.remove();onChange?.();
-          showToast(n+' Foto(s) lokal gespeichert, '+(failures+rows.length-n)+' beim Speichern übersprungen.','success');
-        }catch(error){status.textContent=error.message;file.disabled=false;}
+          showToast(n+' Foto(s) lokal gespeichert'+(replacing?', davon '+existing+' vorhandene ersetzt':'')+
+            ', '+(failures+rows.length-n)+' beim Speichern übersprungen.','success');
+        }catch(error){status.textContent=error.message;file.disabled=false;replace.disabled=false;confirm.disabled=false;save.disabled=!confirm.checked||!pending.length;}
       });
     if(!modal)return;
     const status=modal.querySelector('[data-kmp-pack-status]'), preview=modal.querySelector('[data-kmp-preview]');
     const confirm=modal.querySelector('[data-kmp-pack-confirm]'),save=modal.querySelector('.save-btn');
     const file=modal.querySelector('[data-kmp-json]');
+    const replace=modal.querySelector('[data-kmp-replace]');
     save.disabled=true;
+    const render=()=>{
+      pending=previewRows.filter(row=>replace.checked||!row.local);
+      preview.replaceChildren();
+      for(const row of pending){
+        const li=document.createElement('li');
+        const img=document.createElement('img');img.src=row.entry.dataUrl;img.alt='';
+        img.loading='lazy';img.style.cssText='width:44px;height:36px;object-fit:contain;vertical-align:middle;margin-right:8px';
+        const title=[row.material.manufacturer,photoArticle(row.material),row.material.name].filter(Boolean).join(' · ');
+        li.append(img,document.createTextNode(title+(replace.checked&&row.existing?' (ersetzt vorhandenes Foto)':'')));
+        preview.append(li);
+      }
+      const skipped=skippedCount+previewRows.length-pending.length;
+      const count=pending.filter(row=>row.existing).length;
+      status.textContent=pending.length+' eindeutige Zuordnung(en), '+skipped+' übersprungen.'+
+        (replace.checked?' '+count+' vorhandene Fotos werden ersetzt.':'');
+      save.disabled=!confirm.checked||!pending.length;
+    };
     confirm.addEventListener('change',()=>{save.disabled=!confirm.checked||!pending.length;});
+    replace.addEventListener('change',()=>{confirm.checked=false;render();});
     file.addEventListener('change',async()=>{
       const selected=file.files[0],turn=++generation;
-      pending=[];confirm.checked=false;save.disabled=true;preview.replaceChildren();status.textContent='';
+      pending=[];previewRows=[];skippedCount=0;
+      confirm.checked=false;replace.checked=false;replace.disabled=true;save.disabled=true;preview.replaceChildren();status.textContent='';
       if(!selected)return;
       try{
         if(selected.size>25*MiB)throw Error('Bildpaket ist größer als 25 MB.');
         const contents=await selected.text();
         let pack;
         try{pack=JSON.parse(contents);}catch{throw Error('Das ist kein KTM-Foto-Paket. Bitte wähle das heruntergeladene KTM-Foto-Paket aus.');}
-        if(pack?.version!==1||!Array.isArray(pack.items)||pack.items.length>250)
-          throw Error('Ungültiges Bildpaket: Version 1, maximal 250 Bilder.');
+        if(pack?.version!==1||!Array.isArray(pack.items)||pack.items.length>500)
+          throw Error('Ungültiges Bildpaket: Version 1, maximal 500 Bilder.');
         const matched=exactMatches(pack.items,await db.getAll('materials'));
         if(turn!==generation)return;
-        let skipped=matched.skipped;
-        const available=[];
-        for(const row of matched.pending){
-          if(await get(key(row.material)))skipped++;
-          else available.push(row);
-        }
+        const rows=await Promise.all(matched.pending.map(async row=>{
+          const local=Boolean(await getDisplayed(key(row.material)));
+          return {...row,local,existing:local||Boolean(row.material.image)};
+        }));
         if(turn!==generation)return;
-        pending=available;
-        for(const row of pending){
-          const li=document.createElement('li');
-          const img=document.createElement('img');img.src=row.entry.dataUrl;img.alt='';
-          img.loading='lazy';img.style.cssText='width:44px;height:36px;object-fit:contain;vertical-align:middle;margin-right:8px';
-          li.append(img,document.createTextNode([row.material.manufacturer,photoArticle(row.material),row.material.name].filter(Boolean).join(' · ')));
-          preview.append(li);
-        }
-        status.textContent=pending.length+' eindeutige Zuordnung(en), '+skipped+' übersprungen.';
-        save.disabled=!confirm.checked||!pending.length;
+        previewRows=rows;skippedCount=matched.skipped;replace.disabled=!rows.length;
+        render();
       }catch(error){if(turn===generation)status.textContent=error.message||'Bildpaket konnte nicht gelesen werden.';}
     });
   }
-  root.ktmLocalProductPhotos={buttonHtml,thumbAttr,mount,exactMatches,get,photoArticle};
+  root.ktmLocalProductPhotos={buttonHtml,thumbAttr,mount,exactMatches,get,getDisplayed,photoArticle};
 })(globalThis);

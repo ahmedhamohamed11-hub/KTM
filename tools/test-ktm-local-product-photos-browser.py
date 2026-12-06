@@ -102,6 +102,29 @@ with sync_playwright() as pw:
     page.locator('#matSearch').fill('Bildtest')
     page.locator('[data-kmp-thumb="00000000-0000-4000-8000-000000000421"]').scroll_into_view_if_needed()
     page.wait_for_function("""()=>document.querySelector('[data-kmp-thumb="00000000-0000-4000-8000-000000000421"] img')?.src.startsWith('data:image/jpeg')""")
+    page.get_by_role('button',name='Foto-Paket laden',exact=True).click()
+    replacement=[{'manufacturer':'Muster','articleNumber':'N-1.0','dataUrl':old,'label':'Serienfoto'}]
+    pack.locator('input[type=file]').set_input_files({
+        'name':'Originalfotos.json','mimeType':'application/json','buffer':json.dumps({'version':1,'items':replacement}).encode()
+    })
+    pack.get_by_text('0 eindeutige Zuordnung(en), 1 übersprungen.',exact=True).wait_for()
+    pack.locator('[data-kmp-replace]').check()
+    pack.get_by_text('1 eindeutige Zuordnung(en), 0 übersprungen. 1 vorhandene Fotos werden ersetzt.',exact=True).wait_for()
+    pack.locator('[data-kmp-pack-confirm]').check()
+    page.locator('.modal-overlay').filter(has=pack).get_by_role('button',name='Speichern').click()
+    pack.wait_for(state='detached')
+    card.scroll_into_view_if_needed()
+    card.get_by_text('Serienfoto',exact=True).wait_for()
+    assert card.locator('img').get_attribute('src') != first
+    assert page.evaluate("""async first=>{
+       const k=JSON.stringify(['00000000-0000-4000-8000-000000000421',JSON.stringify(['muster','n-1.0'])]);
+       return (await ktmLocalProductPhotos.get(k)).dataUrl===first && (await ktmLocalProductPhotos.getDisplayed(k)).dataUrl!==first;
+    }""",first)
+    card.get_by_role('button', name='Produktfoto für Bildtest Original Nord verwalten').click()
+    editor.get_by_role('button',name='Vorheriges Foto wiederherstellen').click()
+    page.get_by_role('button',name='Wiederherstellen',exact=True).click()
+    editor.wait_for(state='detached')
+    page.wait_for_function("""first=>document.querySelector('[data-kmp-thumb="00000000-0000-4000-8000-000000000421"] img')?.src===first""",arg=first)
     card.get_by_role('button', name='Produktfoto für Bildtest Original Nord verwalten').click()
     editor.get_by_role('button', name='Lokales Foto entfernen').click()
     page.get_by_role('heading',name='Lokales Foto entfernen').wait_for()
