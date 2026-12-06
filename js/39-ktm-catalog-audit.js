@@ -152,7 +152,26 @@
         };
     }
 
-    const api = {duplicateGroups,differingListPrices,priceReference,duplicatePriceReview,net,cents};
+    // A verified, priced copy already covers a known item; an empty second record
+    // is a catalogue-cleanup matter, not another unavailable list price.
+    function coveredDuplicatePrices(rows, katalog) {
+        const review = duplicatePriceReview(katalog);
+        const covered = new Map();
+        for (const group of duplicateGroups(rows)) {
+            if (!norm(group[0].manufacturer) || !group.some(m => articleCode(m.articleNumber))) continue;
+            const result = review(group);
+            if (result.kind !== 'fixed' || !result.matches.length) continue;
+            const priced = group.filter(m => net(m) != null);
+            if (priced.length !== result.matches.length) continue;  // never conceal a price conflict
+            for (const m of group) {
+                if (net(m) != null || /\b(?:preis auf anfrage|preis folgt|tagespreis|preisindex)\b/i.test(m.notes||'')) continue;
+                covered.set(String(m.id), {reference:result.reference,priced:result.matches[0]});
+            }
+        }
+        return covered;
+    }
+
+    const api = {duplicateGroups,differingListPrices,priceReference,duplicatePriceReview,coveredDuplicatePrices,net,cents};
     root.ktmCatalogAudit = api;
     if (typeof module !== 'undefined') module.exports = api;
 })(globalThis);

@@ -100,10 +100,12 @@
                 const dupGroups = audit.duplicateGroups(allMaterials).filter(group => group.every(catalogue.isActive) ||
                     group.some(material=>catalogue.needsReview(material,'list')));
                 const review = audit.duplicatePriceReview(window.KTM_KATALOG);
+                const covered = audit.coveredDuplicatePrices(materials,window.KTM_KATALOG);
                 const priceLabel = (price, unit) => formatCurrency(price) + ' netto' + (unit ? ' / ' + escapeHtml(unit) : '');
                 const groups = dupGroups.map((rows, index) => {
                     const result = review(rows);
                     const conflict = audit.differingListPrices(rows);
+                    const coveredCount = rows.filter(r=>covered.has(String(r.id))).length;
                     const unit = rows[0].unit;
                     const first = result.kind === 'fixed' ? result.matches[0] : rows[0];
                     const mergeable = !conflict && (result.kind !== 'fixed' || result.matches.length === rows.length);
@@ -118,7 +120,8 @@
                     const details = rows.map(row => {
                         const current = audit.net(row);
                         const verdict = result.kind === 'fixed'
-                            ? '<small class="dup-price-verdict">' + (result.matches.includes(row) ? 'Entspricht dem Katalog' : 'Weicht vom Katalog ab') + '</small>'
+                            ? '<small class="dup-price-verdict">' + (result.matches.includes(row) ? 'Entspricht dem Katalog' :
+                                covered.has(String(row.id)) ? 'Kopie ohne eigenen Preis' : current == null ? 'Kein Listenpreis gespeichert' : 'Weicht vom Katalog ab') + '</small>'
                             : '';
                         return `
                             <div class="dup-item">
@@ -128,7 +131,7 @@
                                         <small>(${escapeHtml(row.category || '')}${row.size ? ' · ' + escapeHtml(row.size) : ''})</small></span>
                                 </label>
                                 <div class="dup-price-value">
-                                    <strong>${current == null ? 'Ohne gespeicherten Preis' : priceLabel(current, row.unit)}</strong>
+                                    <strong>${covered.has(String(row.id)) ? 'Preis beim anderen Eintrag vorhanden' : current == null ? 'Ohne gespeicherten Preis' : priceLabel(current, row.unit)}</strong>
                                     ${verdict}
                                 </div>
                             </div>`;
@@ -141,7 +144,8 @@
                             <div class="dup-actions">
                                 ${mergeable
                                     ? `<button type="button" class="btn btn-sm btn-primary" onclick="app.mergeCatalogDuplicates(${index})">Einträge zusammenführen</button>`
-                                    : '<small>Preis vor dem Zusammenführen abgleichen.</small>'}
+                                    : coveredCount ? '<small>Katalogpreis stimmt. Unterschiedliche Einträge bleiben unverändert.</small>'
+                                        : '<small>Preis vor dem Zusammenführen abgleichen.</small>'}
                             </div>
                         </div>`;
                 });
@@ -150,6 +154,7 @@
                         <div class="fo-hint" style="margin-bottom:16px;">
                             ${groups.length ? `<strong>${groups.length} Gruppe${groups.length > 1 ? 'n' : ''} gefunden.</strong>` : '<strong>Keine Dubletten gefunden.</strong>'}
                             Die Katalogpreise und gespeicherten Preise sind netto je angegebener Einheit.
+                            ${covered.size ? ` <span>${covered.size} Kopie(n) haben keinen eigenen Preis, aber einen Eintrag mit bestätigtem Katalogpreis.</span>` : ''}
                         </div>
                         ${groups.join('')}
                     </div>`;
@@ -272,10 +277,15 @@
                 const audit = window.ktmCatalogAudit;
                 const findRef = audit.priceReference(window.KTM_KATALOG);
 
+                const covered = audit.coveredDuplicatePrices(materials,window.KTM_KATALOG);
                 const preisFalsch = [], ekFalsch = [];
+                let aufAnfrage=0, ohneReferenz=0;
                 for (const m of materials) {
                     const ref = findRef(m);
                     const current = audit.net(m);
+                    if (current == null && window.ktmMaterialCatalog.onRequest(m)) { aufAnfrage++; continue; }
+                    if (current == null && covered.has(String(m.id))) continue;
+                    if (current == null && !ref) ohneReferenz++;
                     if (ref && (current == null || audit.cents(ref.expected) !== audit.cents(current))) {
                         preisFalsch.push({ m, soll: ref.expected, ist: current, basis: ref.base, aufschlag: ref.uplift });
                     }
@@ -288,6 +298,17 @@
                 window.__preisCheckTreffer = preisFalsch;
                 window.__ekCheckTreffer = ekFalsch;
 
+                const fehlend = preisFalsch.filter(t => t.ist == null);
+                const abweichend = preisFalsch.filter(t => t.ist != null);
+                const renderFindings = (rows, label) => rows.length ? `
+                    <div class="fo-hint" style="margin:16px 0 8px;"><strong>${label} (${rows.length})</strong></div>
+                    ${rows.map(t => `<div class="dup-group">
+                        <div class="dup-group-name">${escapeHtml(t.m.name)}</div>
+                        <div class="dup-item"><label><span>Gespeichert netto</span></label><strong style="color:var(--danger);">${t.ist == null ? 'Ohne Preis' : formatCurrency(t.ist)}</strong></div>
+                        <div class="dup-item"><label><span>Referenz netto${t.aufschlag ? ' inkl. 3 %' : ''}</span></label><strong style="color:var(--success);">${formatCurrency(t.soll)}</strong></div>
+                        <div class="dup-actions"><button type="button" class="btn btn-sm" onclick="app.openMaterialModal(${idJS(t.m.id)})">Material einzeln prüfen</button></div>
+                    </div>`).join('')}` : '';
+
                 contentArea.innerHTML = `
                     <div class="fo-wrap">
                         <div class="fo-hint"><strong>Vergleich der Netto-Listenpreise.</strong>
@@ -295,15 +316,14 @@
                         </div>
                         ${!preisFalsch.length ? '<div class="fo-hint">Keine Abweichungen gefunden bei den geprüften Katalogpreisen.</div>' : ''}
 
-                        ${preisFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Listenpreise, die vom Herstellerkatalog abweichen:</strong></div>` : ''}
-                        ${preisFalsch.map((t, i) => {
-                            return `<div class="dup-group">
-                                <div class="dup-group-name">${escapeHtml(t.m.name)}</div>
-                                <div class="dup-item"><label><span>Gespeichert netto</span></label><strong style="color:var(--danger);">${t.ist == null ? 'Ohne Preis' : formatCurrency(t.ist)}</strong></div>
-                                <div class="dup-item"><label><span>Referenz netto${t.aufschlag ? ' inkl. 3 %' : ''}</span></label><strong style="color:var(--success);">${formatCurrency(t.soll)}</strong></div>
-                                <div class="dup-actions"><button type="button" class="btn btn-sm" onclick="app.openMaterialModal(${idJS(t.m.id)})">Material einzeln prüfen</button></div>
-                            </div>`;
-                        }).join('')}
+                        ${covered.size || aufAnfrage || ohneReferenz ? `<div class="fo-hint" style="margin-top:8px;">
+                            ${covered.size ? `<div>${covered.size} preislose Kopie(n) mit bestätigtem Preis beim anderen Eintrag.
+                                <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('katalogDuplikate')">Dubletten ansehen</button></div>` : ''}
+                            ${aufAnfrage ? `<div>${aufAnfrage} Artikel „Preis auf Anfrage“, kein Preisfehler.</div>` : ''}
+                            ${ohneReferenz ? `<div>${ohneReferenz} Artikel ohne Preis und ohne eindeutige Referenz.</div>` : ''}
+                        </div>` : ''}
+                        ${renderFindings(fehlend,'Listenpreis fehlt, Katalogreferenz vorhanden')}
+                        ${renderFindings(abweichend,'Gespeicherter Netto-Listenpreis weicht ab')}
 
                         ${ekFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Einkaufspreis entspricht dem Listenpreis</strong></div>
                         ${ekFalsch.map(m => `<div class="dup-group">
