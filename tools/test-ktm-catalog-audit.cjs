@@ -3,10 +3,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const read = f => fs.readFileSync(path.join(__dirname,'..','js',f),'utf8');
-const sandbox = {contentArea:{}, console, idJS: JSON.stringify, escapeHtml: String, formatCurrency:n=>Number(n).toFixed(2)};
+const sandbox = {getSetting:async()=>'',contentArea:{}, console, idJS: JSON.stringify, escapeHtml: String, formatCurrency:n=>Number(n).toFixed(2)};
 sandbox.window=sandbox;
 vm.createContext(sandbox);
-for (const f of ['24-ktm-prices.js','33-ktm-catalog-areas.js','39-ktm-catalog-audit.js','09-katalog-import.js','06-lernen-rechnungen.js'])
+for (const f of ['24-ktm-prices.js','33-ktm-catalog-areas.js','41-ktm-material-catalog.js','39-ktm-catalog-audit.js','09-katalog-import.js','06-lernen-rechnungen.js'])
     vm.runInContext(read(f),sandbox);
 const {duplicateGroups,priceReference,differingListPrices,net,cents} = sandbox.ktmCatalogAudit;
 const material = (id, name, articleNumber, sellingPrice, other = {}) =>

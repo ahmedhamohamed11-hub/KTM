@@ -2084,3 +2084,7 @@
   .frost-offer-cards td:last-child,.frost-offer-cards td[colspan] { grid-column:1 / -1; text-align:left !important; }
   .frost-offer-cards .btn { min-height:38px; }
 }
+
+.mat-purchase { color: var(--text-primary); font-size: 12px; font-weight: 500; margin-top: 3px; }
+.mat-purchase:empty { display: none; }
+.mat-price-review { color: var(--text-muted); font-size: 12px; font-weight: 500; margin-top: 2px; }

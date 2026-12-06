@@ -246,10 +246,11 @@
         if(overlay) overlay.querySelector('.pc-host').append(shell);
         else contentArea.replaceChildren(shell);
         shell.innerHTML='<p>Katalog wird geladen …</p>';
-        const [catalog,discounts,raw,rooms,buyerDiscount,clima]=await Promise.all([
+        const [allMaterials,discounts,raw,rooms,buyerDiscount,clima,materialCatalogue]=await Promise.all([
             db.getAll('materials'),getDealerDiscounts(),ktmPrivatePrices.get('feed').catch(()=>null),
-            projectId==null?[]:db.getByIndex('rooms','projectId',projectId),getMaterialCustomerDiscount(),root.ktmClimastore.get().catch(()=>[])
+            projectId==null?[]:db.getByIndex('rooms','projectId',projectId),getMaterialCustomerDiscount(),root.ktmClimastore.get().catch(()=>[]),root.ktmMaterialCatalog.load()
         ]);
+        const catalog=allMaterials.filter(materialCatalogue.isActive);
         const supplier=raw?{...raw,rows:raw.rows.map(row=>fromSupplier(row,raw.date))}:{rows:[],date:null,excluded:null};
         if(!shell.isConnected)return;
         const isOwn=m=>clean(m.name)&&!isLaborPos(m)&&!/import[ -]?(notiz|hinweis)/i.test([m.name,m.category].join(' '));
@@ -268,7 +269,8 @@
         const areaTabs=[{id:'all',label:'Alle'},...(areaApi?.areas||[]),
             ...(own.some(technocold)||sourcePreset==='technocold'?[{id:'technocold',label:'Technocold'}]:[])];
         const sections=[
-            ['climate','Klimageräte','klima'],['condensate','Kondensat','klima'],['copper','Kupfer','klima'],
+            ['climate','Klimageräte','klima'],['condensate','Kondensat','klima'],['hoses','Kondensatschläuche','klima'],
+            ['heating','Ablaufheizungen','klima'],['copper','Kupfer','klima'],
             ['stand','Big Foot & Standfüße','montage'],['brackets','Außenwandkonsolen','montage'],['fixings','Befestigungsmaterial','montage']
         ];
         const showAreas='<nav class="pc-areas" aria-label="Katalogbereiche">'+areaTabs.map(({id,label})=>
@@ -306,7 +308,7 @@
         function buildRows(){
             rows=[
                 ...[...groups.values()].flatMap(g=>{
-                    const conflict=ktmCatalogConflicts(g,discounts).size>0;
+                    const conflict=ktmCatalogConflicts(g,discounts).size>0||g.some(m=>materialCatalogue.needsReview(m,'list'));
                     return conflict?g.map(m=>toRow(m,'conflict')):[toRow(g[0],valid(g[0])?'priced':'missing')];
                 }),
                 ...supplier.rows.map(m=>toRow(m)),
@@ -380,7 +382,9 @@
             const name=searchKey(row.m?.name||row.name).replace(/[^a-z0-9]+/g,' ');
             switch(section){
                 case 'climate': return row.cat==='Klimageräte';
-                case 'condensate': return /kondens/.test(name)||/kondens/i.test(row.cat);
+                case 'condensate': return !row.cat.startsWith('Ablaufheizungen') && (/kondens/.test(name)||/kondens/i.test(row.cat));
+                case 'hoses': return row.cat==='Kondensat/Kondensatschläuche';
+                case 'heating': return row.cat==='Ablaufheizungen';
                 case 'copper': return /kupfer/.test(name);
                 case 'stand': return /big\s*foot|stand\s*fuss|bodenkonsole/.test(name);
                 case 'brackets': return /wand\s*konsole|aussen\s*(?:wand\s*)?konsole/.test(name);
@@ -409,7 +413,7 @@
             modelBuilder=!modelBuilder;pendingOutdoor=null;draw();
         });
         const purchaseKey=m=>[m._dn?'dn':m._clima?'clima':'own',m.id||m.articleNumber].join(':');
-        const canPick=m=>Boolean(m&&m.priceBasis!==100&&clean(m.unit)&&(!m._clima||m._catalogMatch)&&apply(m)?.sg>0);
+        const canPick=m=>Boolean(m&&materialCatalogue.isSelectable(m)&&m.priceBasis!==100&&clean(m.unit)&&(!m._clima||m._catalogMatch)&&apply(m)?.sg>0);
         const rowParts=r=>r.m?[r.m]:r.pair||[];
         function rowGross(r){
             const parts=rowParts(r);

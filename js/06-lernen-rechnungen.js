@@ -94,9 +94,11 @@
         // A complete set and its components are separate catalogue identities.
         function renderKatalogDuplikate() {
             (async () => {
-                const materials = await db.getAll('materials');
+                const [allMaterials, catalogue] = await Promise.all([db.getAll('materials'),window.ktmMaterialCatalog.load()]);
+                const materials = allMaterials.filter(catalogue.isActive);
                 const audit = window.ktmCatalogAudit;
-                const dupGroups = audit.duplicateGroups(materials);
+                const dupGroups = audit.duplicateGroups(allMaterials).filter(group => group.every(catalogue.isActive) ||
+                    group.some(material=>catalogue.needsReview(material,'list')));
                 const review = audit.duplicatePriceReview(window.KTM_KATALOG);
                 const priceLabel = (price, unit) => formatCurrency(price) + ' netto' + (unit ? ' / ' + escapeHtml(unit) : '');
                 const groups = dupGroups.map((rows, index) => {
@@ -173,7 +175,8 @@
         // Rot markiert: kein Rabatt hinterlegt (EK unbekannt, kalkulierter Gewinn = 0).
         function renderPreiskontrolle() {
             (async () => {
-                const materials = await db.getAll('materials');
+                const [allMaterials, catalogue] = await Promise.all([db.getAll('materials'),window.ktmMaterialCatalog.load()]);
+                const materials = allMaterials.filter(catalogue.isActive);
                 const discounts = await getDealerDiscounts();
                 const taxonomy = window.ktmCatalogAreas;
                 const areas = [{id:'all',label:'Alle Bereiche'},...taxonomy.areas];
@@ -264,7 +267,8 @@
         // verifizierte Quelle) und zeigt Abweichungen mit einem Korrektur-Knopf.
         function renderKatalogpreisCheck() {
             (async () => {
-                const materials = await db.getAll('materials');
+                const [allMaterials, catalogue] = await Promise.all([db.getAll('materials'),window.ktmMaterialCatalog.load()]);
+                const materials = allMaterials.filter(catalogue.isActive);
                 const audit = window.ktmCatalogAudit;
                 const findRef = audit.priceReference(window.KTM_KATALOG);
 

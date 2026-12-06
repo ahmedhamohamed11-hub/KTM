@@ -742,7 +742,7 @@
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
-                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v220</span></div>
+                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v221</span></div>
                         </div>
                     </div>`;
             })().catch(e => {
@@ -1812,7 +1812,9 @@
 
         function renderMaterials() {
             (async () => {
-                const materials = await db.getAll('materials');
+                const [materials, catalogue, dealerDiscounts] = await Promise.all([
+                    db.getAll('materials'), window.ktmMaterialCatalog.load(), getDealerDiscounts()
+                ]);
                 const F = listFilters.materials;
                 if (F.level === undefined) Object.assign(F, { level: 'cats', cat: '', hersteller: '', splitType: '', leistung: '', serie: '', fav: false, stockF: '' });
                 const q = (F.q || '').toLowerCase().trim();
@@ -1820,11 +1822,33 @@
                 const areaTaxonomy = window.ktmCatalogAreas;
                 const areaOptions = [{ id: '', label: 'Alle Bereiche' }, ...(areaTaxonomy?.areas || [])];
                 if (!areaOptions.some(area => area.id === F.area)) F.area = '';
-                const areaMaterials = F.area ? materials.filter(m => areaTaxonomy.classify(m) === F.area) : materials;
-
                 F.priceState ??= 'priced';
+                const activeMaterials = materials.filter(catalogue.isActive);
+                const archiveCount = materials.length - activeMaterials.length;
+                const visibleMaterials = F.priceState === 'archived' ? materials.filter(m => catalogue.archive(m)) : activeMaterials;
+                const areaMaterials = F.area ? visibleMaterials.filter(m => areaTaxonomy.classify(m) === F.area) : visibleMaterials;
                 const hasPrice=m=>Number(m.sellingPrice)>0&&Number.isFinite(Number(m.sellingPrice));
-                const missingPrices=areaMaterials.filter(m=>!hasPrice(m)).length;
+                const missingPrices=activeMaterials.filter(m=>!hasPrice(m)&&(!F.area||areaTaxonomy.classify(m)===F.area)).length;
+                const purchaseMark = (m, amount, unit) => `EK ${formatCurrency(amount)}${unit ? ' / '+escapeHtml(unit) : ''} inkl. USt.`;
+                const cardPrices = m => {
+                    const unit = String(m.unit || '').trim();
+                    const listed = hasPrice(m);
+                    const listIssue = catalogue.needsReview(m,'list');
+                    const ekIssue = catalogue.needsReview(m,'purchase');
+                    const ek = ekInfo(m,dealerDiscounts);
+                    const wording = window.ktmMaterialCatalog.onRequest(m) ? 'Preis auf Anfrage' : 'Preis fehlt';
+                    const sale = listed ? formatCurrency(matBrutto(m))+'<small>'+ (unit?' / '+escapeHtml(unit):'')+' inkl. USt. ✎</small>' : wording+' ✎';
+                    const buy = isLaborPos(m) ? '' : '<div class="mat-purchase">'+
+                        (ek.quelle==='keiner' ? (listed?'EK offen':'') : purchaseMark(m,ek.ekBrutto,unit)+(ekIssue?' · EK prüfen':''))+'</div>';
+                    const length = matBundleLength(m);
+                    const inMetres = listed && ['rolle','bund','stange'].includes(ktmCatalogUnit(unit)) && length>0;
+                    const perMetre = inMetres ? '<div class="mat-perm">'+formatCurrency(matUnitPrice(m,'m'))+' / m inkl. · '+escapeHtml(unit)+' '+length+' m'+
+                        (ek.quelle==='keiner' ? '' : '<br>'+purchaseMark(m,ek.ekBrutto/length,'m'))+'</div>' : '';
+                    const archived = catalogue.archive(m);
+                    return sale+(listIssue?'<div class="mat-price-review">Verkaufspreis prüfen</div>':'')+buy+perMetre+
+                        (archived?'<div class="mat-price-review">'+escapeHtml(archived.reason)+'</div>':'');
+                };
+                const canAdd = m => hasPrice(m)&&catalogue.isSelectable(m);
                 // Unpriced records stay in the database, outside the daily material list.
                 let pool = areaMaterials.filter(m => {
                     if(F.priceState==='priced'&&!hasPrice(m)||F.priceState==='missing'&&hasPrice(m))return false;
@@ -1858,7 +1882,8 @@
                     return true;
                 });
 
-                const level = searching || F.priceState==='missing' ? 'produkte' : F.level;
+                const level = searching || ['missing','archived'].includes(F.priceState) ||
+                    (F.level === 'hersteller' && F.cat !== 'Klimageräte') ? 'produkte' : F.level;
 
                 // --------- Breadcrumb (F.cat kann "Ordner/Unterordner" sein) ---------
                 const catSegs = F.cat ? F.cat.split('/') : [];
@@ -1923,11 +1948,12 @@
                 } else if (level === 'hersteller') {
                     const groups = {};
                     for (const m of inScope) {
-                        const h = m.manufacturer || 'Ohne Hersteller';
+                        if (!ktmIsManufacturerLabel(m.manufacturer)) continue;
+                        const h = m.manufacturer;
                         (groups[h] = groups[h] || []).push(m);
                     }
                     const hs = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length);
-                    if (hs.length <= 1) { F.hersteller = hs[0] || ''; F.level = 'splittype'; renderMaterials(); return; }
+                    if (hs.length <= 1) { F.hersteller = hs[0] || ''; F.level = hs.length ? 'splittype' : 'produkte'; renderMaterials(); return; }
                     body = `<div class="mat-grid">${hs.map(h => {
                         const list = groups[h];
                         const avail = list.filter(m => Number(m.stock) > 0).length;
@@ -2003,9 +2029,6 @@
                     // statt erst durch eine Kartenebene tippen zu muessen.
                     const seriesCard = (m) => {
                         const st = matStockStatus(m);
-                        const _bl = matBundleLength(m);
-                        const perM = (['Rolle', 'Bund', 'Stange'].includes(m.unit || '') && _bl > 0 && Number(m.sellingPrice) > 0)
-                            ? `<div class="mat-perm">${formatCurrency(matUnitPrice(m, 'm'))} / m inkl. · Bund ${_bl} m</div>` : '';
                         const imgs = Array.isArray(m.images) && m.images.length ? m.images : (m.image ? [m.image] : []);
                         return `<div class="mat-card mat-product" draggable="true" ondragstart="app.matProductDragStart(event, ${idJS(m.id)})" onclick="app.openMaterialDetail(${idJS(m.id)})">
                             <button class="mat-fav ${m.favorite ? 'on' : ''}" onclick="event.stopPropagation(); app.toggleFavorite(${idJS(m.id)})" title="Favorit">${m.favorite ? '★' : '☆'}</button><button class="mat-move" onclick="event.stopPropagation(); app.moveMaterialToCategory(${idJS(m.id)})" title="In andere Kategorie verschieben">⇄</button>
@@ -2015,12 +2038,12 @@
                                 <div class="mat-card-sub">${[m.manufacturer, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
                                 ${m.articleNumber ? `<div class="mat-card-art">Art. ${escapeHtml(m.articleNumber)}</div>` : ''}
                                 <div class="mat-card-foot">
-                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${hasPrice(m)?formatCurrency(matBrutto(m))+'<small> inkl. 20 % ✎</small>':'Preis fehlt ✎'}${perM}</div>
+                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${cardPrices(m)}</div>
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
                             ${window.ktmLocalProductPhotos?.buttonHtml(m) || ''}
-                            <button class="btn btn-sm btn-primary mat-add" onclick="event.stopPropagation(); app.addMaterialToProject(${idJS(m.id)})">${icon('plus')} Zum Projekt</button>
+                            ${canAdd(m) ? `<button class="btn btn-sm btn-primary mat-add" onclick="event.stopPropagation(); app.addMaterialToProject(${idJS(m.id)})">${icon('plus')} Zum Projekt</button>` : ''}
                         </div>`;
                     };
 
@@ -2060,12 +2083,12 @@
                                 <div class="mat-card-sub">${[m.manufacturer, m.series, m.size].filter(Boolean).map(escapeHtml).join(' · ') || '&nbsp;'}</div>
                                 ${m.articleNumber ? `<div class="mat-card-art">Art. ${escapeHtml(m.articleNumber)}</div>` : ''}
                                 <div class="mat-card-foot">
-                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${hasPrice(m)?formatCurrency(matBrutto(m))+'<small> inkl. 20 % ✎</small>':'Preis fehlt ✎'}${perM}</div>
+                                    <div class="mat-price" onclick="event.stopPropagation();app.quickPrice('${escapeHtml(String(m.id))}')" title="Preis schnell ändern">${cardPrices(m)}</div>
                                     <span class="mat-stock ${st.cls}">${st.label}</span>
                                 </div>
                             </div>
                             ${!selectMode ? window.ktmLocalProductPhotos?.buttonHtml(m) || '' : ''}
-                            ${!selectMode ? `<button class="btn btn-sm btn-primary mat-add" onclick="event.stopPropagation(); app.addMaterialToProject(${idJS(m.id)})">${icon('plus')} Zum Projekt</button>` : ''}
+                            ${!selectMode && canAdd(m) ? `<button class="btn btn-sm btn-primary mat-add" onclick="event.stopPropagation(); app.addMaterialToProject(${idJS(m.id)})">${icon('plus')} Zum Projekt</button>` : ''}
                         </div>`;
                     };
 
@@ -2101,8 +2124,9 @@
                         </div>
                         <select class="filter-select" id="matPriceF" aria-label="Preisstatus">
                             <option value="priced" ${F.priceState==='priced'?'selected':''}>Mit Preis</option>
-                            <option value="missing" ${F.priceState==='missing'?'selected':''}>Ohne Preis (${missingPrices})</option>
-                            <option value="" ${F.priceState===''?'selected':''}>Alle Einträge</option>
+                            <option value="missing" ${F.priceState==='missing'?'selected':''}>Ohne Preis / Anfrage (${missingPrices})</option>
+                            <option value="" ${F.priceState===''?'selected':''}>Alle aktiven Einträge</option>
+                            ${archiveCount ? `<option value="archived" ${F.priceState==='archived'?'selected':''}>Archiv (${archiveCount})</option>` : ''}
                         </select>
                         <button class="btn btn-sm ${F.fav ? 'btn-primary' : 'btn-outline'}" id="matFav">★ Favoriten</button>
                         <select class="filter-select" id="matStockF">

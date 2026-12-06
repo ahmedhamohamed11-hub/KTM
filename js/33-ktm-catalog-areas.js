@@ -21,7 +21,8 @@
         // Strong product identity beats old, broadly assigned folders. Do not
         // read notes/descriptions, which often name another bundled component.
         if (/\b(?:expansionsventil|expansionsorgan|einspritzventil|expansion valve)\w*/.test(name)) return 'kaelte';
-        if (condensate.test(name) || /\bkabel(?:kanal|kanaele)\w*/.test(name)) return 'klima';
+        if (condensate.test(name) || /\bkabel(?:kanal|kanaele)\w*|\bablaufheizung\w*/.test(name) ||
+            /\bablaufheizungen\b/.test(category)) return 'klima';
         if (copperLine.test(name) && !copperPart.test(name)) return 'klima';
         if (/\b(?:verteilerbox|y verteiler)\b/.test(name) &&
             /\b(?:inneneinheit\w*|innengeraet\w*|ie|(?:multi|single) split|vrf|vrv)\b/.test(name + ' ' + type)) return 'klima';
