@@ -77,10 +77,13 @@
     function differingListPrices(rows) {
         return new Set(rows.map(m => net(m) == null ? null : cents(net(m)))).size > 1;
     }
+    const samsungClimateControls = new Set(['mim-a00n','mwr-sh11n','mwr-wg01jn','mim-h04en']);
     function upliftApplies(m) {
         const cat = norm(m.category);
         return cat === 'klimageräte' || cat === 'kupfer & rohrsysteme' ||
-            (cat === 'kondensat' && /kondens(?:at)?[ -]?(?:schlauch|pumpe)/i.test(m.name||''));
+            (cat === 'kondensat' && /kondens(?:at)?[ -]?(?:schlauch|pumpe)/i.test(m.name||'')) ||
+            (cat === 'steuerung & regelung' && norm(m.manufacturer) === 'samsung' &&
+                samsungClimateControls.has(articleCode(m.articleNumber)));
     }
     // Explicit, complete identities verified against Ahmed's price-list photos.
     // These are pre-increase net prices, not prices copied from the live database.
@@ -119,7 +122,37 @@
             return {base, uplift, expected:cents(base*(uplift?1.03:1))/100};
         };
     }
-    const api = {duplicateGroups,differingListPrices,priceReference,net,cents};
+    function duplicatePriceReview(katalog) {
+        const findPrice = priceReference(katalog);
+        const exactIdentity = m => JSON.stringify([
+            norm(m.manufacturer),root.ktmCatalogSupplier(m),norm(m.category),articleCode(m.articleNumber),kit(m)
+        ]);
+        const inquiry = new Map();
+        for (const row of katalog || []) {
+            if (!articleCode(row.articleNumber)) continue;
+            const key = exactIdentity(row);
+            const matches = inquiry.get(key) || [];
+            matches.push(row);
+            inquiry.set(key,matches);
+        }
+        const onRequest = row => net(row) == null &&
+            /\b(?:listenpreis|preis) auf anfrage\b/i.test(String(row.notes || ''));
+        return group => {
+            const references = group.map(findPrice).filter(Boolean);
+            if (references.length && new Set(references.map(ref => cents(ref.expected))).size === 1) {
+                const reference = references[0];
+                const matches = group.filter(m => net(m) != null && cents(net(m)) === cents(reference.expected));
+                return {kind:'fixed',reference,matches};
+            }
+            const exact = group.flatMap(row => inquiry.get(exactIdentity(row)) || []);
+            if (!references.length && exact.length && exact.every(onRequest)) {
+                return {kind:'inquiry',source:exact[0]};
+            }
+            return {kind:'unverified'};
+        };
+    }
+
+    const api = {duplicateGroups,differingListPrices,priceReference,duplicatePriceReview,net,cents};
     root.ktmCatalogAudit = api;
     if (typeof module !== 'undefined') module.exports = api;
 })(globalThis);

@@ -97,32 +97,59 @@
                 const materials = await db.getAll('materials');
                 const audit = window.ktmCatalogAudit;
                 const dupGroups = audit.duplicateGroups(materials);
-
-                contentArea.innerHTML = `
-                    <div class="fo-wrap">
-                        <div class="fo-hint" style="margin-bottom:16px;">
-                            Nur übereinstimmende Artikel. Komplettsets, Einzelgeräte und andere Größen bleiben getrennt.
-                            ${dupGroups.length ? `<strong>${dupGroups.length} Gruppe${dupGroups.length > 1 ? 'n' : ''} gefunden.</strong>` : '<strong>Keine Dubletten gefunden.</strong>'}
-                        </div>
-                        ${dupGroups.map((g, gi) => {
-                            const conflict = audit.differingListPrices(g);
-                            return `
-                            <div class="dup-group">
-                                <div class="dup-group-name">${escapeHtml(g[0].name)} <span style="font-weight:400;color:var(--text-muted);font-size:12px;">(${g.length} Einträge)</span></div>
-                                ${g.map((m, mi) => `
-                                    <div class="dup-item">
-                                        <label>
-                                            <input type="radio" name="dupKeep${gi}" value="${escapeHtml(String(m.id))}" ${mi === 0 && !conflict ? 'checked' : ''} ${conflict ? 'disabled' : ''}>
-                                            <span>${escapeHtml(m.manufacturer || '–')}${m.articleNumber ? ' · ' + escapeHtml(m.articleNumber) : ''} <small>(${escapeHtml(m.category || '')}${m.size ? ' · ' + escapeHtml(m.size) : ''})</small></span>
-                                        </label>
-                                        <strong>${audit.net(m) == null ? 'Ohne Preis' : formatCurrency(audit.net(m)) + ' netto'}</strong>
-                                    </div>`).join('')}
-                                <div class="dup-actions">
-                                    ${conflict ? '<small>Unterschiedliche Netto-Listenpreise. Erst Preise prüfen, dann zusammenführen.</small>' :
-                                        `<button type="button" class="btn btn-sm btn-primary" style="max-width:100%;white-space:normal" onclick="app.mergeCatalogDuplicates(${gi})">Einträge zusammenführen</button>`}
+                const review = audit.duplicatePriceReview(window.KTM_KATALOG);
+                const priceLabel = (price, unit) => formatCurrency(price) + ' netto' + (unit ? ' / ' + escapeHtml(unit) : '');
+                const groups = dupGroups.map((rows, index) => {
+                    const result = review(rows);
+                    const conflict = audit.differingListPrices(rows);
+                    const unit = rows[0].unit;
+                    const first = result.kind === 'fixed' ? result.matches[0] : rows[0];
+                    const mergeable = !conflict && (result.kind !== 'fixed' || result.matches.length === rows.length);
+                    const priceSummary = result.kind === 'fixed'
+                        ? '<strong>Katalogpreis ' + priceLabel(result.reference.expected, unit) + '</strong>' +
+                            (result.reference.uplift ? '<small>' + formatCurrency(result.reference.base) + ' netto vor der 3-%-Anpassung</small>' : '')
+                        : result.kind === 'inquiry'
+                            ? '<strong>Katalogpreis auf Anfrage</strong><small>Art. ' +
+                                escapeHtml(result.source.articleNumber) + (result.source.unit ? ' · Katalogeinheit ' + escapeHtml(result.source.unit) : '') +
+                                (Number(result.source.bundleLength) > 0 ? ' ' + escapeHtml(String(result.source.bundleLength)) + ' m' : '') + '</small>'
+                            : '<strong>Kein belegter Katalogpreis</strong>';
+                    const details = rows.map(row => {
+                        const current = audit.net(row);
+                        const verdict = result.kind === 'fixed'
+                            ? '<small class="dup-price-verdict">' + (result.matches.includes(row) ? 'Entspricht dem Katalog' : 'Weicht vom Katalog ab') + '</small>'
+                            : '';
+                        return `
+                            <div class="dup-item">
+                                <label>
+                                    <input type="radio" name="dupKeep${index}" value="${escapeHtml(String(row.id))}" ${row === first && mergeable ? 'checked' : ''} ${!mergeable ? 'disabled' : ''}>
+                                    <span>${escapeHtml(row.manufacturer || row.name)}${row.articleNumber ? ' · ' + escapeHtml(row.articleNumber) : ''}
+                                        <small>(${escapeHtml(row.category || '')}${row.size ? ' · ' + escapeHtml(row.size) : ''})</small></span>
+                                </label>
+                                <div class="dup-price-value">
+                                    <strong>${current == null ? 'Ohne gespeicherten Preis' : priceLabel(current, row.unit)}</strong>
+                                    ${verdict}
                                 </div>
                             </div>`;
-                        }).join('')}
+                    }).join('');
+                    return `
+                        <div class="dup-group">
+                            <div class="dup-group-name">${escapeHtml(rows[0].name)} <small>(${rows.length} Einträge)</small></div>
+                            <div class="dup-price-summary">${priceSummary}</div>
+                            ${details}
+                            <div class="dup-actions">
+                                ${mergeable
+                                    ? `<button type="button" class="btn btn-sm btn-primary" onclick="app.mergeCatalogDuplicates(${index})">Einträge zusammenführen</button>`
+                                    : '<small>Preis vor dem Zusammenführen abgleichen.</small>'}
+                            </div>
+                        </div>`;
+                });
+                contentArea.innerHTML = `
+                    <div class="fo-wrap dup-price-review">
+                        <div class="fo-hint" style="margin-bottom:16px;">
+                            ${groups.length ? `<strong>${groups.length} Gruppe${groups.length > 1 ? 'n' : ''} gefunden.</strong>` : '<strong>Keine Dubletten gefunden.</strong>'}
+                            Die Katalogpreise und gespeicherten Preise sind netto je angegebener Einheit.
+                        </div>
+                        ${groups.join('')}
                     </div>`;
                 window.__dupGroups = dupGroups;
             })().catch(e => {
