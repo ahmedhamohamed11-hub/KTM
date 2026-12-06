@@ -1,4 +1,4 @@
-/* Private product photos. This database is deliberately outside KTM account sync and export. */
+/* Local product photos, with optional isolated photo-only team sync. */
 (function(root){
   'use strict';
   const uid=m=>String(m.id);
@@ -25,8 +25,11 @@
   let database;
   function openDb(){
     if(!database)database=new Promise((resolve,reject)=>{
-      const req=indexedDB.open('ktm-local-product-photos-v1',1);
-      req.onupgradeneeded=()=>req.result.createObjectStore('photos');
+      const req=indexedDB.open('ktm-local-product-photos-v1',2);
+      req.onupgradeneeded=()=>{
+        if(!req.result.objectStoreNames.contains('photos'))req.result.createObjectStore('photos');
+        if(!req.result.objectStoreNames.contains('teamPending'))req.result.createObjectStore('teamPending');
+      };
       req.onerror=()=>reject(req.error);
       req.onsuccess=()=>{req.result.onversionchange=()=>{req.result.close();database=null;};resolve(req.result);};
     }).catch(error=>{database=null;throw error;});
@@ -40,10 +43,11 @@
       req.onerror=()=>fail(req.error);
     });
   }
-  async function write(rows,{keepExisting=false,remove=false}={}){
+  async function write(rows,{keepExisting=false,remove=false,teamJob=null}={}){
     const d=await openDb();
     return new Promise((ok,fail)=>{
-      const tx=d.transaction('photos','readwrite'), store=tx.objectStore('photos');
+      const tx=d.transaction(teamJob?['photos','teamPending']:['photos'],'readwrite'), store=tx.objectStore('photos');
+      if(teamJob)tx.objectStore('teamPending').put(teamJob,[teamJob.team,teamJob.key]);
       let changed=0;
       tx.oncomplete=()=>ok(changed);
       tx.onabort=()=>fail(tx.error||Error('Lokales Speichern fehlgeschlagen.'));
@@ -91,6 +95,214 @@
     draw(canvas,img,edges,1200);
     return canvas.toDataURL('image/jpeg',.84);
   }
+  const teamKey='ktm-photo-team-access-v1';
+  const teamEvent='ktm-photo-team-refresh';
+  let teamAccess=null, listing=null, teamEpoch=0, refreshing=null, syncing=null, seeding=false, caption='';
+  const teamCache=new Map(), teamRequests=new Map(), cloudKeys=new Map();
+  try{const saved=localStorage.getItem(teamKey);if(/^[0-9a-f]{64}$/.test(saved||''))teamAccess=saved;}catch{}
+  const repaint=()=>root.dispatchEvent(new Event(teamEvent));
+  const refreshText=text=>{caption=text;repaint();};
+  function cloudKey(k){
+    if(!cloudKeys.has(k))cloudKeys.set(k,crypto.subtle.digest('SHA-256',new TextEncoder().encode(k))
+      .then(result=>Array.from(new Uint8Array(result),n=>n.toString(16).padStart(2,'0')).join('')));
+    return cloudKeys.get(k);
+  }
+  async function rpc(code,action,k=null,photo=null,expected=null){
+    if(typeof sb==='undefined'||!sb)throw Error('Foto-Cloud nicht erreichbar.');
+    const {data,error}=await sb.rpc('ktm_product_photo_v1',{p_code:code,p_action:action,p_key:k,
+      p_image:photo?.dataUrl??null,p_label:imageLabel(photo?.label),p_expected:expected});
+    if(error){
+      if(error.code==='42501'){
+        const denied=Error('Foto-Code ungültig oder gesperrt.');denied.invalidTeamCode=true;throw denied;
+      }
+      throw Error(error.code==='23514'?error.message:'Foto-Cloud nicht erreichbar oder Foto zu groß.');
+    }
+    return data;
+  }
+  async function pendingRows(team){
+    const d=await openDb();
+    return new Promise((ok,fail)=>{
+      const req=d.transaction('teamPending').objectStore('teamPending').getAll(IDBKeyRange.bound([team,''],[team,'~']));
+      req.onsuccess=()=>ok(req.result);req.onerror=()=>fail(req.error);
+    });
+  }
+  async function finishJob(job, result){
+    const d=await openDb();
+    return new Promise((ok,fail)=>{
+      const tx=d.transaction('teamPending','readwrite'), store=tx.objectStore('teamPending'), k=[job.team,job.key], req=store.get(k);
+      req.onsuccess=()=>{
+        const latest=req.result;
+        if(!latest)return;
+        if(latest.jobId===job.jobId){
+          if(result.result==='conflict')store.put({...job,conflict:true},k);else store.delete(k);
+        }else if(result.result==='saved'&&latest.expected===job.expected){
+          store.put({...latest,expected:result.version},k);
+        }
+      };
+      tx.oncomplete=()=>ok();tx.onabort=()=>fail(tx.error);
+    });
+  }
+  async function loadTeam(){
+    if(!teamAccess)return null;
+    if(refreshing)return refreshing;
+    const epoch=teamEpoch, code=teamAccess;
+    const task=rpc(code,'list').then(info=>{
+      if(epoch!==teamEpoch)return null;
+      if(!info?.team||!info.photos)throw Error('Foto-Cloud nicht verfügbar.');
+      const changed=!listing||JSON.stringify(listing.photos)!==JSON.stringify(info.photos);
+      listing=info;
+      if(changed)repaint();
+      return info;
+    });
+    refreshing=task;
+    try{return await task;}finally{if(refreshing===task)refreshing=null;}
+  }
+  async function shownPhoto(k){
+    if(!teamAccess)return getDisplayed(k);
+    let current=listing;
+    if(!current){try{current=await loadTeam();}catch{}}
+    if(!current)return getDisplayed(k);
+    if(!teamAccess||listing!==current)return getDisplayed(k);
+    const id=await cloudKey(k), rev=current.photos[id], code=teamAccess, epoch=teamEpoch;
+    // Keep an unsent local edit visible, including while offline.
+    const d=await openDb();
+    const pending=await new Promise((ok,fail)=>{
+      const q=d.transaction('teamPending').objectStore('teamPending').get([current.team,id]);
+      q.onsuccess=()=>ok(q.result);q.onerror=()=>fail(q.error);
+    });
+    if(pending&&!pending.conflict)return pending.photo;
+    if(!rev)return getDisplayed(k);
+    const cached=teamCache.get(id);
+    if(cached?.version===rev)return cached;
+    const requestId=id+rev+epoch;
+    if(!teamRequests.has(requestId)){
+      const job=rpc(code,'get',id).then(photo=>{
+        if(teamEpoch!==epoch)return null;
+        if(photo&&encodedBytes(photo.dataUrl,4*MiB)){teamCache.set(id,photo);return photo;}
+        return null;
+      }).finally(()=>teamRequests.delete(requestId));
+      teamRequests.set(requestId,job);
+    }
+    try{return await teamRequests.get(requestId)||getDisplayed(k);}catch{return cached||getDisplayed(k);}
+  }
+  async function syncPending(){
+    if(syncing)return syncing;
+    if(!teamAccess||!listing)return;
+    const epoch=teamEpoch, code=teamAccess, info=listing;
+    const task=(async()=>{
+      try{
+        const jobs=await pendingRows(info.team);
+        for(const job of jobs){
+          if(epoch!==teamEpoch)return;
+          if(job.conflict)continue;
+          const result=await rpc(code,'put',job.key,job.photo,job.expected);
+          if(epoch!==teamEpoch)return;
+          if(!['saved','conflict'].includes(result?.result))throw Error('Foto-Abgleich unvollständig.');
+          await finishJob(job,result);
+        }
+        if(jobs.length){
+          await loadTeam();
+          const left=await pendingRows(info.team);
+          refreshText(left.some(x=>x.conflict)?'Ein Foto wurde auf einem anderen Gerät geändert. Öffne „Foto“, um deine Version erneut zu speichern.':
+            left.length?'Weitere Fotos warten auf den Abgleich.':'Neue Fotos sind im Team gespeichert.');
+        }
+      }catch{if(epoch===teamEpoch)refreshText('Ein Foto wartet auf den Abgleich. Deine Änderung bleibt auf diesem Gerät.');}
+    })();
+    syncing=task;
+    try{await task;}finally{if(syncing===task)syncing=null;}
+  }
+  async function checkTeam(){
+    if(!teamAccess||document.hidden||seeding)return;
+    try{await loadTeam();await syncPending();}
+    catch(e){if(e.invalidTeamCode&&listing){teamCache.clear();listing=null;repaint();}}
+  }
+  function teamManager(onChange){
+    if(document.querySelector('[data-kmp-team-dialog]'))return;
+    if(!teamAccess){
+      const modal=showModal('Team-Fotos verbinden',`
+        <div data-kmp-team-dialog><p>Foto-Code von Ahmed oder Suhaib eingeben. Er gilt nur für die Produktfotos, nicht für die restliche App.</p>
+        <label>Foto-Code <input type="password" maxlength="80" autocomplete="off" spellcheck="false" data-team-code></label>
+        <p data-team-message role="status"></p></div>`,async overlay=>{
+          const input=overlay.querySelector('[data-team-code]'), status=overlay.querySelector('[data-team-message]');
+          const code=input.value.replace(/\s+/g,'').toLowerCase();
+          if(!/^[a-f0-9]{64}$/.test(code)){status.textContent='Bitte den vollständigen Foto-Code eingeben.';return;}
+          try{
+            const info=await rpc(code,'list');
+            if(!overlay.isConnected)return;
+            if(!info?.team||!info.photos)throw Error('Foto-Cloud nicht verfügbar.');
+            localStorage.setItem(teamKey,code);++teamEpoch;teamAccess=code;listing=info;teamCache.clear();
+            overlay.remove();refreshText('Team-Fotos verbunden.');onChange?.();
+            void syncPending();
+          }catch(e){status.textContent=e.message;}
+        });
+      modal?.querySelector('.save-btn')?.replaceChildren('Verbinden');
+      return;
+    }
+    const modal=showModal('Team-Fotos',`
+      <div data-kmp-team-dialog>
+        <p data-team-message role="status"></p>
+        <p>Neue Fotos werden automatisch mit dem Team abgeglichen. Die Fotos, die schon auf diesem Gerät gespeichert sind, kannst du einmal gesammelt teilen. Vorhandene Team-Fotos werden dabei nicht überschrieben.</p>
+        <label><input type="checkbox" data-team-rights> Ich darf die vorhandenen Fotos mit meinem Team teilen.</label>
+        <button type="button" class="btn btn-primary" data-team-seed>Vorhandene Fotos teilen</button>
+        <button type="button" class="btn btn-outline" data-team-disconnect>Dieses Gerät trennen</button>
+      </div>`);
+    if(!modal)return;
+    modal.querySelector('.cancel-btn')?.replaceChildren('Schließen');
+    const status=modal.querySelector('[data-team-message]'), seed=modal.querySelector('[data-team-seed]');
+    const disconnect=modal.querySelector('[data-team-disconnect]'), rights=modal.querySelector('[data-team-rights]');
+    status.textContent=caption||'Dieses Gerät hat einen Fotozugang.';
+    void loadTeam().then(info=>{if(info&&modal.isConnected&&!seeding)status.textContent='Verbunden als '+info.name+'.';}).catch(e=>{status.textContent=e.message;});
+    seed.disabled=true;
+    rights.addEventListener('change',()=>{seed.disabled=!rights.checked||seeding;});
+    disconnect.addEventListener('click',()=>{
+      if(seeding)return;
+      try{localStorage.removeItem(teamKey);}catch{return;}
+      ++teamEpoch;teamAccess=null;listing=null;refreshing=null;teamCache.clear();
+      modal.remove();refreshText('');onChange?.();
+    });
+    seed.addEventListener('click',async()=>{
+      if(!rights.checked||seeding)return;
+      seeding=true;seed.disabled=true;disconnect.disabled=true;
+      const code=teamAccess, epoch=teamEpoch;
+      try{
+        const info=await loadTeam();
+        if(!info||epoch!==teamEpoch)throw Error('Fotozugang nicht verbunden.');
+        const rows=[], seen=new Set(), materials=await db.getAll('materials');
+        let existing=0,bad=0;
+        for(const m of materials){
+          if(!eligible(m))continue;
+          const k=key(m), photo=await getDisplayed(k);
+          if(!photo)continue;
+          const id=await cloudKey(k);
+          if(seen.has(id))continue;
+          seen.add(id);
+          if(info.photos[id]){existing++;continue;}
+          if(!/^data:image\/jpeg;base64,\/9j\//.test(photo.dataUrl)||photo.dataUrl.length>1600023){bad++;continue;}
+          rows.push({id,photo});
+        }
+        let sent=0, processed=0, failed=0, cursor=0;
+        status.textContent=rows.length+' Fotos werden mit dem Team geteilt …';
+        await Promise.all(Array.from({length:4},async()=>{
+          while(cursor<rows.length&&epoch===teamEpoch){
+            const row=rows[cursor++];
+            try{const result=await rpc(code,'seed',row.id,row.photo);
+              if(result?.result==='saved')sent++;else if(result?.result==='exists')existing++;else failed++;
+            }catch{failed++;}
+            status.textContent=(++processed)+' von '+rows.length+' geprüft …';
+          }
+        }));
+        await loadTeam();
+        status.textContent=sent+' Fotos geteilt, '+existing+' bereits im Team.'+(failed||bad?' '+(failed+bad)+' nicht übertragen.':'');
+        refreshText(status.textContent);onChange?.();
+      }catch(e){status.textContent=e.message;}
+      finally{seeding=false;seed.disabled=!rights.checked;disconnect.disabled=false;}
+    });
+  }
+  if(typeof document!=='undefined'&&typeof root.setInterval==='function'&&!(typeof process!=='undefined'&&process.versions?.node)){
+    root.setInterval(checkTeam,25000);
+    root.addEventListener('online',checkTeam);
+    document.addEventListener('visibilitychange',checkTeam);
+  }
   function buttonHtml(m){
     return eligible(m)?'<button type="button" class="btn btn-sm btn-outline" style="align-self:flex-start;margin:0 10px 8px" data-kmp-edit="'
       +escapeHtml(uid(m))+'" aria-label="Produktfoto für '+escapeHtml(m.name||m.articleNumber)+' verwalten">Foto</button>':'';
@@ -100,13 +312,17 @@
   }
   function mount(host,materials,onChange){
     const byId=new Map(materials.map(m=>[uid(m),m]));
-    const targets=host.querySelectorAll('[data-kmp-thumb]');
+    const targets=host.querySelectorAll('[data-kmp-thumb]'), paintable=new Set(), paints=new WeakMap();
     const paint=async el=>{
       try{
         const m=byId.get(el.dataset.kmpThumb);
         if(!eligible(m))return;
-        const photo=await getDisplayed(key(m));
-        if(!el.isConnected||!encodedBytes(photo?.dataUrl,4*MiB))return;
+        paintable.add(el);
+        const n=(paints.get(el)||0)+1;paints.set(el,n);
+        const photo=await shownPhoto(key(m));
+        if(!el.isConnected||paints.get(el)!==n)return;
+        if(!encodedBytes(photo?.dataUrl,4*MiB)){if(el.__ktmPhotoOriginal)el.replaceChildren(...el.__ktmPhotoOriginal);return;}
+        if(!el.__ktmPhotoOriginal)el.__ktmPhotoOriginal=[...el.childNodes];
         const img=document.createElement('img');img.src=photo.dataUrl;img.alt=m.name||m.articleNumber;
         el.replaceChildren(img);
         if(imageLabel(photo.label)){
@@ -126,16 +342,30 @@
       e.stopPropagation();
       void edit(byId.get(btn.dataset.kmpEdit),onChange);
     }));
-    host.querySelector('[data-kmp-import]')?.addEventListener('click',()=>bulk(onChange));
+    const importButton=host.querySelector('[data-kmp-import]');
+    importButton?.addEventListener('click',()=>bulk(onChange));
+    if(importButton&&!host.querySelector('[data-kmp-team]')){
+      const button=document.createElement('button');button.type='button';button.className=importButton.className;
+      button.dataset.kmpTeam='';button.textContent='Team-Fotos';importButton.after(button);
+      button.addEventListener('click',()=>teamManager(onChange));
+    }
+    host.__ktmPhotoEvents?.abort();
+    const events=new AbortController();host.__ktmPhotoEvents=events;
+    root.addEventListener(teamEvent,()=>{
+      if(!host.isConnected){events.abort();return;}
+      for(const el of paintable)void paint(el);
+    },{signal:events.signal});
+    if(teamAccess)void checkTeam();
   }
   async function edit(m,onChange){
     if(!eligible(m))return;
     if(document.querySelector('[data-kmp-editor]'))return;
-    const modal=showModal('Produktfoto lokal verwalten',`
+    const accessAtOpen=teamAccess, share=Boolean(accessAtOpen);
+    const modal=showModal('Produktfoto verwalten',`
       <div data-kmp-editor style="display:grid;gap:10px">
         <p><strong>${escapeHtml(m.name||m.articleNumber)}</strong><br>${escapeHtml(m.manufacturer+' · '+photoArticle(m))}</p>
         <p>Nur ein eigenes oder freigegebenes Bild verwenden, das genau zu dieser Artikelnummer passt.
-          JPG, PNG oder WebP bis 15 MB, auch ein Foto einer Katalogseite. Kein Upload in die Cloud.</p>
+          JPG, PNG oder WebP bis 15 MB. ${share?'Bei verbundenem Fotozugang wird das neue Foto mit dem Team geteilt.':'Das Foto bleibt auf diesem Gerät.'}</p>
         <label>Bild auswählen <input type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" data-kmp-file></label>
         <canvas aria-label="Vorschau des Bildausschnitts" data-kmp-canvas hidden style="width:auto;max-width:100%;max-height:24vh;object-fit:contain"></canvas>
         <details data-kmp-crop hidden><summary>Bildausschnitt wählen</summary>
@@ -143,7 +373,7 @@
             ${['Links','Oben','Rechts','Unten'].map(label=>`<label>${label} abschneiden <input type="range" min="0" max="90" value="0" aria-label="${label} abschneiden" style="width:100%"></label>`).join('')}
           </div>
         </details>
-        <label><input type="checkbox" data-kmp-confirm> Das Bild zeigt genau diesen Artikel, und ich darf es verwenden.</label>
+        <label><input type="checkbox" data-kmp-confirm> Das Bild zeigt genau diesen Artikel, und ich darf es ${share?'mit meinem Team teilen':'verwenden'}.</label>
         <p data-kmp-status aria-live="polite"></p>
         <button type="button" class="btn btn-outline" data-kmp-remove hidden>Lokales Foto entfernen</button>
       </div>`,async overlay=>{
@@ -153,9 +383,20 @@
           const current=(await db.getAll('materials')).find(x=>uid(x)===uid(m));
           if(!eligible(current)||key(current)!==key(m))throw Error('Der Artikel wurde geändert. Bitte suche ihn erneut aus.');
           const target=await get(exchangeKey(key(m)))?exchangeKey(key(m)):key(m);
-          await write([{key:target,photo:{dataUrl:jpeg(image,edges()),savedAt:new Date().toISOString()}}]);
+          const photo={dataUrl:jpeg(image,edges()),savedAt:new Date().toISOString()};
+          let teamJob=null;
+          if(share){
+            if(teamAccess!==accessAtOpen)throw Error('Bitte das Foto nach erneutem Verbinden noch einmal öffnen.');
+            const info=listing||await loadTeam();
+            if(!info)throw Error('Team-Fotos sind nicht verbunden.');
+            if(photo.dataUrl.length>1600023)throw Error('Bild zu groß für den Fotoabgleich. Bitte einen kleineren Ausschnitt wählen.');
+            const id=await cloudKey(key(m)), old=(await pendingRows(info.team)).find(row=>row.key===id);
+            teamJob={team:info.team,key:id,jobId:crypto.randomUUID(),photo,expected:old&&!old.conflict?old.expected:info.photos[id]??null};
+          }
+          await write([{key:target,photo}],{teamJob});
           overlay.remove();onChange?.();
-          showToast('Produktfoto auf diesem Browser gespeichert.','success');
+          showToast(teamJob?'Foto gespeichert. Der Team-Abgleich läuft.':'Produktfoto auf diesem Gerät gespeichert.','success');
+          if(teamJob)void syncPending();
         }catch(error){state.textContent=error.message||'Produktfoto konnte nicht gespeichert werden.';}
       });
     if(!modal)return;
@@ -201,6 +442,7 @@
         remove.hidden=false;
         if(exchanged)remove.textContent='Vorheriges Foto wiederherstellen';
         status.textContent=exchanged?'Das frühere Foto bleibt lokal erhalten.':'Ein lokales Foto ist bereits vorhanden.';
+        if(share)status.textContent+=' Lokales Entfernen ändert kein Team-Foto.';
       }
     }
     catch{status.textContent='Lokale Fotos sind in diesem Browser nicht verfügbar.';}
