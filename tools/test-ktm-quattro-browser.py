@@ -56,7 +56,7 @@ with sync_playwright() as pw:
       ['out','LG Außengerät','MU4R27.U42','Klimageräte','Stk','',100],
       ['in','LG Innengerät','AA09SP.NS1','Klimageräte','Stk','',0],
       ['f','Kupferrohr isoliert 1/4″','F','Kupfer & Rohrsysteme/Isoliert','m','',2],
-      ['g','Gasrohr','G','Kupfer & Rohrsysteme','m','3/8″',3],
+      ['g','Isoliertes Kupferrohr · Gas','G','Kupfer & Rohrsysteme','m','3/8″',3],
       ['c','Kommunikationskabel','C','Elektroinstallation','m','',4],
       ['d','Kondensatschlauch','D','Kondensat','m','',5],
       ['k','Kabelkanal','K','Kabelkanäle/Montage','Stange','80x60',6,2],

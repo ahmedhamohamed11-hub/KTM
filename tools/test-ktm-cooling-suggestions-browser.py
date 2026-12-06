@@ -45,8 +45,8 @@ with sync_playwright() as pw:
       ['unsupported','LG ohne Kombinationsnachweis','LG','1,5','Innengerät Multi-Split',300,'PM05SK.NSA']
     ]) await db.addLocalOnly('materials',{id,name,manufacturer,size,bauart,sellingPrice:price,articleNumber,unit:'Stk',category:'Klimageräte'});
     for(const [id,name,category,size] of [
-      ['liquid','Flüssigrohr','Kupfer & Rohrsysteme','1/4'],
-      ['gas','Gasrohr','Kupfer & Rohrsysteme','3/8'],
+      ['liquid','Isoliertes Kupferrohr · Flüssigkeit','Kupfer & Rohrsysteme','1/4'],
+      ['gas','Isoliertes Kupferrohr · Gas','Kupfer & Rohrsysteme','3/8'],
       ['c','Kommunikationskabel','Elektroinstallation',''],
       ['d','Kondensatschlauch','Kondensat',''],
       ['k','Kabelkanal','Kabelkanäle','']

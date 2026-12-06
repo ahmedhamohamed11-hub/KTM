@@ -17,7 +17,6 @@
   const clean=s=>String(s??'').trim();
   const key=s=>clean(s).normalize('NFKC').toLowerCase().replace(/ß/g,'ss').replace(/\s+/g,' ');
   const number=s=>/^\d+(?:[.,]\d+)?$/.test(clean(s))?Number(clean(s).replace(',','.')):null;
-  const size=s=>clean(s).normalize('NFKC').replace(/\s+/g,'').replace(/[“”′″"]/g,'');
   const meter=m=>root.ktmCatalogUnit(m.unit)==='m'||(['rolle','bund','stange','pack','paket','karton'].includes(root.ktmCatalogUnit(m.unit))&&Number(m.bundleLength)>0);
   const optionalLength=(v,defaultValue)=>clean(v)===''?defaultValue:number(v);
   function fresh(){return {
@@ -25,17 +24,8 @@
     rooms:suggested.map(name=>({name,model:'AA09SP.NS1',length:'',comm:'',drain:'',duct:'',heat:root.ktmHeat?.emptyHeat()})),
     mains:'',mount:'bracket',materials:{},confirmed:false
   };}
-  const normDim=v=>size(v).replace(/⁄/g,'/').replace(/,/,'.').replace(/(?:mm|zoll)$/,'');
-  const fractions=/\b(?:1\/4|3\/8|1\/2|5\/8|3\/4|7\/8)\b/g;
-  function matchedPipe(m,expected){
-    const value=normDim(m.size);
-    const target=expected==='1/4'?['1/4','6.35']:['3/8','9.52'];
-    if(value)return target.includes(value);
-    // Fall back only to a single explicit known dimension; never infer from a name alone.
-    const normalized=clean(m.name).normalize('NFKC').replace(/⁄/g,'/');
-    const dimensions=[...new Set(normalized.match(fractions)||[])];
-    return dimensions.length===1&&dimensions[0]===expected;
-  }
+  const installPrice=(m,d,u)=>root.ktmInstallMaterials.price(m,d,0,u);
+  const matchedPipe=(m,dimension)=>root.ktmInstallMaterials.pipeDimension(m)===dimension;
   function eligible(m,[id,,cat,want]){
     const path=key(m.category).split('/').map(x=>x.trim());
     const categoryOK=path.includes(key(cat))||(id==='duct'&&path.some(c=>/^kabelkanal|^kabelkanäl|^montagekanal/.test(c)))
@@ -97,13 +87,16 @@
       for(const m of eligibleRows)if(!unique.has(root.ktmCatalogKey(m)))unique.set(root.ktmCatalogKey(m),m);
       const opts=[...unique.values()];
       const chosen=s.materials[id];
-      const proposed=opts.filter(m=>!conflict.has(root.ktmCatalogKey(m))&&root.ktmCatalogPrice(m,discounts,0,unit).known);
-      const selected=chosen!=null?opts.find(m=>String(m.id)===String(chosen)):proposed.length===1?proposed[0]:null;
+      const price=m=>installPrice(m,discounts,unit);
+      const proposed=opts.filter(m=>!conflict.has(root.ktmCatalogKey(m))&&price(m).listNet>0);
+      const dimension=id==='liquid'?'1/4':id==='gas'?'3/8':null;
+      const preferred=dimension?root.ktmInstallMaterials.preferredPipe(proposed,dimension,price):null;
+      const selected=chosen!=null?opts.find(m=>String(m.id)===String(chosen)):preferred||(proposed.length===1?proposed[0]:null);
       pick[id]={opts,selected};
     }
     function line(group,label,m,unit,qty){
       if(qty===0)return;
-      const p=m&&root.ktmCatalogPrice(m,discounts,0,unit);
+      const p=m&&installPrice(m,discounts,unit);
       const problem=qty===null||qty<0||!Number.isFinite(qty)?'Menge fehlt':
         !m?'Katalogartikel fehlt oder ist nicht eindeutig':conflict.has(root.ktmCatalogKey(m))?'Preiswiderspruch':!p?.known||p.saleGross<=0?'gültiger Listenpreis fehlt':null;
       lines.push({group,label,m,unit,qty,price:problem?null:p,problem});

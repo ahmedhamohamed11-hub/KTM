@@ -4,9 +4,9 @@ const {ktmCatalogPrice,ktmCatalogConflicts,ktmCatalogKey}=require('../js/24-ktm-
 const {ktmStandardRows,ktmStandardOfferData}=require('../js/26-ktm-standard');
 const mat=(id,name,category,unit,price,other={})=>({id,name,category,unit,sellingPrice:price,...other});
 const set=mat('bosch','Bosch Climate 3000i 2,6','Klimageräte','Stk',100,{manufacturer:'Bosch',articleNumber:'A00.7029',size:'2,6',bauart:'Klimaset'});
-const mats=[set,mat('liq','Isoliertes Rohr','Kupfer & Rohrsysteme','Bund',120,{size:'1/4″',bundleLength:20,priceIncludesVat:true,manufacturer:'Daikin'}),
- mat('gas','Isoliertes Rohr','Kupfer & Rohrsysteme','m',8,{size:'3/8″'}),
- mat('wrong','Isoliertes Rohr','Kupfer & Rohrsysteme','m',1,{size:'1/2″'}),
+const mats=[set,mat('liq','Isoliertes Kupferrohr','Kupfer & Rohrsysteme','Bund',120,{size:'1/4″',bundleLength:20,priceIncludesVat:true,manufacturer:'Daikin'}),
+ mat('gas','Isoliertes Kupferrohr','Kupfer & Rohrsysteme','m',8,{size:'3/8″'}),
+ mat('wrong','Isoliertes Kupferrohr','Kupfer & Rohrsysteme','m',1,{size:'1/2″'}),
  mat('comm','Kommunikationskabel','Elektroinstallation','m',2),
  mat('drain','Kondensatschlauch','Kondensat','m',3),
  mat('duct','Kabelkanal','Kabelkanäle','Stange',24,{size:'80×60',bundleLength:2}),
@@ -64,3 +64,36 @@ assert.equal(ktmCatalogPrice({...priceGroup,supplier:'',notes:'Schiessl DATANORM
 }
 
 console.log('OK: Standardpreise, Gebinde, Bosch 5 m, Konflikte und Schiessl-Rabatt (Einstellungen vor lokal; 0 % und Löschen).');
+{
+    const pipeCat='Kupfer & Rohrsysteme/Kupferrohre';
+    const base=mats.filter(m=>!['liq','gas','wrong','drain','duct'].includes(m.id));
+    const quarter=mat('109545','Kupferrohr isoliert 1/4″ · 0,8 mm',pipeCat,'Bund',346.08,{articleNumber:'109545',size:'1/4″',bundleLength:50,purchasePrice:173.04});
+    const gas=mat('525 0306','Cupex Gel Kupferrohr 3/8″ · Wand 0,8 mm',pipeCat,'m',7.82,{articleNumber:'525 0306',purchasePrice:3.91});
+    const spare=mat('alternate','Kupferrohr isoliert 3/8″',pipeCat,'m',5,{size:'3/8'});
+    const bare=mat('bare','Kupferrohr 3/8″ blank',pipeCat,'m',9,{size:'3/8'});
+    const duo=mat('duo','Kupferrohr isoliert Duo 1/4″ + 3/8″',pipeCat,'m',10,{size:'3/8'});
+    const elbow=mat('elbow','Kabelkanalbogen','Kabelkanäle/Rohrleitungskanäle','m',7);
+    const duct=mat('duct2','Optimal Kanal 80x60','Kabelkanäle/Rohrleitungskanäle','m',10.7);
+    const drainage=mat('drain2','PVC-Kondensatschlauch Ø 16 mm','Kondensat/Kondensatschläuche','Bund',55.93,{bundleLength:30});
+    const liveShape=[...base,quarter,gas,spare,bare,duo,elbow,duct,drainage];
+    const d=ktmStandardRows(liveShape,set,{},5.5,{},0);
+    assert.deepEqual(d.issues,[]);
+    const rows=ktmStandardOfferData(d.rows,0);
+    const liq=rows.find(p=>p.materialId===quarter.id),g=rows.find(p=>p.materialId===gas.id);
+    assert.equal(liq.quantity,5.5);assert.equal(liq.unit,'m');
+    assert.ok(Math.abs(liq.price-6.9216)<1e-8);
+    assert.ok(Math.abs(liq.purchasePriceNet-3.4608)<1e-8);
+    assert.equal(g.price,7.82);assert.equal(g.purchasePriceNet,3.91);
+    assert.equal(d.rows.find(r=>r.key==='duct').part?.id,duct.id);
+    assert.equal(d.rows.find(r=>r.key==='drain').part?.id,drainage.id);
+    const candidates=d.rows.find(r=>r.key==='gas').candidates.map(m=>m.id);
+    assert.deepEqual(new Set(candidates),new Set(['525 0306','alternate']));
+    const nonVerified={...set,name:'LG anderes Set',articleNumber:'Test',manufacturer:'LG'};
+    const n=ktmStandardRows(liveShape,nonVerified,{},5.5,{},0);
+    assert.equal(n.rows.find(r=>r.key==='gas').part,null);
+    assert.equal(n.rows.find(r=>r.key==='fluid').part,null);
+    const selected=ktmStandardRows(liveShape,set,{gas:'alternate'},5.5,{},0);
+    assert.equal(selected.rows.find(r=>r.key==='gas').part?.id,'alternate');
+    const ducts=ktmStandardRows([...liveShape,{...duct,id:'second-duct',articleNumber:'other'}],set,{},5.5,{},0);
+    assert.equal(ducts.rows.find(r=>r.key==='duct').part,null);
+}

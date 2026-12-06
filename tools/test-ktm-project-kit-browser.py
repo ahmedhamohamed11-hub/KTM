@@ -30,10 +30,11 @@ with sync_playwright() as pw:
     await db.addLocalOnly('rooms',{id:rid,projectId:pid,name:'Testzimmer'});
     const rows=[
       ['SET','Bosch Climate 3000i','Klimageräte','Stk','2,6',100,'Bosch','A00.7029',{bauart:'Klimaset'}],
-      ['L1','Flüssigkeitsrohr','Kupfer & Rohrsysteme','Bund','1/4″',120,'Test','L1',{bundleLength:20,priceIncludesVat:true}],
-      ['L2','Gasrohr','Kupfer & Rohrsysteme','m','3/8″',8,'Test','L2',{}],
+      ['L1','Kupferrohr isoliert 1/4″ · 0,8 mm','Kupfer & Rohrsysteme/Kupferrohre','Bund','1/4″',346.08,'Test','109545',{bundleLength:50,purchasePrice:173.04,priceIncludesVat:false}],
+      ['L2','Cupex Gel Kupferrohr 3/8″ · Wand 0,8 mm','Kupfer & Rohrsysteme/Kupferrohre','m','',7.82,'Test','525 0306',{purchasePrice:3.91}],
+      ['L3','Isoliertes Kupferrohr 3/8″ · andere Serie','Kupfer & Rohrsysteme/Kupferrohre','m','3/8″',5,'Test','ANDERS',{}],
       ['K1','Kommunikationskabel','Elektroinstallation','m','',2,'Test','K1',{}],
-      ['S1','Kondensatschlauch','Kondensat','m','',3,'Test','S1',{}],
+      ['S1','Kondensatschlauch','Kondensat/Kondensatschläuche','m','',3,'Test','S1',{}],
       ['KK1','Kabelkanal','Kabelkanäle','Stange','80×60',24,'Test','KK1',{bundleLength:2}]
     ];
     for(const [id,name,category,unit,size,sellingPrice,manufacturer,articleNumber,extra] of rows)
@@ -45,6 +46,9 @@ with sync_playwright() as pw:
   page.locator('#ktmStdRoom').select_option(RID)
   page.locator('#ktmStdBrand').select_option('Bosch')
   page.locator('#ktmStdKW').select_option('2.6')
+  assert page.locator('[data-stdpart="fluid"]').input_value()=='L1'
+  assert page.locator('[data-stdpart="gas"]').input_value()=='L2'
+  assert page.locator('[data-stdpart="drain"]').input_value()=='S1'
   page.locator('#ktmStdDiscount').fill('20')
   page.locator('#ktmStdDiscount').press('Tab')
   page.locator('#ktmStdConfirm').check()
@@ -54,6 +58,8 @@ with sync_playwright() as pw:
   project.wait_for()
   rows=page.evaluate("async()=> (await db.getAll('projectMaterials')).map(x=>[x.materialId,x.quantity,x.roomId])")
   assert len(rows)==6 and all(x[2]==RID for x in rows) and next(x[1] for x in rows if x[0]=='KK1')==5,rows
+  costs=page.evaluate("async()=>Object.fromEntries((await db.getAll('projectMaterials')).map(x=>[x.materialId,x._ktmCatalogEkNet]))")
+  assert abs(costs['L1']-3.4608)<1e-8 and costs['L2']==3.91,costs
   project.get_by_role('button',name='Klima kalkulieren').click()
   page.locator('#ktmStdConfirm').check()
   page.locator('#ktmStdAddProject').click()
@@ -67,7 +73,7 @@ with sync_playwright() as pw:
   offer.locator('#offerNumberInput').fill('TEST-KIT-1')
   offer.locator('.save-btn').click();offer.wait_for(state='detached')
   result=page.evaluate("async()=>{const [o]=await db.getAll('offers');return [o.positions.length,o.totalPrice]}")
-  assert abs(result[1]-240)<0.05 and result[0]==6,result
+  assert abs(result[1]-248.36)<0.05 and result[0]==6,result
   page.evaluate("p=>{document.querySelector('.modal-overlay')?.remove();app.navigate('projects',p)}",PID)
   project.get_by_role('button',name='Bestellung',exact=True).click()
   order=page.locator('.modal-overlay').filter(has=page.locator('#ordItems'))

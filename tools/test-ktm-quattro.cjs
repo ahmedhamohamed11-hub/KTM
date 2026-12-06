@@ -1,13 +1,14 @@
 const assert=require('node:assert/strict');
 require('../js/24-ktm-prices.js');
+require('../js/26-ktm-standard.js');
 require('../js/27-ktm-project-catalog.js');
 const q=require('../js/29-ktm-quattro.js');
 const prices=[
  ['out','LG Außengerät','MU4R27.U42','Klimageräte','Stk','',100],
  ['in','LG Innengerät','AA09SP.NS1','Klimageräte','Stk','',100],
  ['in12','LG Innengerät 3,5','AA12SP.NS1','Klimageräte','Stk','',110],
- ['f','Flüssigkeitsrohr','F','Kupfer & Rohrsysteme','m','1/4″',2],
- ['g','Gasrohr','G','Kupfer & Rohrsysteme','m','3/8″',3],
+ ['f','Isoliertes Kupferrohr · Flüssigkeit','F','Kupfer & Rohrsysteme','m','1/4″',2],
+ ['g','Isoliertes Kupferrohr · Gas','G','Kupfer & Rohrsysteme','m','3/8″',3],
  ['c','Kommunikationskabel','C','Elektroinstallation','m','',4],
  ['d','Kondensatschlauch','D','Kondensat','m','',5],
  ['k','Kabelkanal','K','Kabelkanäle','Stange','80x60',6,2],

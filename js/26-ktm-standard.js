@@ -2,7 +2,6 @@
 (function (root) {
     'use strict';
     const lower = v => String(v ?? '').trim().toLowerCase();
-    const partSize = v => lower(v).replace(/[″”"]/g,'').replace(/\s+/g,'');
     const kw = m => Number(String(m?.size ?? '').trim().replace(',','.').match(/^\d+(?:\.\d+)?/)?.[0]) || 0;
     const comp = (a,b) => String(a) === String(b);
     const device = m => ['klimaset','single split set','single-split-set'].includes(lower(m.bauart)) && m.manufacturer && kw(m)>0;
@@ -16,10 +15,38 @@
         {key:'gas',name:'Kupferrohr · Gas',category:'kupfer & rohrsysteme',meter:true,pipe:true},
         {key:'comm',name:'Kommunikationsleitung',category:'elektroinstallation',meter:true,nameCheck:/kommunikation|verbindungsleitung|steuerleitung/i},
         {key:'drain',name:'Kondensatleitung',category:'kondensat',meter:true,nameCheck:/schlauch|rohr|leitung/i},
-        {key:'duct',name:'Kabelkanal',category:'kabelkanäle',meter:true,nameCheck:/kabelkanal/i},
+        {key:'duct',name:'Kabelkanal',category:'kabelkanäle',meter:true,nameCheck:/kabelkanal|optimal kanal/i},
         {key:'mount',name:'Befestigung nach Montageart',category:'befestigung & montage',meter:false,optional:true,nameCheck:/wandkonsole|standfuß|big foot|bodenkonsole/i},
         {key:'small',name:'Kleinmaterial',category:'befestigung & montage',meter:false,optional:true,nameCheck:/kleinmaterial/i}
     ];
+    const installText=v=>lower(v).normalize('NFKC').replace(/⁄/g,'/');
+    const installPipeDimensions=['1/4','3/8','1/2','5/8','3/4','7/8'];
+    const targets={'6.35':'1/4','9.52':'3/8','12.7':'1/2','15.88':'5/8','19.05':'3/4','22.22':'7/8'};
+    const preferredCopper={'1/4':'109545','3/8':'5250306','1/2':'109547'};
+    function installPipeDimension(m){
+        const name=installText(m.name);
+        if(!/kupferrohr/.test(name)||!/isoliert|cupex/.test(name)||/unisoliert|nicht isoliert|\bblank\b|duo|twin|doppel/.test(name))return '';
+        const found=[...new Set(name.match(/\b(?:1\/4|3\/8|1\/2|5\/8|3\/4|7\/8)\b/g)||[])];
+        if(found.length>1)return '';
+        const raw=installText(m.size).replace(/[“”′″"]/g,'').replace(/\s+/g,'').replace(',','.').replace(/(?:mm|zoll)$/,'');
+        const dimension=installPipeDimensions.includes(raw)?raw:targets[raw];
+        if(raw&&!dimension)return '';
+        if(dimension&&found[0]&&found[0]!==dimension)return '';
+        return dimension||found[0]||'';
+    }
+    const installPrice=(m,discounts,discount,unit)=>{
+        const p=root.ktmCatalogPrice(m,discounts,discount,unit);
+        if(!(p.recordedEkNet>0))return p;
+        return {...p,ekNet:p.recordedEkNet,ekGross:Math.round((p.recordedEkNet*(1+p.vat)+Number.EPSILON)*100)/100,ekSource:'Hinterlegter Einkaufspreis'};
+    };
+    function preferredInstallPipe(options,dimension,price){
+        const code=preferredCopper[dimension];
+        if(!code)return null;
+        const eligible=options.filter(m=>String(m.articleNumber||'').replace(/\s+/g,'')===code&&installPipeDimension(m)===dimension
+            && price(m).recordedEkNet>0);
+        return eligible.length===1?eligible[0]:null;
+    }
+    root.ktmInstallMaterials={pipeDimension:installPipeDimension,preferredPipe:preferredInstallPipe,price:installPrice};
     const emptyHeat=()=>({roomLength:'',roomWidth:'',height:'',area:'',windows:'',persons:'',dir:'sued',shade:'normal',building:'normal'});
     const decimal=v=>/^\d+(?:[.,]\d+)?$/.test(String(v??'').trim())?Number(String(v).trim().replace(',','.')):NaN;
     const finitePositive=v=>Number.isFinite(v)&&v>0;
@@ -105,12 +132,13 @@
     let S = initial(), generation=0;
     const configuredMeter = m=>root.ktmCatalogUnit(m.unit)==='m'||(['rolle','bund','stange','pack','paket','karton'].includes(root.ktmCatalogUnit(m.unit))&&Number(m.bundleLength)>0);
     function usableFor(m,c,r) {
-        if(lower(m.category)!==c.category || (c.nameCheck && !c.nameCheck.test(m.name||''))) return false;
+        if(lower(m.category).split('/')[0].trim()!==c.category || (c.nameCheck && !c.nameCheck.test(m.name||''))) return false;
+        if(c.key==='duct' && /bogen|deckel|formteile|endst[üu]ck|abschluss|verbinder|abzweig|kappe|winkel/i.test(m.name||''))return false;
         if(c.meter&&!configuredMeter(m)) return false;
         if(!c.meter&&!['set','stk','psch','pauschal'].includes(root.ktmCatalogUnit(m.unit)))return false;
         if(c.pipe) {
-            const d=partSize(m.size);
-            if(!/^\d+\/\d+$/.test(d))return false;
+            const d=installPipeDimension(m);
+            if(!d)return false;
             if(r && d!==r[c.key])return false;
         }
         return true;
@@ -121,13 +149,19 @@
         const distinct=(values)=>[...new Map(values.slice().reverse().map(v=>[ktmCatalogKey(v),v])).values()].reverse();
         const clashes=ktmCatalogConflicts(materials,discounts);
         const build=(part,key,title,qty,unit,candidates,optional)=>{
-            const price=part ? ktmCatalogPrice(part,discounts,discount,unit) : null;
+            const price=part ? installPrice(part,discounts,discount,unit) : null;
             return {part,key,title,qty,unit,candidates,optional,price,conflict:part && clashes.has(ktmCatalogKey(part))};
         };
         const rows=[build(model,'device','Klimaset',1,model.unit,[],false)];
         for(const c of configs){
             const candidates=distinct(materials.filter(m=>usableFor(m,c,technical))).sort((a,b)=>a.name.localeCompare(b.name,'de'));
-            const selected=choices[c.key] === 'omit' ? null : candidates.find(m=>comp(m.id,choices[c.key])||ktmCatalogKey(m)===choices[c.key]) || (choices[c.key]==null && !c.optional && candidates.length===1 ? candidates[0] : null);
+            const price=m=>installPrice(m,discounts,discount,c.meter?'m':m.unit);
+            const priced=candidates.filter(m=>!clashes.has(ktmCatalogKey(m))&&price(m).listNet>0);
+            const automatic=c.optional||c.pipe&&!technical?null:
+                (c.pipe?preferredInstallPipe(priced,technical[c.key],price):null)||
+                (priced.length===1?priced[0]:null);
+            const selected=choices[c.key]==null?automatic:
+                choices[c.key]==='omit'?null:candidates.find(m=>comp(m.id,choices[c.key])||ktmCatalogKey(m)===choices[c.key])||null;
             const pipeSize=technical && c.pipe ? ' · '+ technical[c.key]+'″' : '';
             rows.push(build(selected,c.key,c.name+pipeSize,c.meter?metres:1,c.meter?'m':selected?.unit,candidates,c.optional));
         }
@@ -136,9 +170,16 @@
         if(technical && metres>technical.max)issues.push('Leitungslänge überschreitet die Herstellergrenze für dieses Set.');
         if(rows[1]?.part && comp(rows[1].part.id,rows[2]?.part?.id))issues.push('Flüssigkeits- und Gasleitung getrennt prüfen.');
         for(const row of rows){
-            if(!row.part) {if(!row.optional)issues.push(row.title+': Artikel zuordnen.');}
+            if(!row.part) {
+                if(!row.optional){
+                    const logs=row.candidates;
+                    const detail=logs.length&&logs.every(m=>clashes.has(ktmCatalogKey(m)))?'Preiswiderspruch im Materialstamm.':
+                        logs.length&&logs.every(m=>!(installPrice(m,discounts,discount,row.unit||m.unit).listNet>0))?'Netto-Listenpreis fehlt.':'Artikel zuordnen.';
+                    issues.push(row.title+': '+detail);
+                }
+            }
             else if(row.conflict)issues.push(row.title+': Preiswiderspruch im Materialstamm.');
-            else if(!row.price.known)issues.push(row.title+': Netto-Listenpreis fehlt.');
+            else if(!(row.price.listNet>0))issues.push(row.title+': Netto-Listenpreis fehlt.');
         }
         return {rows,issues,technical};
     }
@@ -169,7 +210,7 @@
                     const model=mats.result.find(m=>comp(m.id,allowed[0].part.id));
                     const check=ktmStandardRows(mats.result,model,choices,allowed.find(row=>row.key==='fluid')?.qty,{},discount);
                     // The click handler also checks vendor/price snapshots; here compare catalogue amounts inside the write transaction.
-                    if(check.issues.length||JSON.stringify(check.rows.filter(r=>r.part).map(r=>[r.part.id,r.qty,r.unit,r.price.listNet]))!==JSON.stringify(allowed.map(r=>[r.part.id,r.qty,r.unit,r.price.listNet])))
+                    if(check.issues.length||JSON.stringify(check.rows.filter(r=>r.part).map(r=>[r.part.id,r.qty,r.unit,r.price.listNet,r.price.recordedEkNet]))!==JSON.stringify(allowed.map(r=>[r.part.id,r.qty,r.unit,r.price.listNet,r.price.recordedEkNet])))
                         throw Error('Materialliste hat sich geändert. Bitte Vorschlag erneut prüfen.');
                     if(allowed.some(row=>existing.result.some(x=>comp(row.part.id,x.materialId)&&comp(x.roomId||'',roomId||'')&&ktmCatalogUnit(x.unit)===ktmCatalogUnit(row.unit))))
                         throw Error('Mindestens ein Artikel steht schon in diesem Raum. Nichts doppelt hinzugefügt.');
@@ -319,7 +360,7 @@
            `<label>Katalog-Set<select id="ktmStdSet">${opt('','Katalog-Set auswählen …',model?.id||'')}${candidates.map(m=>opt(m.id,[m.name,m.articleNumber].filter(Boolean).join(' · '),model?.id)).join('')}</select></label>`}</div>`:''}
           ${standard?`<div class="panel"><h3>Standard-Stückliste</h3>
             <p>${standard.technical?`Rohrabmessungen aus der <a href="${standard.technical.source}" target="_blank" rel="noopener">Bosch-Montageanleitung</a>. `:'Rohrdimensionen vor Übernahme mit der Geräteunterlage abgleichen. '}
-            Keine Sonderpositionen automatisch: Stromzuleitung, Pumpe, Bohrung, Zusatzfüllung und Montagezeit nur nach tatsächlichem Bedarf.</p>
+            Bepreiste Standardartikel werden vorgeschlagen. Bei mehreren passenden Varianten bitte auswählen. Stromzuleitung, Pumpe, Bohrung, Zusatzfüllung und Montagezeit nur nach tatsächlichem Bedarf.</p>
             ${standard.rows.map(r=>`<div class="ktm-std-row"><label>${E(r.title)}${r.key==='device'?`<strong>${E(r.part?.name||'')}</strong>`:
              `<select data-stdpart="${r.key}">${opt('',r.candidates.length?'Artikel wählen …':'Kein passender Katalogartikel',r.part?.id||'')}${r.optional?opt('omit','Nicht übernehmen',S.choices[r.key]):''}
              ${r.candidates.map(m=>{const p=ktmCatalogPrice(m,dd,discount,r.unit||m.unit);
