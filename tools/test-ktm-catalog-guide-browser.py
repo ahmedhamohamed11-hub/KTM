@@ -33,7 +33,8 @@ with sync_playwright() as pw:
         {articleNumber:'MU4R77.TEST',name:'LG Test Außengerät',manufacturer:'LG',category:'Klimageräte'},
         {articleNumber:'UNKNOWN-A',name:'LG Typ unklar',manufacturer:'LG',category:'Klimageräte'},
         {articleNumber:'BOSCH-1',name:'Bosch Single-Split Gerät',manufacturer:'Bosch',category:'Klimageräte'},
-        {articleNumber:'AC-1',name:'LG Kabeladapter',manufacturer:'LG',category:'Zubehör'}
+        {articleNumber:'AC-1',name:'LG Kabeladapter',manufacturer:'LG',category:'Zubehör'},
+        {articleNumber:'FTXF25F',name:'Daikin FTXF25F',manufacturer:'Daikin',category:'Klimageräte'}
       ];
       for(const row of records)await db.addLocalOnly('materials',{...row,unit:'Stk',sellingPrice:100});
       app.navigate('produktkatalog');
@@ -58,6 +59,10 @@ with sync_playwright() as pw:
     page.locator('.km-card').get_by_text('Bosch Single-Split Gerät',exact=True).wait_for()
     page.get_by_role('button',name='Alle Warengruppen',exact=True).click()
     page.locator('.km-card').get_by_text('LG Kabeladapter',exact=True).wait_for()
+    ref=page.locator('.km-card').filter(has_text='Daikin FTXF25F')
+    assert ref.get_by_role('link',name='Serienfoto bei Daikin',exact=False).get_attribute('href').endswith('/FTXF-F.html')
+    assert ref.locator('img').count()==0
+    assert page.locator('.km-card').filter(has_text='LG Kabeladapter').locator('.pc-photo-source').count()==0
     page.get_by_role('button',name='Foto-Paket laden',exact=True).click()
     pack=page.locator('[data-kmp-pack]')
     pack.wait_for()

@@ -362,6 +362,13 @@
         let shown=36,active=[],redrawMulti=null;
         const nav=shell.querySelector('.pc-guide'), step=nav.querySelector('.pc-guide-step'), choices=nav.querySelector('.pc-guide-options');
         let guided=false,chosenBrand='',chosenType='';
+        const pictureSource=r=>{
+            let m=r.m;
+            if(!m&&r.pair?.length===2)m={manufacturer:r.brand,articleNumber:r.parts?.replace(/\s*\+\s*/,'+')};
+            const source=root.ktmPhotoSources?.lookup(m);
+            if(!source)return '';
+            return '<p class="pc-photo-source"><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(source.url)+'">'+escapeHtml(source.label)+' ↗</a></p>';
+        };
         const renderPhoto=(r)=>{
             const m=r.m, photo=m?.id?(own.find(x=>x.id===m.id)||m):null;
             const attrs=photo?root.ktmLocalProductPhotos?.thumbAttr(photo)||'':'';
@@ -483,7 +490,7 @@
                 const p=pp.length&&pp.every(Boolean)?Object.fromEntries(['list','s','sg','e','eg'].map(k=>[k,pp.every(x=>x[k]!=null)?round(pp.reduce((v,x)=>v+x[k],0)):null])):null;
                 const linked=m?.priceBasis===100?'Preis je 100 Stück · Gebinde vor Übernahme prüfen':m?.unit||'Set';
                 const notes=[m?.articleNumber,m?.model,r.parts,m?._clima?m.bauart:'',m?.bundleLength?'1 Stange = '+m.bundleLength+' m':'',linked].filter(Boolean).join(' · ');
-                return '<article class="km-card">'+renderPhoto(r)+'<div class="km-card-head"><span class="km-category">'+escapeHtml([r.cat,r.brand].filter(Boolean).join(' · '))+'</span></div><h3>'+escapeHtml(r.name)+'</h3><p class="km-meta">'+escapeHtml(notes)+'</p>'+
+                return '<article class="km-card">'+renderPhoto(r)+'<div class="km-card-head"><span class="km-category">'+escapeHtml([r.cat,r.brand].filter(Boolean).join(' · '))+'</span></div><h3>'+escapeHtml(r.name)+'</h3><p class="km-meta">'+escapeHtml(notes)+'</p>'+pictureSource(r)+
                     '<p>'+escapeHtml(p?euro(p):r.state==='conflict'?'Preiswiderspruch. Vor Übernahme klären.':r.state==='missing'?'Kein bestätigter Preis hinterlegt.':'Preis prüfen.')+'</p>'+
                     (m?.supplier||r.doc?'<p>'+escapeHtml(m?.supplier||'')+(m?.rebate?' · Rabattgruppe '+escapeHtml(m.rebate):'')+(r.doc?' · <a rel="noopener noreferrer" target="_blank" href="'+r.doc+'">Herstellerdaten</a>':'')+'</p>':'')+
                     (m?._clima?'<p>'+escapeHtml(m.listPriceSource+(m._catalogNote?' · '+m._catalogNote:''))+'</p>':'')+
