@@ -73,6 +73,8 @@ with sync_playwright() as pw:
     e('swap').check()
     fill('replacement','C20')
     e('montage').check()
+    expect(e('montageNet')).to_have_value('300')
+    fill('montageNet','325,50')
   configure()
   page.locator('#ktmStdRoom').select_option('00000000-0000-4000-8000-000000000004')
   expect(e('length')).to_have_value('')
@@ -86,6 +88,7 @@ with sync_playwright() as pw:
   page.locator('#ktmStdSave').click()
   page.get_by_text('Angebotsentwurf angelegt.',exact=False).wait_for()
   quote=page.evaluate("""async()=>Object.fromEntries((await db.getAll('offers'))[0].positions.map(x=>[x.materialId,[x.quantity,x.unit,x.discount]]))""")
+  assert page.evaluate("async()=> (await db.getAll('offers'))[0].positions.find(x=>x.materialId==='P').price")==325.5
   assert quote['Z']==[12.5,'m',20] and quote['LS']==[1,'Stk',20] and quote['E']==[1,'Stk',0] and quote['P']==[1,'Stk',0],quote
   page.evaluate("p=>{document.querySelector('.modal-overlay')?.remove();app.navigate('projects',p)}",PID)
   project.get_by_role('button',name='Klima kalkulieren').click()
@@ -98,6 +101,8 @@ with sync_playwright() as pw:
   }""",PID)
   assert grouped['Außengerät · Testzimmer']==[['E',1],['LS',1],['Z',12.5]],grouped
   assert ['P',1] in grouped['Testzimmer'],grouped
+  assert page.evaluate("async()=> (await db.getAll('projectMaterials')).find(x=>x.materialId==='P').price")==390.6
+  assert page.evaluate("async()=> (await db.get('materials','P')).sellingPrice")==1000
   assert not errors,errors
   print('OK 390 px: Single-Split LS/cable confirmation reset between rooms, labor in offer, separate exterior project group.')
   b.close()

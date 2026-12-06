@@ -171,7 +171,7 @@
     const pick={};
     const devices=getDevices(s,materials);
     const reference=electrical.reference(devices.outer);
-    const electric=electrical.evaluate(materials,s.electrical,reference,{conflicts:conflict});
+    const electric=electrical.evaluate(materials,s.electrical,reference,{units:s.rooms.length,conflicts:conflict});
     warnings.push(...electric.issues);
     const compatible=checkDevices(s,devices,checkCombination);
     if(!compatible?.ok)warnings.push(compatible.reason);
@@ -219,9 +219,9 @@
       const selected=chosen!=null?opts.find(m=>String(m.id)===String(chosen))||(id==='bracket'?mounting.resolveLegacy(chosen,opts,materials):null):preferred||(proposed.length===1?proposed[0]:null);
       pick[id]={opts,selected};
     }
-    function line(group,label,m,unit,qty){
+    function line(group,label,m,unit,qty,netOverride){
       if(qty===0)return;
-      const p=m&&installPrice(m,discounts,unit);
+      const p=m&&installPrice(electrical.applyLaborPrice(m,netOverride),discounts,unit);
       const problem=qty===null||qty<0||!Number.isFinite(qty)?'Menge fehlt':
         !m?'Katalogartikel fehlt oder ist nicht eindeutig':conflict.has(root.ktmCatalogKey(m))?'Preiswiderspruch':!p?.known||p.saleGross<=0?'gültiger Listenpreis fehlt':null;
       lines.push({group,label,m,unit,qty,price:problem?null:p,problem});
@@ -241,7 +241,7 @@
     line(outside,'Außengerät '+[devices.brand,code(devices.outer)].filter(Boolean).join(' '),devices.outer,'Stk',1);
     line(outside,partDefs[5][1],pick.mains.selected,'m',number(s.mains));
     if(s.electrical&&number(s.mains)>0&&!s.electrical.cableVerified)warnings.push('Kabeltyp und Querschnitt für Gerät und Verlegeart bestätigen lassen.');
-    for(const x of electric.rows)line(outside,x.label,x.part,x.unit,x.qty);
+    for(const x of electric.rows)line(outside,x.label,x.part,x.unit,x.qty,x.netOverride);
     if(s.mount==='bracket'){const mount=pick.bracket.selected;line(outside,partDefs[6][1],mount,mount?.unit||'Stk',mounting.quantity(mount));}
     return {warnings,lines,groups,pick,total,compatible,namesValid,devices,electric,ready:warnings.length===0&&lines.every(l=>!l.problem)};
   }
@@ -434,7 +434,9 @@
       const count=Number(f('roomCount').value);
       if(![2,3,4,5].includes(count)||count===s.rooms.length)return;
       s.rooms=Array.from({length:count},(_,i)=>s.rooms[i]||roomDraft(suggested[i]||('Zimmer '+(i+1))));
-      s.outdoor='';resetElectricChecks();s.confirmed=false;render(currentId);
+      s.outdoor='';resetElectricChecks();
+      if(s.electrical){delete s.electrical.montagePreset;delete s.electrical.montageNet;}
+      s.confirmed=false;render(currentId);
     });
     const zone=host.querySelector('.kq-rooms');
     const names=[...suggested,'Büro','Gästezimmer','Kinderzimmer 3','Zimmer 1','Zimmer 2','Zimmer 3','Zimmer 4'];

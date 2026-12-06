@@ -43,7 +43,16 @@
     }
     return [...rows.values()];
   }
-  function evaluate(materials,input={},r=null,{single=false,conflicts=root.ktmCatalogConflicts(materials,{})}={}){
+  const montageRates=Object.freeze({1:300,2:600,3:800,4:1000,6:1500});
+  function montageAmount(input,units){
+    const preset=Object.hasOwn(montageRates,input.montagePreset)?String(input.montagePreset):'';
+    const suggestion=montageRates[preset||units]??null;
+    const value=input.montageNet==null?(suggestion??''):input.montageNet;
+    const raw=String(value).trim();
+    const net=/^\d{1,7}(?:[.,]\d{1,2})?$/.test(raw)?Number(raw.replace(',','.')):null;
+    return {preset,suggestion,value,net:net>0?net:null,units};
+  }
+  function evaluate(materials,input={},r=null,{single=false,units=single?1:0,conflicts=root.ktmCatalogConflicts(materials,{})}={}){
     const rows=[],issues=[];
     const cables=single?priced(materials,m=>cable(m)&&(!r?.requireRubber||rubber(m)),'m',conflicts):[];
     const chosenCable=input.cable?get(cables,input.cable):preferredCable(cables,r)||(cables.length===1?cables[0]:null);
@@ -76,11 +85,13 @@
         if(electrical.length===1)rows.push({key:'elecLabor',part:electrical[0],unit:electrical[0].unit,qty:1,label:'Elektroanschluss / LS-Tausch',labor:true});
       }
     }
+    const rate=montageAmount(input,units);
     if(input.montage){
-      if(montage.length===1)rows.push({key:'assembly',part:montage[0],unit:montage[0].unit,qty:1,label:'Montagepauschale',labor:true});
-      else issues.push('Die „Arbeitsleistung Montage“ fehlt oder ist nicht eindeutig bepreist.');
+      if(montage.length!==1)issues.push('Die Position „Arbeitsleistung Montage“ fehlt oder ist nicht eindeutig.');
+      if(rate.net==null)issues.push('Bitte einen positiven Netto-Pauschalpreis mit höchstens zwei Nachkommastellen eingeben.');
+      if(montage.length===1&&rate.net!=null)rows.push({key:'assembly',part:montage[0],unit:montage[0].unit,qty:1,label:'Montagepauschale',labor:true,netOverride:rate.net});
     }
-    return {rows,issues,cables,chosenCable,montage,reference:r,existing};
+    return {rows,issues,cables,chosenCable,montage,rate,reference:r,existing};
   }
   function form(input,plan,E,{single=false}={}){
     const r=plan.reference;
@@ -90,6 +101,14 @@
         :'Der Nennstrom allein bestätigt nicht, dass der vorhandene LS geeignet ist.'
       :'Ohne Prüfung des Bestands keine Aussage, ob ein Tausch nötig ist.';
     const opt=(m)=>'<option value="'+E(String(m.id))+'" '+(String(m.id)===String(plan.chosenCable?.id)?'selected':'')+'>'+E([m.name,m.articleNumber].filter(Boolean).join(' · '))+'</option>';
+    const rate=plan.rate;
+    const euro=n=>new Intl.NumberFormat('de-AT',{style:'currency',currency:'EUR'}).format(n);
+    const montageFields=input.montage?'<div class="ktm-std-inputs">'+
+      '<label>Preisvorschlag<select data-ktm-elec="montagePreset"><option value="">Gerätezahl der Berechnung ('+E(String(rate.units))+')</option>'+
+      Object.entries(montageRates).map(([count,net])=>'<option value="'+count+'" '+(rate.preset===count?'selected':'')+'>'+count+' '+(count==='1'?'Innengerät':'Innengeräte')+' · '+E(euro(net))+' netto</option>').join('')+
+      '</select></label><label>Montagepauschale netto (€)<input type="text" inputmode="decimal" maxlength="10" data-ktm-elec="montageNet" value="'+E(String(rate.value))+'" placeholder="Betrag eingeben"></label></div>'+
+      (rate.suggestion==null?'<p>Für diese Gerätezahl ist kein Standardpreis hinterlegt. Bitte den Betrag eingeben.</p>':'')+
+      '<small>Der Betrag gilt einmal für diese Berechnung, ohne Materialrabatt.</small>':'';
     return '<div class="ktm-inline-heat"><strong>Außengerät · Strom und Arbeitsleistung</strong>'+
       '<p>'+(r?' <a href="'+r.source+'" target="_blank" rel="noopener noreferrer">Herstellerunterlage</a>: '+E(r.basis)+' '+r.amp+' A. B-/C-Charakteristik hier nicht angegeben. '+E(r.cable||''):'Für dieses Modell ist keine geprüfte Angabe zum Leitungsschutz hinterlegt.')+'</p>'+
       '<small>Elektrofachkraft prüft Eignung von Leitung, LS, Polzahl, Ausschaltvermögen und Verlegeart. Keine automatische Freigabe.</small>'+
@@ -100,7 +119,7 @@
       '<label>Vorhandener Leitungsschutzschalter (optional)<input data-ktm-elec="existing" value="'+E(String(input.existing??''))+'" placeholder="z. B. B16" maxlength="5"></label><p>'+E(check)+'</p>'+
       '<label><input type="checkbox" data-ktm-elec="swap" '+(input.swap?'checked':'')+'> LS-Tausch laut Geräteunterlage durch Elektrofachkraft bestätigt (mit Elektroarbeit)</label>'+
       (input.swap?'<label>Bestätigter neuer Leitungsschutzschalter<input data-ktm-elec="replacement" value="'+E(String(input.replacement??''))+'" placeholder="z. B. C20" maxlength="5"></label>':'')+
-      '<label><input type="checkbox" data-ktm-elec="montage" '+(input.montage?'checked':'')+'> Montage als Pauschale übernehmen</label>'+
+      '<label><input type="checkbox" data-ktm-elec="montage" '+(input.montage?'checked':'')+'> Montage als Pauschale übernehmen</label>'+montageFields+
       '</div>';
   }
   function bind(host,input,onChange){
@@ -108,10 +127,12 @@
       const k=x.dataset.ktmElec;
       input[k]=x.type==='checkbox'?x.checked:x.value;
       if(k==='cable'||k==='length')input.cableVerified=false;
+      if(k==='montagePreset')delete input.montageNet;
       onChange();
     });
   }
-  const api={reference,cable,rubber,preferredCable,evaluate,form,bind};
+  const applyLaborPrice=(m,net)=>net==null?m:{...m,sellingPrice:net,purchasePrice:0,priceIncludesVat:false};
+  const api={reference,cable,rubber,preferredCable,evaluate,form,bind,applyLaborPrice};
   root.ktmElectrical=api;
   if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

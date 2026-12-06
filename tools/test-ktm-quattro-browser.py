@@ -3,7 +3,7 @@ from pathlib import Path
 from os import environ
 from urllib.parse import urlsplit
 import mimetypes
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 CID='00000000-0000-4000-8000-000000000075'
 with sync_playwright() as pw:
@@ -93,6 +93,12 @@ with sync_playwright() as pw:
  page.locator('[data-ktm-elec=replacement]').fill('C25')
  page.locator('[data-ktm-elec=replacement]').press('Tab')
  page.locator('[data-ktm-elec=montage]').check()
+ montage_net=page.locator('[data-ktm-elec=montageNet]')
+ expect(montage_net).to_have_value('1000')
+ page.locator('[data-ktm-elec=montagePreset]').select_option('6')
+ expect(montage_net).to_have_value('1500')
+ montage_net.fill('925,55')
+ montage_net.press('Tab')
  assert page.locator('.kq-room').first.get_by_label('Fläche (m²)').input_value()=='10'
  assert page.locator('.kq-duct').inner_text().find('Angebot: 26 m Bedarf · Bestellung: 13 Stangen à 2 m')>=0
  assert page.locator('.kq-prices form').count()==1  # four identical rooms, one missing SKU
@@ -139,6 +145,8 @@ with sync_playwright() as pw:
  assert groups['Außengerät']==[['b',1],['c25',1],['e',1],['m',1],['out',1],['z',15]],groups
  assert ['g',5] in groups['Wohnzimmer'] and ['c',7] in groups['Kinderzimmer 1']
  assert len(groups)==5
+ assert page.evaluate("async()=> (await db.getAll('projectMaterials')).find(x=>x.materialId==='m').price")==1110.66
+ assert page.evaluate("async()=> (await db.get('materials','m')).sellingPrice")==1000
  assert page.evaluate("async()=> (await db.getAll('customers')).length")==2
  panel.get_by_role('button',name='Bestellung',exact=True).click()
  page.wait_for_function("document.querySelector('#ordItems')?.value.includes('13 Stangen')")

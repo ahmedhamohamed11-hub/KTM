@@ -221,8 +221,8 @@
         const dimensions=technical||{fluid:choices.fluidDimension,gas:choices.gasDimension};
         const distinct=(values)=>[...new Map(values.slice().reverse().map(v=>[ktmCatalogKey(v),v])).values()].reverse();
         const clashes=ktmCatalogConflicts(materials,discounts);
-        const build=(part,key,title,qty,unit,candidates,optional,labor=false)=>{
-            const price=part ? installPrice(part,discounts,labor?0:discount,unit) : null;
+        const build=(part,key,title,qty,unit,candidates,optional,labor=false,netOverride)=>{
+            const price=part ? installPrice(electrical.applyLaborPrice(part,netOverride),discounts,labor?0:discount,unit) : null;
             return {part,key,title,qty,unit,candidates,optional,labor,price,conflict:part && clashes.has(ktmCatalogKey(part))};
         };
         const rows=[build(model,'device','Klimaset',1,model.unit,[],false)];
@@ -240,7 +240,7 @@
             rows.push(build(selected,c.key,c.name+pipeSize,c.meter?metres:c.key==='mount'?mounting.quantity(selected):1,c.meter?'m':selected?.unit,candidates,c.optional));
         }
         const electric=electrical.evaluate(materials,choices.electrical,electrical.reference(model,technical),{single:true,conflicts:clashes});
-        for(const x of electric.rows)rows.push(build(x.part,x.key,x.label,x.qty,x.unit,[],false,x.labor));
+        for(const x of electric.rows)rows.push(build(x.part,x.key,x.label,x.qty,x.unit,[],false,x.labor,x.netOverride));
         const issues=[...electric.issues];
         if(!technical&&(!installPipeDimensions.includes(dimensions.fluid)||!installPipeDimensions.includes(dimensions.gas)))issues.push('Rohrgrößen aus der Montageanleitung des gewählten Geräts wählen.');
         if(!Number.isFinite(metres)||metres<=0)issues.push('Leitungslänge in Metern eingeben.');

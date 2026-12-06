@@ -33,6 +33,21 @@ assert.deepEqual(plan.electric.rows.map(r=>[r.key,r.qty,r.part.id]),[
 ]);
 const rows=ktmStandardOfferData(plan.rows,10);
 assert.equal(rows.find(r=>r.materialId==='flat').discount,0);
+assert.equal(rows.find(r=>r.materialId==='flat').price,300);
+for(const [units,price] of [[1,300],[2,600],[3,800],[4,1000],[6,1500]]){
+  assert.equal(electric.evaluate(materials,{montage:true},null,{units}).rows.find(r=>r.key==='assembly').netOverride,price);
+}
+const five=electric.evaluate(materials,{montage:true},null,{units:5});
+assert.equal(five.rate.value,'');
+assert.equal(five.rows.length,0);
+assert.ok(five.issues.length);
+assert.equal(electric.evaluate(materials,{montage:true,montagePreset:'6'},null,{units:4}).rate.net,1500);
+assert.equal(electric.evaluate(materials,{montage:true,montagePreset:'6',montageNet:'950,25'},null,{units:4}).rate.net,950.25);
+for(const bad of ['','0','-1','1,234','1e3','1.000,00']){
+  assert.equal(electric.evaluate(materials,{montage:true,montageNet:bad},null,{units:4}).rows.length,0);
+}
+assert.equal(materials.find(m=>m.id==='flat').sellingPrice,1000);
+
 assert.equal(rows.find(r=>r.materialId==='work').discount,0);
 assert.equal(rows.find(r=>r.materialId==='c20').discount,10);
 assert.equal(rows.find(r=>r.materialId==='rubber').price,2.3194);
