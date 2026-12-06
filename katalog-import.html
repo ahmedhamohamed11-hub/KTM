@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="de-AT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#12808f">
+  <title>KTM · Eigene Katalogdatei laden</title>
+  <style>
+    :root{font:16px/1.5 system-ui,sans-serif;color:#142d3a;background:#edf4f6;--border:#a6c1ca}
+    body{margin:0 auto;padding:24px 16px;max-width:760px}
+    h1{line-height:1.15;margin:.25rem 0 1rem}
+    .panel{border:1px solid #c8dce2;border-radius:12px;padding:1rem;background:white}
+    .panel-title{font-size:1.1rem;font-weight:700}
+    .toolbar{display:flex;flex-wrap:wrap;gap:8px}
+    .btn{font:inherit;cursor:pointer;background:white;border:1px solid #257482;color:#155360;border-radius:6px;padding:.4rem .65rem}
+    input[type=file]{font:inherit;max-width:100%}
+    input[type=file]::file-selector-button{font:inherit;font-weight:700;background:#0d7782;color:white;border:0;border-radius:6px;padding:.55rem .7rem;cursor:pointer}
+    input[type=search]{display:block;font:inherit;width:min(24rem,98%);margin:.35rem 0}
+    .dup-item{display:flex;flex-wrap:wrap;gap:.3rem 1rem;justify-content:space-between;border-top:1px solid #dee9ed;padding:.4rem 0}
+    a{color:#115966}
+  </style>
+  <script defer src="js/27-ktm-private-prices.js?v=standalone-1"></script>
+  <script defer src="js/33-ktm-climastore.js?v=standalone-1"></script>
+  <script defer src="js/43-ktm-own-catalog.js?v=standalone-1"></script>
+</head>
+<body>
+  <header>
+    <p>KTM · Katalogunterlagen</p><h1>Eigene Katalogdatei laden</h1>
+    <p>Wähle die Datei <strong>KTM-Katalogpaket-2026-27.zip</strong> aus Downloads. Nicht entpacken.</p>
+  </header>
+  <main id="catalogImport"><p role="status">Die Dateiauswahl wird vorbereitet …</p></main>
+  <p><a href="/index.html?katalogpaket=1">Zurück zu KTM</a></p>
+  <noscript>Bitte JavaScript für KTM aktivieren. Die App-Daten müssen nicht gelöscht werden.</noscript>
+  <script>
+    document.addEventListener('DOMContentLoaded',async()=>{
+      const host=document.getElementById('catalogImport');
+      try{
+        if(!window.ktmOwnCatalog||!window.ktmPrivatePrices?.readZipMember)
+          throw Error('Die Importdateien konnten nicht geladen werden. Bitte diese Seite online neu öffnen.');
+        // Only ask Supabase for the already-present account when this profile has a KTM session.
+        // Never start a new login and never send uploaded files over the network.
+        if(localStorage.getItem('ktm-auth')){
+          await new Promise((ok,fail)=>{
+            const s=document.createElement('script');
+            const timeout=setTimeout(()=>{s.remove();fail(Error('Das gespeicherte KTM-Konto konnte nicht gelesen werden. Bitte die Seite online neu öffnen.'));},7000);
+            s.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+            s.onload=()=>{clearTimeout(timeout);ok();};s.onerror=()=>{clearTimeout(timeout);fail(Error('Das KTM-Konto konnte nicht geladen werden.'));};
+            document.head.appendChild(s);
+          });
+          const client=window.supabase.createClient('https://byajcepqydkyoegztcgj.supabase.co','sb_publishable_s3zhy_TO4KWnVQN1XSYDHg_zcOwA6Qn',
+            {auth:{persistSession:true,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'ktm-auth'}});
+          const {data,error}=await client.auth.getSession();
+          if(error)throw Error('Das gespeicherte KTM-Konto ist gerade nicht verfügbar.');
+          if(data.session)window.__ktmAuth={userId:data.session.user.id};
+        }
+        window.showConfirm=async()=>window.confirm('Das bisherige eigene Katalogpaket in diesem Browser ersetzen? Der Materialstamm bleibt unverändert.');
+        await window.ktmOwnCatalog.mount(host);
+      }catch(error){host.textContent=error.message||'Die Dateiauswahl ist gerade nicht verfügbar.';}
+    },{once:true});
+  </script>
+</body>
+</html>
