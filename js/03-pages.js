@@ -742,7 +742,7 @@
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
-                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v221</span></div>
+                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v222</span></div>
                         </div>
                     </div>`;
             })().catch(e => {
@@ -1817,7 +1817,12 @@
                 ]);
                 const F = listFilters.materials;
                 if (F.level === undefined) Object.assign(F, { level: 'cats', cat: '', hersteller: '', splitType: '', leistung: '', serie: '', fav: false, stockF: '' });
-                const q = (F.q || '').toLowerCase().trim();
+                const searchText = value => String(value??'').toLowerCase().replace(/ß/g,'ss')
+                    .normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/kondensschlauch/g,'kondensatschlauch')
+                    .replace(/(\d)\s*mm\b/g,'$1 mm').trim();
+                const q = searchText(F.q);
+                const terms = q.split(/\s+/);
+                const byName = new Intl.Collator('de-AT',{numeric:true});
 
                 const areaTaxonomy = window.ktmCatalogAreas;
                 const areaOptions = [{ id: '', label: 'Alle Bereiche' }, ...(areaTaxonomy?.areas || [])];
@@ -1829,7 +1834,7 @@
                 const areaMaterials = F.area ? visibleMaterials.filter(m => areaTaxonomy.classify(m) === F.area) : visibleMaterials;
                 const hasPrice=m=>Number(m.sellingPrice)>0&&Number.isFinite(Number(m.sellingPrice));
                 const missingPrices=activeMaterials.filter(m=>!hasPrice(m)&&(!F.area||areaTaxonomy.classify(m)===F.area)).length;
-                const purchaseMark = (m, amount, unit) => `EK ${formatCurrency(amount)}${unit ? ' / '+escapeHtml(unit) : ''} inkl. USt.`;
+                const purchaseMark = (amount, unit) => `EK ${formatCurrency(amount)}${unit ? ' / '+escapeHtml(unit) : ''} inkl. USt.`;
                 const cardPrices = m => {
                     const unit = String(m.unit || '').trim();
                     const listed = hasPrice(m);
@@ -1839,11 +1844,11 @@
                     const wording = window.ktmMaterialCatalog.onRequest(m) ? 'Preis auf Anfrage' : 'Preis fehlt';
                     const sale = listed ? formatCurrency(matBrutto(m))+'<small>'+ (unit?' / '+escapeHtml(unit):'')+' inkl. USt. ✎</small>' : wording+' ✎';
                     const buy = isLaborPos(m) ? '' : '<div class="mat-purchase">'+
-                        (ek.quelle==='keiner' ? (listed?'EK offen':'') : purchaseMark(m,ek.ekBrutto,unit)+(ekIssue?' · EK prüfen':''))+'</div>';
+                        (ek.quelle==='keiner' ? (listed?'EK offen':'') : purchaseMark(ek.ekBrutto,unit)+(ekIssue?' · EK prüfen':''))+'</div>';
                     const length = matBundleLength(m);
                     const inMetres = listed && ['rolle','bund','stange'].includes(ktmCatalogUnit(unit)) && length>0;
                     const perMetre = inMetres ? '<div class="mat-perm">'+formatCurrency(matUnitPrice(m,'m'))+' / m inkl. · '+escapeHtml(unit)+' '+length+' m'+
-                        (ek.quelle==='keiner' ? '' : '<br>'+purchaseMark(m,ek.ekBrutto/length,'m'))+'</div>' : '';
+                        (ek.quelle==='keiner' ? '' : '<br>'+purchaseMark(ek.ekBrutto/length,'m'))+'</div>' : '';
                     const archived = catalogue.archive(m);
                     return sale+(listIssue?'<div class="mat-price-review">Verkaufspreis prüfen</div>':'')+buy+perMetre+
                         (archived?'<div class="mat-price-review">'+escapeHtml(archived.reason)+'</div>':'');
@@ -1861,11 +1866,16 @@
                 // --------- Intelligente Sofort-Suche: springt direkt zu Produkten ---------
                 const searching = q.length >= 2;
                 if (searching) {
-                    pool = pool.filter(m => `${m.name || ''} ${m.manufacturer || ''} ${m.series || ''} ${m.articleNumber || ''} ${m.supplier || ''} ${m.size || ''} ${m.category || ''} ${m.bauart || ''} ${m.notes || ''}`.toLowerCase().includes(q));
+                    pool = pool.filter(m => {
+                        const text = searchText([m.name,m.manufacturer,m.series,m.articleNumber,m.supplier,m.size,m.category,m.bauart,m.notes].join(' '));
+                        return terms.every(term=>text.includes(term));
+                    });
                 }
 
                 const inScope = pool.filter(m => {
-                    if (F.cat && (m.category || 'Ohne Kategorie') !== F.cat) return false;
+                    const category = m.category || 'Ohne Kategorie';
+                    if (F.cat && category !== F.cat &&
+                        !(searching && F.level === 'subcats' && category.startsWith(F.cat+'/'))) return false;
                     if (F.hersteller && (m.manufacturer || 'Ohne Hersteller') !== F.hersteller) return false;
                     if (F.serie && (m.series || 'Ohne Serie') !== F.serie) return false;
                     // splitType-Filter
@@ -1914,7 +1924,7 @@
                         const seg = rest.split('/')[0];
                         (groups[seg] = groups[seg] || []).push(m);
                     }
-                    const cats = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length);
+                    const cats = Object.keys(groups).sort(byName.compare);
                     const folderCard = (segLabel, fullPath, list) => {
                         const img = list.find(m => (m.images && m.images[0]) || m.image);
                         const imgSrc = img ? (img.images && img.images[0] ? img.images[0] : img.image) : null;
@@ -1952,7 +1962,7 @@
                         const h = m.manufacturer;
                         (groups[h] = groups[h] || []).push(m);
                     }
-                    const hs = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length);
+                    const hs = Object.keys(groups).sort(byName.compare);
                     if (hs.length <= 1) { F.hersteller = hs[0] || ''; F.level = hs.length ? 'splittype' : 'produkte'; renderMaterials(); return; }
                     body = `<div class="mat-grid">${hs.map(h => {
                         const list = groups[h];
@@ -2050,7 +2060,7 @@
                     body = ss.map(s => {
                         const list = groups[s].slice().sort((a, b) =>
                             (parseFloat(String(a.size).replace(',', '.')) || 0) - (parseFloat(String(b.size).replace(',', '.')) || 0)
-                            || (a.name || '').localeCompare(b.name || ''));
+                            || byName.compare(a.name || '',b.name || ''));
                         const kws = list.map(m => parseFloat(String(m.size).replace(',', '.'))).filter(n => !isNaN(n));
                         const range = kws.length ? `${Math.min(...kws).toFixed(1).replace('.', ',')}–${Math.max(...kws).toFixed(1).replace('.', ',')} kW` : '';
                         return `<div class="mat-bauart-group">
@@ -2060,7 +2070,7 @@
                     }).join('');
                 } else {
                     // --------- Ebene 4: Produktkarten ---------
-                    const list = inScope.sort((a, b) => (parseFloat(String(a.size).replace(',', '.')) || 0) - (parseFloat(String(b.size).replace(',', '.')) || 0) || (a.name || '').localeCompare(b.name || ''));
+                    const list = inScope.sort((a, b) => (parseFloat(String(a.size).replace(',', '.')) || 0) - (parseFloat(String(b.size).replace(',', '.')) || 0) || byName.compare(a.name || '',b.name || ''));
                     const selectMode = !!F.selectMode;
                     const selected = F.selected || (F.selected = new Set());
                     const productCard = (m) => {
