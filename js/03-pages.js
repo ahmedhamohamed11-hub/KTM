@@ -1817,11 +1817,16 @@
                 if (F.level === undefined) Object.assign(F, { level: 'cats', cat: '', hersteller: '', splitType: '', leistung: '', serie: '', fav: false, stockF: '' });
                 const q = (F.q || '').toLowerCase().trim();
 
+                const areaTaxonomy = window.ktmCatalogAreas;
+                const areaOptions = [{ id: '', label: 'Alle Bereiche' }, ...(areaTaxonomy?.areas || [])];
+                if (!areaOptions.some(area => area.id === F.area)) F.area = '';
+                const areaMaterials = F.area ? materials.filter(m => areaTaxonomy.classify(m) === F.area) : materials;
+
                 F.priceState ??= 'priced';
                 const hasPrice=m=>Number(m.sellingPrice)>0&&Number.isFinite(Number(m.sellingPrice));
-                const missingPrices=materials.filter(m=>!hasPrice(m)).length;
+                const missingPrices=areaMaterials.filter(m=>!hasPrice(m)).length;
                 // Unpriced records stay in the database, outside the daily material list.
-                let pool = materials.filter(m => {
+                let pool = areaMaterials.filter(m => {
                     if(F.priceState==='priced'&&!hasPrice(m)||F.priceState==='missing'&&hasPrice(m))return false;
                     if (F.fav && m.favorite !== true) return false;
                     if (F.stockF === 'lager' && !(Number(m.stock) > 0)) return false;
@@ -2086,6 +2091,9 @@
                 }
 
                 contentArea.innerHTML = `
+                    ${areaTaxonomy ? `<div class="toolbar ktm-mat-areas" role="group" aria-label="Materialbereiche">
+                        ${areaOptions.map(area => `<button type="button" class="btn btn-sm ${F.area === area.id ? 'btn-primary' : 'btn-outline'}" data-mat-area="${area.id}" aria-pressed="${F.area === area.id}">${area.label}</button>`).join('')}
+                    </div>` : ''}
                     <div class="toolbar">
                         <div class="search-inline" style="flex:1;max-width:460px;">
                             <span class="search-icon">${icon('search')}</span>
@@ -2128,6 +2136,11 @@
                 window.ktmLocalProductPhotos?.mount(contentArea, materials, () => {
                     if(app.currentPage==='materials')renderMaterials();
                 });
+                contentArea.querySelectorAll('[data-mat-area]').forEach(button => button.addEventListener('click', () => {
+                    if (F.area === button.dataset.matArea) return;
+                    Object.assign(F,{area:button.dataset.matArea,level:'cats',cat:'',hersteller:'',splitType:'',serie:'',leistung:'',selected:new Set(),selectMode:false});
+                    renderMaterials();
+                }));
                 const inp = document.getElementById('matSearch');
                 inp.addEventListener('input', () => {
                     F.q = inp.value;
