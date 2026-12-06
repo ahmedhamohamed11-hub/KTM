@@ -6,7 +6,7 @@ const read = f => fs.readFileSync(path.join(__dirname,'..','js',f),'utf8');
 const sandbox = {contentArea:{}, console, idJS: JSON.stringify, escapeHtml: String, formatCurrency:n=>Number(n).toFixed(2)};
 sandbox.window=sandbox;
 vm.createContext(sandbox);
-for (const f of ['24-ktm-prices.js','39-ktm-catalog-audit.js','09-katalog-import.js','06-lernen-rechnungen.js'])
+for (const f of ['24-ktm-prices.js','33-ktm-catalog-areas.js','39-ktm-catalog-audit.js','09-katalog-import.js','06-lernen-rechnungen.js'])
     vm.runInContext(read(f),sandbox);
 const {duplicateGroups,priceReference,differingListPrices,net,cents} = sandbox.ktmCatalogAudit;
 const material = (id, name, articleNumber, sellingPrice, other = {}) =>
@@ -83,5 +83,37 @@ const wait = () => new Promise(resolve=>setImmediate(resolve));
     await wait();
     assert.match(sandbox.contentArea.innerHTML,/Referenz netto inkl\. 3 %/);
     assert.match(sandbox.contentArea.innerHTML,/1275.14/);
-    console.log('Katalogansichten: echte Dubletten, Einzelgeräte/Sets sowie Netto-Referenz +3 % bestätigt.');
+    const areaField={value:'klima',addEventListener:(_,run)=>areaField.change=run};
+    const supplierField={value:'',addEventListener:(_,run)=>supplierField.change=run};
+    const rendered={innerHTML:''};
+    Object.assign(sandbox,{
+        getDealerDiscounts:async()=>({'Lieferant:Technocold':50}),
+        isLaborPos:()=>false,
+        ekInfo:(m,d)=>{
+            const price=sandbox.ktmCatalogPrice(m,d);
+            return price.ekNet==null ? {quelle:'keiner'} : {quelle:'kalk',ekNetto:price.ekNet,rabatt:price.dealerDiscountPercent};
+        },
+    });
+    sandbox.contentArea.querySelector=id=>({'#pkArea':areaField,'#pkSupplier':supplierField,'#pkResults':rendered})[id];
+    sandbox.db={getAll:async()=>[
+        {...rx,priceIncludesVat:true,sellingPrice:1490.62},
+        material('valve','Danfoss Expansionsventil TES2','',198),
+        material('coil','Spule für Magnetventil','',76),
+        material('ctrl','PEGO Kühlstellenregler','',100),
+        material('pack','Tecumseh Silensys','',1000),
+        material('tc','Kondensatpumpe DT20','155 0005',194,{manufacturer:'Siccom',supplier:'Technocold',category:'Kondensat/Kondensatpumpen'})
+    ]};
+    sandbox.renderPreiskontrolle();
+    await wait();
+    assert.match(sandbox.contentArea.innerHTML,/1242\.18/);
+    assert.match(sandbox.contentArea.innerHTML,/Lieferantenrabatt Technocold 50 %/);
+    assert.doesNotMatch(sandbox.contentArea.innerHTML,/TES2|Magnetventil|PEGO|Silensys/);
+    areaField.value='kaelte';
+    areaField.change();
+    assert.match(rendered.innerHTML,/TES2/);
+    assert.match(rendered.innerHTML,/Silensys/);
+    supplierField.value='technocold';
+    supplierField.change();
+    assert.match(rendered.innerHTML,/keine Artikelpreise/);
+    console.log('Katalogansichten: Dubletten, +3 %, Nettoausweis und Lieferantenrabatt geprüft.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

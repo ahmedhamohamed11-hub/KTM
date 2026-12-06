@@ -174,53 +174,70 @@
         function renderPreiskontrolle() {
             (async () => {
                 const materials = await db.getAll('materials');
-                const dd = (typeof getDealerDiscounts === 'function') ? await getDealerDiscounts() : {};
-                const items = materials
-                    .filter(m => m.category === 'Klimageräte' && Number(m.sellingPrice) > 0)
-                    .map(m => ({ m, info: (typeof ekInfo === 'function') ? ekInfo(m, dd) : null }))
-                    .sort((a, b) => (a.m.manufacturer || '').localeCompare(b.m.manufacturer || '', 'de')
-                        || (a.m.series || '').localeCompare(b.m.series || '', 'de')
-                        || (a.m.name || '').localeCompare(b.m.name || '', 'de'));
-
-                const ohneRabatt = items.filter(x => !x.info || x.info.quelle === 'keiner').length;
-
-                const rows = items.map(({ m, info }) => {
-                    const brutto = (typeof matBrutto === 'function') ? matBrutto(m) : (Number(m.sellingPrice) || 0) * 1.2;
-                    const kritisch = !info || info.quelle === 'keiner';
-                    const quelleTxt = !info || info.quelle === 'keiner' ? 'kein Rabatt hinterlegt'
-                        : info.quelle === 'ist' ? 'tatsächlicher EK'
-                        : (m.dealerDiscount != null && m.dealerDiscount !== '') ? `Artikelrabatt ${info.rabatt}%`
-                        : `Markenrabatt ${escapeHtml(m.manufacturer || '?')} ${info.rabatt}%`;
-                    return `<tr class="${kritisch ? 'pk-row--warn' : ''}">
-                        <td>
-                            <div class="pk-name">${escapeHtml(m.name)}</div>
-                            <div class="pk-sub">${escapeHtml(m.manufacturer || '–')} · ${escapeHtml(m.series || '')}${m.articleNumber ? ' · ' + escapeHtml(m.articleNumber) : ''}</div>
-                        </td>
-                        <td style="text-align:right;">${formatCurrency(Number(m.sellingPrice) || 0)}</td>
-                        <td style="text-align:right;${kritisch ? 'color:var(--danger);font-weight:600;' : ''}">${quelleTxt}</td>
-                        <td style="text-align:right;">${info && info.ekNetto > 0 ? formatCurrency(info.ekNetto) : '–'}</td>
-                        <td style="text-align:right;font-weight:600;">${formatCurrency(brutto)}</td>
+                const discounts = await getDealerDiscounts();
+                const taxonomy = window.ktmCatalogAreas;
+                const areas = [{id:'all',label:'Alle Bereiche'},...taxonomy.areas];
+                const priced = materials
+                    .filter(m => !isLaborPos(m))
+                    .map(m => ({m, price:ktmCatalogPrice(m, discounts), area:taxonomy.classify(m)}))
+                    .filter(({price}) => price.known)
+                    .sort((a,b) => (a.m.manufacturer || '').localeCompare(b.m.manufacturer || '', 'de') ||
+                        (a.m.name || '').localeCompare(b.m.name || '', 'de'));
+                const suppliers = [...new Set(priced.map(({m}) => ktmCatalogSupplier(m)).filter(Boolean))].sort();
+                const supplierName = (material) => material.supplier || (ktmCatalogSupplier(material) === 'schiessl' ? 'Schiessl' : '');
+                const discountRow = ({m,price}) => {
+                    const info = ekInfo(m, discounts);
+                    const source = info.quelle === 'ist' ? 'Hinterlegter EK' :
+                        info.quelle === 'kalk' ? price.dealerSource + ' ' + (
+                            price.dealerSource === 'Lieferantenrabatt' ? supplierName(m) :
+                            price.dealerSource === 'Markenrabatt' ? m.manufacturer || '' : ''
+                        ) + ' ' + info.rabatt + ' %' : 'EK offen';
+                    const metadata = [m.manufacturer,m.series,m.articleNumber,supplierName(m)].filter(Boolean);
+                    return `<tr class="${info.quelle === 'keiner' ? 'pk-row--warn' : ''}">
+                        <td><div class="pk-name">${escapeHtml(m.name)}</div>
+                        <div class="pk-sub">${escapeHtml(metadata.join(' · '))}</div></td>
+                        <td style="text-align:right;">${formatCurrency(price.listNet)}</td>
+                        <td style="text-align:right;">${escapeHtml(source.replace(/\s+/g,' '))}</td>
+                        <td style="text-align:right;">${info.quelle === 'keiner' ? '–' : formatCurrency(info.ekNetto)}</td>
+                        <td style="text-align:right;font-weight:600;">${formatCurrency(price.saleGross)}</td>
                     </tr>`;
-                }).join('');
-
+                };
+                const resultMarkup = (area,supplier) => {
+                    const items = priced.filter(({m,area:rowArea}) =>
+                        (area === 'all' || area === rowArea) && (!supplier || ktmCatalogSupplier(m) === supplier));
+                    const missing = items.filter(({m}) => ekInfo(m, discounts).quelle === 'keiner').length;
+                    return `
+                        <div class="fo-hint" style="margin-bottom:14px;">
+                            ${items.length} Artikel${missing ? ` · <strong>${missing} mit offenem Einkaufspreis</strong>` : ''}
+                        </div>
+                        ${!items.length ? '<p>Für diese Auswahl sind keine Artikelpreise hinterlegt.</p>' : `
+                            <div style="overflow-x:auto;">
+                            <table class="pk-table">
+                                <thead><tr>
+                                    <th>Artikel</th><th style="text-align:right;">Liste netto</th>
+                                    <th style="text-align:right;">Rabatt / EK-Quelle</th><th style="text-align:right;">EK netto</th>
+                                    <th style="text-align:right;">Endpreis Kunde</th>
+                                </tr></thead>
+                                <tbody>${items.map(discountRow).join('')}</tbody>
+                            </table></div>`}
+                    `;
+                };
                 contentArea.innerHTML = `
                     <div class="fo-wrap" style="max-width:100%;">
-                        <div class="fo-hint" style="margin-bottom:14px;">
-                            Listenpreis (netto laut Herstellerkatalog), hinterlegter Rabatt inkl. Quelle,
-                            daraus berechneter Einkaufspreis und Endpreis für den Kunden.
-                            ${ohneRabatt > 0 ? `<strong style="color:var(--danger);">${ohneRabatt} Artikel ohne hinterlegten Rabatt</strong> (rot markiert) – dort fließt beim Gewinn kein Einkaufspreis ein.` : 'Bei allen Klimageräten ist ein Rabatt hinterlegt.'}
+                        <div class="toolbar" style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
+                            <label>Bereich <select id="pkArea">${areas.map(({id,label}) =>
+                                `<option value="${id}" ${id === 'klima' ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
+                            <label>Lieferant <select id="pkSupplier"><option value="">Alle Lieferanten</option>${suppliers.map(supplier =>
+                                `<option value="${escapeHtml(supplier)}">${escapeHtml(supplierName(priced.find(({m}) => ktmCatalogSupplier(m) === supplier).m) || supplier)}</option>`).join('')}</select></label>
                         </div>
-                        <div style="overflow-x:auto;">
-                        <table class="pk-table">
-                            <thead><tr>
-                                <th>Artikel</th><th style="text-align:right;">Liste netto</th>
-                                <th style="text-align:right;">Rabatt</th><th style="text-align:right;">EK netto</th>
-                                <th style="text-align:right;">Endpreis Kunde</th>
-                            </tr></thead>
-                            <tbody>${rows}</tbody>
-                        </table>
-                        </div>
+                        <div id="pkResults">${resultMarkup('klima','')}</div>
                     </div>`;
+                const area = contentArea.querySelector('#pkArea');
+                const supplier = contentArea.querySelector('#pkSupplier');
+                const results = contentArea.querySelector('#pkResults');
+                const update = () => { results.innerHTML = resultMarkup(area.value,supplier.value); };
+                area.addEventListener('change',update);
+                supplier.addEventListener('change',update);
             })().catch(e => {
                 // Ohne diesen Fang blieb die Seite bei einem Fehler einfach leer -
                 // ohne jede Meldung, weil abgelehnte Promises hier niemand auffing.
@@ -258,26 +275,21 @@
                     if (ref && (current == null || audit.cents(ref.expected) !== audit.cents(current))) {
                         preisFalsch.push({ m, soll: ref.expected, ist: current, basis: ref.base, aufschlag: ref.uplift });
                     }
-                    // Fest eingetragener EK in Hoehe des Listenpreises = 0 % Rabatt.
-                    // Das entstand durch einen alten Bug, der das EK-Feld automatisch
-                    // befuellt hat - es ist praktisch nie ein echter Einkaufspreis.
-                    // ABER: Arbeitsleistung hat naturgemaess keinen Einkauf; dort ist
-                    // EK = Preis voellig normal und darf nicht als Fehler gemeldet werden.
+                    // An explicitly recorded EK can equal the list price at zero discount.
                     const istArbeit = (typeof isLaborPos === 'function') ? isLaborPos(m) : /arbeit|montage|lohn|stunde/i.test(m.category || '');
                     const ek = Number(m.purchasePrice) || 0;
                     const lp = current || 0;
-                    if (!istArbeit && ek > 0 && lp > 0 && Math.abs(ek - lp) < 0.5) ekFalsch.push(m);
+                    if (!istArbeit && ek > 0 && lp > 0 && audit.cents(ek) === audit.cents(lp)) ekFalsch.push(m);
                 }
                 window.__preisCheckTreffer = preisFalsch;
                 window.__ekCheckTreffer = ekFalsch;
 
-                const gesamt = preisFalsch.length + ekFalsch.length;
                 contentArea.innerHTML = `
                     <div class="fo-wrap">
                         <div class="fo-hint"><strong>Vergleich der Netto-Listenpreise.</strong>
                             Bei Klima, Kupfer und passenden Kondensatartikeln enthält die Referenz den 3-%-Aufschlag bereits. Nur eindeutig zugeordnete Artikel werden verglichen. Kein Sammel-Überschreiben.
                         </div>
-                        ${!gesamt ? '<div class="fo-hint">Keine Abweichungen gefunden.</div>' : ''}
+                        ${!preisFalsch.length ? '<div class="fo-hint">Keine Abweichungen gefunden bei den geprüften Katalogpreisen.</div>' : ''}
 
                         ${preisFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Listenpreise, die vom Herstellerkatalog abweichen:</strong></div>` : ''}
                         ${preisFalsch.map((t, i) => {
@@ -289,10 +301,10 @@
                             </div>`;
                         }).join('')}
 
-                        ${ekFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Einkaufspreis = Listenpreis (kann bei 0 % Rabatt korrekt sein):</strong></div>
+                        ${ekFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Einkaufspreis entspricht dem Listenpreis</strong></div>
                         ${ekFalsch.map(m => `<div class="dup-group">
                             <div class="dup-group-name">${escapeHtml(m.name)}</div>
-                            <div class="dup-item"><label><span>Fest eingetragener Einkauf</span></label><strong style="color:var(--danger);">${formatCurrency(Number(m.purchasePrice) || 0)}</strong></div>
+                            <div class="dup-item"><label><span>Fest eingetragener Einkauf</span></label><strong>${formatCurrency(Number(m.purchasePrice) || 0)}</strong></div>
                             <div class="dup-item"><label><span>Listenpreis netto</span></label><strong>${formatCurrency(audit.net(m))}</strong></div>
                         </div>`).join('')}` : ''}
                     </div>`;

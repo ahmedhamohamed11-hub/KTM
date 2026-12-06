@@ -6,7 +6,7 @@
         {id:'montage', label:'Montagematerial'}, {id:'other', label:'Sonstiges'}
     ].map(Object.freeze));
     const normalize = value => String(value ?? '').toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
-    const refrigerant = /\b(?:expansionsventil|expansionsorgan|einspritzventil|expansion valve|kaelteanlage|kaeltemittel|kaeltekompressor|kaelteverdichter|kaelteaggregat|verbundanlage|gaskuehler|sauggasfilter|filtertrockner|fluessigkeitssammler|verdampfer|verfluessiger|kuehlzelle|tiefkuehl|kaeltetechnik)\w*/;
+    const refrigerant = /\b(?:expansionsventil|expansionsorgan|einspritzventil|expansion valve|kaelteanlage|kaeltemittel|kaeltekompressor|kaelteverdichter|kaelteaggregat|verbundanlage|gaskuehler|sauggasfilter|filtertrockner|magnetventil|kuehlstellenregler|verfluessigungssatz|silensys|fluessigkeitssammler|verdampfer|verfluessiger|kuehlzelle|tiefkuehl|kaeltetechnik)\w*/;
     const mount = /\b(?:\w*schraube[n]?|\w*duebel[n]?|\w*schelle[n]?|befestigung|montagematerial|schwerlastanker|gewindestange|unterlegscheibe|dichtband|dichtmasse|kabelbinder|kleinmaterial)\w*/;
     const climate = /\b(?:klima\w*|(?:multi|single) split|innengeraet|aussengeraet|luftschleier|waermepumpe|kabelkanal|kabelkanaele|kondensat\w*|kaeltemittelleitung|kupfer\s*(?:rohr|leitung|ring|rolle|bund)|\w*rohrkupfer)\b/;
     const condensate = /\bkondensat\w*/;

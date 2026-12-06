@@ -1724,15 +1724,32 @@
   padding: 8px 0;
   overflow-wrap: anywhere;
 }
-.dup-price-review .dup-item { align-items: start; }
-.dup-price-review .dup-item label { min-width: 0; overflow-wrap: anywhere; }
-.dup-price-review .dup-item input { flex: 0 0 auto; }
-.dup-price-value { text-align: right; }
+.dup-price-review .dup-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: start;
+}
+.dup-price-review .dup-item label {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dup-price-review .dup-item input[type="radio"] {
+  width: 16px;
+  min-width: 16px;
+  max-width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  padding: 0;
+}
+.dup-price-value { max-width: 13rem; text-align: right; }
 .dup-price-verdict { display: block; }
 .dup-price-review .dup-actions button { max-width: 100%; white-space: normal; }
 @media (max-width: 520px) {
   .dup-price-review .dup-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
-  .dup-price-value { text-align: left; padding-inline-start: 28px; overflow-wrap: anywhere; }
+  .dup-price-value { max-width: none; text-align: left; padding-inline-start: 23px; overflow-wrap: anywhere; }
 }
 
 /* Preis-/Rabattkontrolle (Problem 4c/4d) */
