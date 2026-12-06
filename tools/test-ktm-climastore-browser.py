@@ -51,7 +51,7 @@ with sync_playwright() as pw:
     assert overlay.locator('.pc-series-model').filter(has_text='360,00').get_by_role('button',name='Zur Auswahl').count()==0
     card.get_by_role('button',name='Zur Auswahl').click()
     overlay.get_by_role('button',name='Auswahl (1)').click()
-    overlay.get_by_role('button',name='In dieses Projekt übernehmen').click()
+    overlay.get_by_role('button',name='Ins Projekt übernehmen').click()
     page.wait_for_function("async()=> (await db.getAll('projectMaterials')).length===1")
     assert page.evaluate("""async()=> {
       const m=(await db.getAll('materials'))[0], row=(await db.getAll('projectMaterials'))[0];

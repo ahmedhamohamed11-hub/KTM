@@ -112,7 +112,7 @@
             catalogue.onsuccess=()=>{
                 try {
                     if(!current.result)throw Error('Projekt nicht gefunden.');
-                    if(room&&roomCheck.result?.projectId!==pid)throw Error('Raum nicht gefunden.');
+                    if(room&&String(roomCheck.result?.projectId)!==String(pid))throw Error('Raum nicht gefunden.');
                     for(const {m,p,qty,description:lineDescription} of lines) {
                         let mid=m.id;
                         if(m._dn){
@@ -242,7 +242,17 @@
         let added=0, adding=false;
         const overlay=projectId!=null?showModal('Material zum Projekt','<div class="pc-host"></div>',null,()=>{if(added)app.reloadProject(projectId);},{wide:true}):null;
         const done=overlay?.querySelector('.cancel-btn');
-        if(done)done.textContent='Zurück zum Projekt';
+        const projectAction=done?document.createElement('button'):null;
+        let reviewing=false;
+        if(done){
+            done.textContent='Zurück zum Projekt';
+            done.parentElement.classList.add('pc-project-actions');
+            projectAction.type='button';
+            projectAction.className='btn btn-primary pc-project-action';
+            projectAction.dataset.pcProjectAction='';
+            projectAction.hidden=true;
+            done.after(projectAction);
+        }
         if(overlay) overlay.querySelector('.pc-host').append(shell);
         else contentArea.replaceChildren(shell);
         shell.innerHTML='<p>Katalog wird geladen …</p>';
@@ -356,8 +366,12 @@
                 ?'<img loading="lazy" alt="'+escapeHtml(r.name)+'" src="'+escapeHtml(url)+'">':'';
             return '<div class="pc-card-image"'+attrs+'>'+ (img||guide.symbol(m,r.parts?'set':r.split))+'</div>';
         };
+        const selectedRoom=()=>roomId??f('room')?.value;
+        const roomRecord=()=>rooms.find(r=>String(r.id)===String(selectedRoom()));
         const saveToProject=projectId==null?null:async(lines,description)=>{
-            const target=roomId??(f('room')?.value?parseId(f('room').value):null);
+            const roomKey=selectedRoom();
+            const target=roomKey==null||roomKey===''?null:roomRecord()?.id;
+            if(target===undefined)throw Error('Der ausgewählte Raum ist nicht mehr verfügbar.');
             if(adding)throw Error('Die vorherige Auswahl wird noch gespeichert.');
             adding=true;if(done)done.disabled=true;
             try{
@@ -422,6 +436,7 @@
             return pp.every(v=>Number.isFinite(v)&&v>0)?round(pp.reduce((a,b)=>a+b,0)):null;
         }
         function addSelection(lines,combination=null){
+            if(adding)throw Error('Die Auswahl wird gerade gespeichert.');
             if(!lines.length||!lines.every(({m,qty})=>canPick(m)&&Number.isFinite(qty)&&qty>0)){
                 throw Error('Ein Artikel hat keinen bestätigten Preis oder keine eindeutige Einheit.');
             }
@@ -432,14 +447,19 @@
                 const k=purchaseKey(m), prev=basket.get(k);
                 basket.set(k,{m,qty:(prev?.qty||0)+qty});
             }
+            if(projectAction){reviewing=false;basketHost.hidden=true;}
             drawBasket();
-            showToast('Zur Auswahl hinzugefügt.','success');
+            showToast(projectAction?'Ausgewählt. Unten weiter mit „Auswahl prüfen“.':'Zur Auswahl hinzugefügt.','success');
         }
         const basketLines=preview=>[...basket.values()].flatMap(x=>x.combination?x.lines.map(l=>({...l,description:x.combination})):[x]).map(l=>({...l,p:apply(l.m,preview)}));
         function drawBasket(){
             f('basket').hidden=!basket.size;
             f('basket').textContent='Auswahl ('+basket.size+')';
-            if(!basket.size)basketHost.hidden=true;
+            if(!basket.size){basketHost.hidden=true;reviewing=false;}
+            if(projectAction){
+                projectAction.hidden=!basket.size;
+                projectAction.textContent=reviewing?'Ins Projekt übernehmen':'Auswahl prüfen ('+basket.size+')';
+            }
             const list=basketLines(true), total=seriesApi?.total(list)??0;
             const listText=[...basket.values()].map((item,i)=>{
                 const lines=item.combination?item.lines:[item];
@@ -452,13 +472,35 @@
                     escapeHtml(sum>0?formatCurrency(sum):'Preis prüfen')+'</strong><button type="button" class="btn btn-outline btn-sm" data-pc-unselect="'+i+
                     '">Entfernen</button></li>';
             }).join('');
-            basketHost.innerHTML='<h3>Deine Auswahl</h3><ul>'+listText+'</ul><p><strong data-pc-basket-total>'+escapeHtml(formatCurrency(total))+
+            basketHost.innerHTML='<h3 tabindex="-1">Deine Auswahl</h3>'+
+                (projectAction?'<p data-pc-destination>Ziel: '+escapeHtml(roomRecord()?.name||(selectedRoom()?'Raum nicht verfügbar':'Ganzes Projekt'))+'</p>':'')+
+                '<ul>'+listText+'</ul><p><strong data-pc-basket-total>'+escapeHtml(formatCurrency(total))+
                 ' inkl. USt.</strong> · Materialauswahl, noch kein Angebot.</p>'+
-                (projectId!=null?'<button type="button" class="btn btn-primary" data-pc-apply-basket>In dieses Projekt übernehmen</button>':
+                (projectId!=null?'<small>Menge prüfen und unten ins Projekt übernehmen.</small>':
                     '<button type="button" class="btn btn-primary" data-pc-choose-project>Projekt auswählen und übernehmen</button><div class="pc-basket-project"></div>');
         }
-        f('basket').addEventListener('click',()=>{basketHost.hidden=!basketHost.hidden;if(!basketHost.hidden){drawBasket();basketHost.scrollIntoView({block:'nearest'});}});
+        function openBasket(){
+            if(!basket.size)return;
+            reviewing=true;
+            basketHost.hidden=false;
+            drawBasket();
+            basketHost.querySelector('h3')?.focus({preventScroll:true});
+            basketHost.scrollIntoView({block:'start'});
+        }
+        f('basket').addEventListener('click',()=>{
+            if(basketHost.hidden)openBasket();
+            else{basketHost.hidden=true;reviewing=false;drawBasket();}
+        });
+        projectAction?.addEventListener('click',()=>{
+            if(reviewing)saveBasket(projectAction);
+            else openBasket();
+        });
+        f('room')?.addEventListener('change',()=>{
+            const label=basketHost.querySelector('[data-pc-destination]');
+            if(label)label.textContent='Ziel: '+(roomRecord()?.name||'Ganzes Projekt');
+        });
         basketHost.addEventListener('change',e=>{
+            if(adding)return;
             const input=e.target.closest('[data-pc-quantity]');if(!input)return;
             const key=[...basket.keys()][Number(input.dataset.pcQuantity)], item=basket.get(key), qty=n(input.value);
             if(!item||item.combination)return;
@@ -474,6 +516,7 @@
             if(total)total.textContent=formatCurrency(seriesApi.total(basketLines(true)))+' inkl. USt.';
         });
         basketHost.addEventListener('click',async e=>{
+            if(adding)return;
             const remove=e.target.closest('[data-pc-unselect]');
             if(remove){const k=[...basket.keys()][Number(remove.dataset.pcUnselect)];basket.delete(k);drawBasket();return;}
             const choose=e.target.closest('[data-pc-choose-project]');
@@ -492,7 +535,10 @@
                 return;
             }
             const save=e.target.closest('[data-pc-apply-basket]');
-            if(!save||adding||!basket.size)return;
+            if(save)await saveBasket(save);
+        });
+        async function saveBasket(save){
+            if(adding||!basket.size)return;
             save.disabled=true;
             try{
                 const lines=basketLines(false);
@@ -506,8 +552,10 @@
                     showToast('Auswahl zum Projekt hinzugefügt.','success');
                 }
                 basket.clear();drawBasket();
-            }catch(e){showToast(e.message||'Auswahl nicht übernommen.','error');save.disabled=false;}
-        });
+                if(projectAction&&overlay.isConnected)done.focus({preventScroll:true});
+            }catch(e){showToast(e.message||'Auswahl nicht übernommen.','error');}
+            finally{save.disabled=false;}
+        }
         function customerCards(matches){
             const groups=seriesApi.group(matches);
             const shownGroups=groups.slice(0,shown).map(g=>({...g,visible:g.rows.slice(0,seriesLimits.get(g.title)||24)}));

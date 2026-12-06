@@ -8,10 +8,10 @@ import mimetypes
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parents[1]
 PID='00000000-0000-4000-8000-000000000001'
-RID='00000000-0000-4000-8000-000000000003'
+RID='1001'
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=environ.get('KTM_CHROMIUM','/usr/bin/chromium'), args=['--no-sandbox','--disable-dev-shm-usage','--no-zygote'])
-    page=browser.new_page(viewport={'width':390,'height':844})
+    page=browser.new_page(viewport={'width':int(environ.get('KTM_TEST_WIDTH','390')),'height':760})
     errors=[]
     page.on('pageerror',lambda e: errors.append(str(e)))
     def route_local(route):
@@ -31,7 +31,7 @@ with sync_playwright() as pw:
       const customerId='00000000-0000-4000-8000-000000000002';
       await db.addLocalOnly('customers',{id:customerId,firstName:'KTM',lastName:'Test'});
       await db.addLocalOnly('projects',{id:projectId,title:'Projekt Katalog Test',customerId,status:'Neu'});
-      await db.addLocalOnly('rooms',{id:'00000000-0000-4000-8000-000000000003',projectId,name:'Wohnzimmer'});
+      await db.addLocalOnly('rooms',{id:'1001',projectId,name:'Wohnzimmer'});
       for(const [id,name,val] of [['zero','SELTENER NULL ARTIKEL',0],['AA09SP.NS1','LG AA09SP Innengerät',100],['AA09SP.U18','LG AA09SP Außengerät',200]]) await db.addLocalOnly('materials',{id,articleNumber:id,name,sellingPrice:val,unit:'Stk',category:val?'Klimageräte':'Montage'});
       app.navigate('projects',projectId);
     }"""
@@ -83,11 +83,18 @@ with sync_playwright() as pw:
     assert panel.locator('[data-pc=vk]').count()==0
     panel.locator('.pc-series-model').get_by_text('19,20',exact=False).wait_for()
     panel.get_by_role('button',name='Zur Auswahl',exact=True).click()
-    panel.get_by_role('button',name='Auswahl (1)').click()
+    actions=page.locator('.pc-project-actions')
+    review=actions.get_by_role('button',name='Auswahl prüfen (1)',exact=True)
+    # The only scrollable part is the modal body. The next action stays in the viewport.
+    page.locator('.modal-body').filter(has=panel).evaluate('(el)=>{el.scrollTop=el.scrollHeight}')
+    assert review.is_visible() and review.bounding_box()['y']+review.bounding_box()['height']<=760
+    assert page.evaluate("async()=> (await db.getAll('projectMaterials')).length")==0
+    review.click()
+    assert panel.locator('[data-pc-destination]').inner_text()=='Ziel: Wohnzimmer'
     qty=panel.locator('[data-pc-quantity]')
     qty.fill('3')
     qty.blur()
-    panel.get_by_role('button',name='In dieses Projekt übernehmen',exact=True).click()
+    actions.get_by_role('button',name='Ins Projekt übernehmen',exact=True).click()
     panel.get_by_text('1 Position hinzugefügt.',exact=False).wait_for()
     first=page.evaluate("async()=>{const [p]=await db.getAll('projectMaterials');return [p._ktmCatalogEkNet,p.price,p.quantity,p.roomId]}")
     assert first==[14,24,3,RID],first
@@ -100,7 +107,7 @@ with sync_playwright() as pw:
     set_row=panel.locator('.pc-series-model').filter(has_text='AA09SP.NS1 + AA09SP.U18')
     set_row.get_by_role('button',name='Zur Auswahl',exact=True).click()
     panel.get_by_role('button',name='Auswahl (2)').click()
-    panel.get_by_role('button',name='In dieses Projekt übernehmen',exact=True).click()
+    actions.get_by_role('button',name='Ins Projekt übernehmen',exact=True).click()
     panel.get_by_text('3 Positionen hinzugefügt.',exact=False).wait_for()
     page.get_by_role('button',name='Zurück zum Projekt',exact=True).click()
     page.locator('.pc-host').wait_for(state='detached')
@@ -155,7 +162,7 @@ with sync_playwright() as pw:
     assert page.locator('#matPriceF').input_value()=='priced'
     page.locator('#matPriceF').select_option('missing')
     page.get_by_text('SELTENER NULL ARTIKEL',exact=True).wait_for()
-    assert page.get_by_text('Preis fehlt ✎',exact=True).is_visible()
+    assert page.get_by_text('Preis fehlt',exact=True).is_visible()
     assert page.evaluate("async()=>!!(await db.get('materials','zero'))")
     page.evaluate("app.navigate('settings','catalog-lists')")
     page.get_by_text('Katalogunterlagen und lokale Produktfotos',exact=True).click()
@@ -206,7 +213,7 @@ with sync_playwright() as pw:
     assert result==[.01,178.8,'Arbeitsleistung'],result
     assert not errors,errors
     page.evaluate("app.navigate('calc')")
-    page.get_by_role('heading',name='Schnellberechnung · Standardmontage',exact=True).wait_for()
+    page.get_by_role('heading',name='Schnellberechnung',level=2,exact=True).wait_for()
     assert page.locator('#ktmStdDiscount').input_value()=='1'
-    print('OK 390 px: Projektkatalog, Nullpreisfilter, EK 30% gespeichert, VK separat, Kanal übernommen, LG-Paar atomar und unzulässiges 4×5 kW geprüft.')
+    print('OK: Projektkatalog, Nullpreisfilter, EK 30% gespeichert, VK separat, Kanal übernommen, LG-Paar atomar und unzulässiges 4×5 kW geprüft.')
     browser.close()

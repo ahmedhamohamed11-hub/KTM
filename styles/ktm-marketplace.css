@@ -204,3 +204,7 @@
 .ktm-quote-electric label[hidden]{display:none}
 .ktm-quick-montage{border-top:1px solid var(--border);margin-top:.7rem;padding-top:.7rem}
 .ktm-quick-montage>label{font-weight:700}
+
+.pc-project-actions{flex-wrap:wrap}
+.pc-project-actions .pc-project-action[hidden]{display:none}
+@media(max-width:480px){.pc-project-actions{gap:.4rem;padding-inline:.75rem}.pc-project-actions .btn{flex:1 1 auto}}
