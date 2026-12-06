@@ -114,7 +114,7 @@ with sync_playwright() as pw:
  f('confirm').check()
  assert f('commit').is_disabled()
  f('draft').click()
- page.get_by_text('Multi-Split-Entwurf gespeichert.',exact=False).wait_for()
+ page.get_by_text('Multi-Split-Entwurf gespeichert.',exact=False).last.wait_for()
  page.locator('#projectDetail').get_by_role('heading',name='Klima – Anna Test').wait_for()
  assert page.evaluate("async()=> (await db.getAll('projectMaterials')).length")==0
  pid=page.evaluate("async()=> (await db.getAll('projects'))[0].id")
@@ -169,7 +169,7 @@ with sync_playwright() as pw:
  assert f('customerId').input_value()==CID
  assert page.locator('.kq-rooms .kq-room').count()==2
  f('draft').click()
- page.get_by_text('Multi-Split-Entwurf gespeichert.',exact=False).wait_for()
+ page.get_by_text('Multi-Split-Entwurf gespeichert.',exact=False).last.wait_for()
  page.locator('#projectDetail').get_by_role('heading',name='Klima – Kunde Bestand').wait_for()
  assert page.evaluate("async()=> (await db.getAll('customers')).length")==2
  page.evaluate("app.navigate('calc')")

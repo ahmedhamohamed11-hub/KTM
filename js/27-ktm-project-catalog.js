@@ -95,6 +95,14 @@
     };
     const isSchiessl = m => m?._dn===true || m?.supplier==='Schiessl' || /^Schiessl DATANORM /i.test(m?.notes||'');
     const priceLabel = x => x == null ? 'nicht hinterlegt' : formatCurrency(x);
+    const isOutside=(r,project)=>!!r&&(r.tech?.ktmSingleOutdoorFor!=null||r.tech?.ktmQuattroOutdoor===true||
+        r.tech?.ktmCatalogMultiOutdoor===true||String(project?.calcData?.quattro?.outdoorRoomId)===String(r.id)||
+        /^au(?:ß|ss)engerät(?:$|[ .·-])/i.test(clean(r.name)));
+    const isMulti=(project,rooms)=>!!project?.calcData?.quattro||rooms.some(r=>r.tech?.ktmQuattroOutdoor===true||r.tech?.ktmCatalogMultiOutdoor===true);
+    const lookupRoom=(rows,id)=>rows.find(r=>String(r.id)===String(id));
+    const outdoorMaterial=m=>Boolean(root.ktmMounting?.kind(m)||root.ktmElectrical?.cable(m)||
+        /^(?:strom[ -]?)?zuleitung\b/i.test(clean(m?.name)));
+
     async function addLines(pid,room,lines,quote,discounts) {
         if (lines.some(l=>l.m.priceBasis===100)) throw Error('Bitte Gebinde und Stückpreis zuerst im Materialstamm prüfen.');
         if (!lines.length || lines.some(l=>!l.p || l.p.s<=0 || !Number.isFinite(l.qty) || l.qty<=0)) throw Error('Bitte Menge und einen gültigen Verkaufspreis prüfen.');
@@ -107,13 +115,56 @@
             tx.oncomplete=resolve;
             tx.onabort=()=>reject(failure||tx.error||Error('Speichern abgebrochen.'));
             const current=tx.objectStore('projects').get(pid);
-            const roomCheck=room?tx.objectStore('rooms').get(room):null;
+            const roomStore=tx.objectStore('rooms');
+            const projectRooms=roomStore.index('projectId').getAll(pid);
             const catalogue=mats.getAll();
             catalogue.onsuccess=()=>{
                 try {
                     if(!current.result)throw Error('Projekt nicht gefunden.');
-                    if(room&&String(roomCheck.result?.projectId)!==String(pid))throw Error('Raum nicht gefunden.');
-                    for(const {m,p,qty,description:lineDescription} of lines) {
+                    const snapshot=projectRooms.result;
+                    const scoped=room==null?null:lookupRoom(snapshot,room);
+                    if(room!=null&&!scoped)throw Error('Raum nicht gefunden.');
+                    const customersProject=current.result;
+                    const usedNames=new Set(snapshot.map(r=>searchKey(r.name)));
+                    const taken=new Set(), slots=new Map();
+                    let outdoorGroup;
+                    const makeRoom=(base,tech={})=>{
+                        let name=base;
+                        for(let i=2;usedNames.has(searchKey(name));i++)name=base+' '+i;
+                        usedNames.add(searchKey(name));
+                        const row={id:generateUUID(),projectId:pid,name,tech,createdAt:now,updatedAt:now,_synced:false};
+                        roomStore.add(row);
+                        return row.id;
+                    };
+                    for(const {m,p,qty,description:lineDescription,placement,roomId:assigned,roomNumber,roomSlot} of lines) {
+                        let dest=scoped?.id??null;
+                        if(placement==='outside'){
+                            const outdoor=assigned==null?null:lookupRoom(snapshot,assigned);
+                            if(assigned!=null&&(!isOutside(outdoor,customersProject)||outdoor.tech?.ktmSingleOutdoorFor!=null))
+                                throw Error('Außengerätbereich nicht mehr verfügbar. Bitte Auswahl erneut öffnen.');
+                            if(outdoorGroup==null){
+                                outdoorGroup=outdoor?.id??makeRoom('Außengerät',{ktmCatalogMultiOutdoor:true,devManufacturer:m.manufacturer||'',devModel:m.articleNumber||m.name});
+                                if(outdoor&&!outdoor.tech?.ktmCatalogMultiOutdoor){
+                                    roomStore.put({...outdoor,tech:{...outdoor.tech,ktmCatalogMultiOutdoor:true},updatedAt:now,_synced:false});
+                                }
+                            }else throw Error('Bitte immer eine Multi-Split-Kombination auf einmal übernehmen.');
+                            dest=outdoorGroup;slots.set(0,dest);
+                        }else if(placement==='indoor'){
+                            const indoor=assigned==null?null:lookupRoom(snapshot,assigned);
+                            if(assigned!=null&&(!indoor||isOutside(indoor,customersProject)))
+                                throw Error('Das Zimmer ist nicht mehr verfügbar oder ist ein Außengerätbereich.');
+                            dest=indoor?.id??makeRoom('Zimmer '+roomNumber);
+                            if(taken.has(String(dest)))throw Error('Bitte für jedes Innengerät ein anderes Zimmer wählen.');
+                            taken.add(String(dest));slots.set(roomNumber,dest);
+                        }else if(placement==='accessory'){
+                            dest=slots.get(roomSlot);
+                            if(dest==null)throw Error('Bitte das Zubehör einem Zimmer oder dem Außengerät zuordnen.');
+                            if(outdoorMaterial(m)&&roomSlot!==0)throw Error('Zuleitung und Konsole gehören zum Außengerät.');
+                        }else if(!scoped&&(isMulti(customersProject,snapshot)||lines.some(l=>l.placement))){
+                            throw Error('Bitte für das Material ein Zimmer oder den Außengerätbereich auswählen.');
+                        }else if(isMulti(customersProject,snapshot)&&scoped&&!isOutside(scoped,customersProject)&&outdoorMaterial(m)){
+                            throw Error('Zuleitung und Konsole gehören zum Außengerät.');
+                        }
                         let mid=m.id;
                         if(m._dn){
                             const aliases=catalogue.result.filter(x=>textCode(x.articleNumber)===textCode(m.articleNumber));
@@ -122,9 +173,11 @@
                             if(!mid){
                                 mid=generateUUID();
                                 const description=m.priceBasis===100?'DATANORM-Preiseinheit: 100 Stück':m.bundleLength?'1 Stange = '+m.bundleLength+' m':'';
-                                mats.add({id:mid,name:m.name,articleNumber:m.articleNumber,category:m.category,manufacturer:m.manufacturer,
+                                const imported={id:mid,name:m.name,articleNumber:m.articleNumber,category:m.category,manufacturer:m.manufacturer,
                                     unit:m.unit,size:m.size||'',bauart:m.bauart||'',bundleLength:m.bundleLength||0,sellingPrice:p.list,
-                                    priceIncludesVat:false,notes:m.listPriceSource,description,createdAt:now,updatedAt:now,_synced:false});
+                                    priceIncludesVat:false,notes:m.listPriceSource,description,createdAt:now,updatedAt:now,_synced:false};
+                                mats.add(imported);
+                                catalogue.result.push(imported);
                             }
                         }else if(m._clima){
                             const existing=root.ktmClimastore.match(m,catalogue.result);
@@ -135,7 +188,7 @@
                             if(!stored||!valid(stored)||!clean(stored.unit)||ktmCatalogKey(stored)!==ktmCatalogKey(m)||
                                 ktmCatalogConflicts(same,discounts).size||round(matNetto(stored))!==round(p.list))throw Error('Material hat sich geändert. Bitte den Katalog erneut öffnen.');
                         }
-                        pm.add({id:generateUUID(),projectId:pid,materialId:mid,roomId:room||null,quantity:qty,
+                        pm.add({id:generateUUID(),projectId:pid,materialId:mid,roomId:dest,quantity:qty,
                             unit:m.unit,price:p.sg,priceIncludesVat:true,_ktmCatalogEkNet:p.e,
                             note:m._clima?'Climastore-Listenpreis · '+m.bauart:(lineDescription||quote||''),size:m.size||'',createdAt:now,updatedAt:now,_synced:false});
                     }
@@ -224,14 +277,12 @@
             summary.textContent='Konkrete LG-Auswahl: '+order.join(' + ')+'.'+(matched.some(m=>!m)?' Für mindestens ein Gerätemodell fehlt ein eindeutiger Preis.':'');
             box.append(summary);
             if(matched.some(m=>!m)||!save)return;
-            const lines=[...new Set(order)].map(id=>{
-                const m=matched[order.indexOf(id)];return {m,p:apply(m,false),qty:order.filter(y=>y===id).length};
-            });
+            const lines=matched.map(m=>({m,p:apply(m,false),qty:1}));
             const b=document.createElement('button');
             b.type='button'; b.className='btn btn-primary';b.textContent='Kombination übernehmen';
             b.addEventListener('click',async()=>{
                 b.disabled=true;
-                try {await save(lines,'LG Multi-Split: '+order.join(' + '));}catch(e){showToast(e.message,'error');b.disabled=false;}
+                try {await save(lines,'LG Multi-Split: '+order.join(' + '),matched);}catch(e){showToast(e.message,'error');b.disabled=false;}
             });
             box.append(b);
         }
@@ -256,9 +307,9 @@
         if(overlay) overlay.querySelector('.pc-host').append(shell);
         else contentArea.replaceChildren(shell);
         shell.innerHTML='<p>Katalog wird geladen …</p>';
-        const [allMaterials,discounts,raw,rooms,buyerDiscount,clima,materialCatalogue]=await Promise.all([
+        const [allMaterials,discounts,raw,rooms,buyerDiscount,clima,materialCatalogue,currentProject]=await Promise.all([
             db.getAll('materials'),getDealerDiscounts(),ktmPrivatePrices.get('feed').catch(()=>null),
-            projectId==null?[]:db.getByIndex('rooms','projectId',projectId),getMaterialCustomerDiscount(),root.ktmClimastore.get().catch(()=>[]),root.ktmMaterialCatalog.load()
+            projectId==null?[]:db.getByIndex('rooms','projectId',projectId),getMaterialCustomerDiscount(),root.ktmClimastore.get().catch(()=>[]),root.ktmMaterialCatalog.load(),projectId==null?null:db.get('projects',projectId)
         ]);
         const catalog=allMaterials.filter(materialCatalogue.isActive);
         const supplier=raw?{...raw,rows:raw.rows.map(row=>fromSupplier(row,raw.date))}:{rows:[],date:null,excluded:null};
@@ -293,7 +344,7 @@
           (projectId==null?'':'<p class="pc-added" aria-live="polite">Deine Auswahl kannst du direkt in dieses Projekt übernehmen.</p>')+'</header>'+
           showAreas+showSections+'<div class="pc-display-choices"><button type="button" class="btn btn-outline btn-sm" data-pc="build" aria-pressed="false">Multi-Split zusammenstellen</button><button type="button" class="btn btn-outline btn-sm" data-pc="basket" hidden>Auswahl (0)</button></div><div class="pc-basket" hidden></div>'+
           '<div class="pc-book-layout"><aside class="pc-book-sidebar"><div class="km-filters pc-filters"><label class="km-search">Suche<input type="search" data-km="q" placeholder="Modell, Serie, Leistung oder Artikelnummer"></label>'+
-          (projectId!=null&&roomId==null&&rooms.length?'<label>Raum<select data-pc="room"><option value="">Ganzes Projekt</option></select></label>':'')+
+          (projectId!=null&&roomId==null&&rooms.length?'<label>Raum<select data-pc="room"><option value="">'+(isMulti(currentProject,rooms)?'Zimmer oder Außengerät wählen …':'Ganzes Projekt')+'</option></select></label>':'')+
           '<label>Hersteller<select data-pc="brand"></select></label><div class="pc-brand-chips" aria-label="Hersteller auswählen"></div>'+
           '<label data-pc-split-label>Split-Typ<select data-pc="split"><option value="">Alle Geräte</option><option value="single">Single-Split</option><option value="multi">Multi-Split</option><option value="unknown">Zuordnung offen</option></select></label>'+
           '<label>Warengruppe<select data-pc="category"></select></label>'+
@@ -349,6 +400,15 @@
         let shown=36,active=[],redrawModel=null,pendingOutdoor=null,modelBuilder=false,area=sourcePreset==='technocold'?'technocold':f('source').value==='own'?'klima':'all',section='';
         if(area==='technocold')f('state').value='';
         const basket=new Map(), seriesLimits=new Map();
+        let globalTarget=null;
+        let globalRooms=[];
+        let hasGroupedRooms=isMulti(currentProject,rooms);
+        const scopeRooms=()=>projectId==null?globalRooms:rooms;
+        const scopeProject=()=>projectId==null?globalTarget:currentProject;
+        const assignedHeader=()=>roomId??f('room')?.value;
+        const groupPick=new Map();
+        let basketCopy=0;
+        const comboItem=()=>[...basket.values()].find(x=>x.combination);
         let basketGroups=[];
         const basketHost=shell.querySelector('.pc-basket');
         const pictureSource=r=>{
@@ -366,8 +426,8 @@
                 ?'<img loading="lazy" alt="'+escapeHtml(r.name)+'" src="'+escapeHtml(url)+'">':'';
             return '<div class="pc-card-image"'+attrs+'>'+ (img||guide.symbol(m,r.parts?'set':r.split))+'</div>';
         };
-        const selectedRoom=()=>roomId??f('room')?.value;
-        const roomRecord=()=>rooms.find(r=>String(r.id)===String(selectedRoom()));
+        const selectedRoom=()=>basketHost.querySelector('[data-pc-target-room]')?.value??assignedHeader();
+        const roomRecord=()=>lookupRoom(scopeRooms(),selectedRoom());
         const saveToProject=projectId==null?null:async(lines,description)=>{
             const roomKey=selectedRoom();
             const target=roomKey==null||roomKey===''?null:roomRecord()?.id;
@@ -377,6 +437,18 @@
             try{
                 await addLines(projectId,target,lines,description,discounts);
                 added+=lines.length;
+                if(lines.some(l=>l.placement)){
+                    hasGroupedRooms=true;
+                    const refreshed=await db.getByIndex('rooms','projectId',projectId).catch(()=>null);
+                    if(refreshed){
+                        rooms.splice(0,rooms.length,...refreshed);
+                        if(f('room')){
+                            const value=f('room').value;
+                            f('room').replaceChildren(new Option('Zimmer oder Außengerät wählen …',''),...rooms.map(r=>new Option(r.name||'Raum',String(r.id))));
+                            f('room').value=value;
+                        }
+                    }
+                }
                 if(!overlay.isConnected){app.reloadProject(projectId);return;}
                 shell.querySelector('.pc-added').textContent=added+' Position'+(added===1?'':'en')+' hinzugefügt. Wähle weitere Artikel oder geh zurück zum Projekt.';
                 showToast('Zum Projekt hinzugefügt.','success');
@@ -435,21 +507,70 @@
             const pp=parts.map(m=>apply(m)?.sg);
             return pp.every(v=>Number.isFinite(v)&&v>0)?round(pp.reduce((a,b)=>a+b,0)):null;
         }
-        function addSelection(lines,combination=null){
+        function addSelection(lines,combination=null,order=null){
             if(adding)throw Error('Die Auswahl wird gerade gespeichert.');
             if(!lines.length||!lines.every(({m,qty})=>canPick(m)&&Number.isFinite(qty)&&qty>0)){
                 throw Error('Ein Artikel hat keinen bestätigten Preis oder keine eindeutige Einheit.');
             }
             if(combination){
-                const k='multi:'+lines.map(({m,qty})=>purchaseKey(m)+'*'+qty).join('|');
-                if(!basket.has(k))basket.set(k,{combination,lines});
+                if(!Array.isArray(order)||order.length<3||order.length>6)throw Error('Die Zimmerzuordnung der Kombination fehlt.');
+                const prior=[...basket].find(([,x])=>x.combination);
+                const k='multi:'+order.map(purchaseKey).join('|');
+                if(prior&&prior[0]!==k)throw Error('Bitte die vorhandene Kombination zuerst übernehmen oder aus der Auswahl entfernen.');
+                if(!basket.has(k))basket.set(k,{combination,lines,order});
+
             }else for(const {m,qty} of lines){
                 const k=purchaseKey(m), prev=basket.get(k);
-                basket.set(k,{m,qty:(prev?.qty||0)+qty});
+                basket.set(k,{...prev,m,qty:(prev?.qty||0)+qty});
             }
             if(projectAction){reviewing=false;basketHost.hidden=true;}
             drawBasket();
             showToast(projectAction?'Ausgewählt. Unten weiter mit „Auswahl prüfen“.':'Zur Auswahl hinzugefügt.','success');
+        }
+        function roomControls(item){
+            if(!scopeProject())return '<small>Wähle zuerst ein Zielprojekt, dann kannst du die Zimmer zuordnen.</small>';
+            const scope=scopeRooms(), outs=scope.filter(r=>isOutside(r,scopeProject())&&r.tech?.ktmSingleOutdoorFor==null);
+            const indoors=scope.filter(r=>!isOutside(r,scopeProject()));
+            const opt=(value,name,selected)=>'<option value="'+escapeHtml(String(value))+'" '+(String(value)===String(selected)?'selected':'')+'>'+escapeHtml(name)+'</option>';
+            const preset=groupPick.get(String(scopeProject().id))||{};
+            return '<div class="pc-room-plan">'+item.order.map((m,i)=>{
+                const available=i===0?outs:indoors;
+                const current=preset[i]??(i===0?(outs.length===1?String(outs[0].id):''):(indoors[i-1]?.id??''));
+                return '<label>'+escapeHtml(i===0?'Außengerät · '+m.name:'Innengerät '+i+' · '+m.name)+
+                    '<select data-pc-placement="'+i+'">'+opt('',i===0?'Neuen Außengerätbereich anlegen':'Neues Zimmer '+i+' anlegen',current)+
+                    available.map(r=>opt(r.id,r.name||'Raum',current)).join('')+'</select></label>';
+            }).join('')+'<small>Ordne zusätzlich ausgewählte Kabel, Rohre und Zubehör unten ihrem Zimmer oder dem Außengerät zu.</small></div>';
+        }
+        function accessoryControl(item,i){
+            const combo=comboItem();
+            if(item.combination||!combo)return '';
+            if(outdoorMaterial(item.m))return '<small>Bereich: Außengerät</small>';
+            return '<label class="pc-room-plan">Zubehör hinzufügen zu<select data-pc-accessory="'+i+'"><option value="">Bereich wählen …</option>'+
+                combo.order.map((m,slot)=>'<option value="'+slot+'" '+(slot===item.roomSlot?'selected':'')+'>'+
+                    escapeHtml(slot===0?'Außengerät':'Zimmer '+slot)+'</option>').join('')+
+                '</select></label><button type="button" class="btn btn-outline btn-sm" data-pc-extra-room="'+i+'">Für weiteres Zimmer auswählen</button>';
+        }
+        function projectLines(){
+            const combo=comboItem();
+            if(!combo)return basketLines(false);
+            const slots=[...basketHost.querySelectorAll('[data-pc-placement]')];
+            if(slots.length!==combo.order.length)throw Error('Bitte die Zimmer der Kombination im Zielprojekt prüfen.');
+            const other=[...basket.values()].filter(x=>!x.combination).map(x=>outdoorMaterial(x.m)?{...x,roomSlot:0}:x);
+            if(other.some(x=>!Number.isInteger(x.roomSlot)||x.roomSlot<0||x.roomSlot>=combo.order.length))
+                throw Error('Bitte zusätzliches Material einem Zimmer oder dem Außengerät zuordnen.');
+            const key=[...other].map(x=>purchaseKey(x.m)+':'+x.roomSlot);
+            if(new Set(key).size!==key.length)throw Error('Dasselbe Zubehör steht zweimal im gleichen Bereich. Bitte die Menge in einer Position zusammenfassen.');
+            return [...combo.order.map((m,i)=>({m,p:apply(m,false),qty:1,placement:i?'indoor':'outside',
+                roomId:slots[i].value||null,roomNumber:i,description:combo.combination})),
+                ...other.map(x=>({...x,p:apply(x.m,false),placement:'accessory'}))];
+        }
+        function targetRoomControl(){
+            const scope=scopeRooms();
+            const required=hasGroupedRooms||isMulti(scopeProject(),scope);
+            if(roomId!=null||!scope.length&&!required||[...basket.values()].some(x=>x.combination))return '';
+            const value=selectedRoom()||assignedHeader()||'';
+            return '<label>Material hinzufügen zu<select data-pc-target-room><option value="">'+(required?'Zimmer oder Außengerät wählen …':'Ganzes Projekt')+'</option>'+
+                scope.map(r=>'<option value="'+escapeHtml(String(r.id))+'" '+(String(r.id)===String(value)?'selected':'')+'>'+escapeHtml(r.name||'Raum')+'</option>').join('')+'</select></label>';
         }
         const basketLines=preview=>[...basket.values()].flatMap(x=>x.combination?x.lines.map(l=>({...l,description:x.combination})):[x]).map(l=>({...l,p:apply(l.m,preview)}));
         function drawBasket(){
@@ -468,16 +589,17 @@
                 const decimalQty=!item.combination&&/^(?:m|kg|l|liter)$/i.test(item.m.unit);
                 const quantity=item.combination?'':'<label class="pc-basket-quantity"><span>'+escapeHtml(item.m.unit)+'</span><input type="number" aria-label="Menge für '+
                     escapeHtml(item.m.name)+'" data-pc-quantity="'+i+'" min="'+(decimalQty?'0.01':'1')+'" step="'+(decimalQty?'any':'1')+'" value="'+item.qty+'"></label>';
-                return '<li><span>'+(item.combination?'<strong>Geprüfte Multi-Split-Kombination</strong><br>':'')+listing+'</span>'+quantity+'<strong data-pc-basket-amount>'+
+                return '<li><div class="pc-basket-entry">'+(item.combination?'<strong>Geprüfte Multi-Split-Kombination</strong><br>':'')+listing+(item.combination?roomControls(item):accessoryControl(item,i))+'</div>'+quantity+'<strong data-pc-basket-amount>'+
                     escapeHtml(sum>0?formatCurrency(sum):'Preis prüfen')+'</strong><button type="button" class="btn btn-outline btn-sm" data-pc-unselect="'+i+
                     '">Entfernen</button></li>';
             }).join('');
+            const targetControl=targetRoomControl();
             basketHost.innerHTML='<h3 tabindex="-1">Deine Auswahl</h3>'+
-                (projectAction?'<p data-pc-destination>Ziel: '+escapeHtml(roomRecord()?.name||(selectedRoom()?'Raum nicht verfügbar':'Ganzes Projekt'))+'</p>':'')+
+                (projectAction&&!list.some(l=>l.description)?'<p data-pc-destination>Ziel: '+escapeHtml(roomRecord()?.name||(hasGroupedRooms?'Bitte Raum wählen':'Ganzes Projekt'))+'</p>':'')+targetControl+
                 '<ul>'+listText+'</ul><p><strong data-pc-basket-total>'+escapeHtml(formatCurrency(total))+
                 ' inkl. USt.</strong> · Materialauswahl, noch kein Angebot.</p>'+
                 (projectId!=null?'<small>Menge prüfen und unten ins Projekt übernehmen.</small>':
-                    '<button type="button" class="btn btn-primary" data-pc-choose-project>Projekt auswählen und übernehmen</button><div class="pc-basket-project"></div>');
+                    (globalTarget?'<p>Zielprojekt: '+escapeHtml(globalTarget.title||globalTarget.name||'Projekt')+'</p><button type="button" class="btn btn-primary" data-pc-apply-basket>Übernehmen</button> <button type="button" class="btn btn-outline" data-pc-choose-project>Zielprojekt ändern</button>':'<button type="button" class="btn btn-primary" data-pc-choose-project>Projekt auswählen und übernehmen</button>')+'<div class="pc-basket-project"></div>');
         }
         function openBasket(){
             if(!basket.size)return;
@@ -497,10 +619,25 @@
         });
         f('room')?.addEventListener('change',()=>{
             const label=basketHost.querySelector('[data-pc-destination]');
-            if(label)label.textContent='Ziel: '+(roomRecord()?.name||'Ganzes Projekt');
+            const input=basketHost.querySelector('[data-pc-target-room]');
+            if(input)input.value=f('room').value;
+            if(label)label.textContent='Ziel: '+(roomRecord()?.name||(hasGroupedRooms?'Bitte Raum wählen':'Ganzes Projekt'));
         });
         basketHost.addEventListener('change',e=>{
             if(adding)return;
+            if(e.target.matches('[data-pc-placement]')&&scopeProject()){
+                const key=String(scopeProject().id);
+                groupPick.set(key,{...groupPick.get(key),[e.target.dataset.pcPlacement]:e.target.value});
+            }
+            if(e.target.matches('[data-pc-accessory]')){
+                const item=[...basket.values()][Number(e.target.dataset.pcAccessory)];
+                if(item)item.roomSlot=e.target.value===''?null:Number(e.target.value);
+            }
+            if(e.target.matches('[data-pc-target-room]')){
+                const label=basketHost.querySelector('[data-pc-destination]');
+                if(label)label.textContent='Ziel: '+(roomRecord()?.name||(hasGroupedRooms?'Bitte Raum wählen':'Ganzes Projekt'));
+                if(f('room'))f('room').value=e.target.value;
+            }
             const input=e.target.closest('[data-pc-quantity]');if(!input)return;
             const key=[...basket.keys()][Number(input.dataset.pcQuantity)], item=basket.get(key), qty=n(input.value);
             if(!item||item.combination)return;
@@ -517,6 +654,12 @@
         });
         basketHost.addEventListener('click',async e=>{
             if(adding)return;
+            const duplicate=e.target.closest('[data-pc-extra-room]');
+            if(duplicate){
+                const item=[...basket.values()][Number(duplicate.dataset.pcExtraRoom)];
+                if(item?.m){basket.set('accessory-copy:'+(++basketCopy),{m:item.m,qty:1,roomSlot:null});drawBasket();}
+                return;
+            }
             const remove=e.target.closest('[data-pc-unselect]');
             if(remove){const k=[...basket.keys()][Number(remove.dataset.pcUnselect)];basket.delete(k);drawBasket();return;}
             const choose=e.target.closest('[data-pc-choose-project]');
@@ -525,12 +668,20 @@
                 try{
                     const projects=(await db.getAll('projects')).filter(p=>p.id!=null&&!p.archived);
                     const slot=basketHost.querySelector('.pc-basket-project');if(!slot?.isConnected)return;
-                    const label=document.createElement('label'), select=document.createElement('select'), save=document.createElement('button');
+                    const label=document.createElement('label'), select=document.createElement('select');
                     select.setAttribute('aria-label','Zielprojekt');select.add(new Option('Projekt wählen',''));
                     projects.sort((a,b)=>cn.compare(a.name||a.title||'',b.name||b.title||'')).forEach(p=>select.add(new Option(p.name||p.title||'Projekt',String(p.id))));
-                    save.type='button';save.className='btn btn-primary';save.dataset.pcApplyBasket='';save.disabled=true;save.textContent='Übernehmen';
-                    select.addEventListener('change',()=>{save.disabled=!select.value;});
-                    label.append(select);slot.replaceChildren(label,save);
+                    select.addEventListener('change',async()=>{
+                        const value=select.value;
+                        const project=projects.find(p=>String(p.id)===value);
+                        if(!project)return;
+                        try{
+                            const loaded=await db.getByIndex('rooms','projectId',project.id);
+                            if(!select.isConnected||select.value!==value)return;
+                            globalRooms=loaded;globalTarget=project;drawBasket();
+                        }catch(e){showToast(e.message||'Zimmerliste nicht verfügbar.','error');}
+                    });
+                    label.append(select);slot.replaceChildren(label);
                 }catch(e){showToast(e.message||'Projektliste nicht verfügbar.','error');choose.disabled=false;}
                 return;
             }
@@ -541,16 +692,18 @@
             if(adding||!basket.size)return;
             save.disabled=true;
             try{
-                const lines=basketLines(false);
+                const lines=projectLines();
                 if(lines.some(l=>!canPick(l.m)))throw Error('Bitte die Preise der Auswahl prüfen.');
                 if(saveToProject)await saveToProject(lines,'Auswahl aus dem Kundenkatalog');
                 else{
-                    const target=basketHost.querySelector('select[aria-label=Zielprojekt]')?.value;
+                    const target=globalTarget?.id;
                     if(!target)throw Error('Bitte ein Projekt auswählen.');
-                    adding=true;try{await addLines(parseId(target),null,lines,'Auswahl aus dem Kundenkatalog',discounts);}
+                    adding=true;try{await addLines(target,roomRecord()?.id??null,lines,'Auswahl aus dem Kundenkatalog',discounts);}
                     finally{adding=false;}
                     showToast('Auswahl zum Projekt hinzugefügt.','success');
                 }
+                if(scopeProject())groupPick.delete(String(scopeProject().id));
+                globalTarget=null;globalRooms=[];
                 basket.clear();drawBasket();
                 if(projectAction&&overlay.isConnected)done.focus({preventScroll:true});
             }catch(e){showToast(e.message||'Auswahl nicht übernommen.','error');}
@@ -626,7 +779,7 @@
                         const modelHost=document.createElement('div');multi.append(modelHost);
                         redrawModel=root.ktmModelCombination.mount(modelHost,candidates,{initialOutdoor:pendingOutdoor,priceOf:m=>
                             groups.get(ktmCatalogKey(m))&&ktmCatalogConflicts(groups.get(ktmCatalogKey(m)),discounts).size?null:apply(m),
-                            onApply:async (lines,description)=>{addSelection(lines,description);basketHost.hidden=false;drawBasket();basketHost.scrollIntoView({block:'nearest'});}});
+                            onApply:async (lines,description,order)=>{addSelection(lines,description,order);openBasket();}});
                         pendingOutdoor=null;
                         if(projectId!=null&&rooms.length){
                             const exp=document.createElement('details'), summary=document.createElement('summary'), legacy=document.createElement('div');
@@ -634,7 +787,7 @@
                             exp.addEventListener('toggle',()=>{if(exp.open&&!legacy.hasChildNodes())multiUI(legacy,id=>{
                                 const hits=candidates.filter(m=>guide.brand(m)==='LG'&&[m.articleNumber,m.model].some(v=>textCode(v)===id));
                                 return hits.length===1?hits[0]:null;
-                            },apply,saveToProject,rooms);});
+                            },apply,(lines,description,order)=>{addSelection(lines,description,order);openBasket();},rooms);});
                         }
                     }else multi.textContent='Die Kombination kann gerade nicht geprüft werden.';
                 }

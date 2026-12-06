@@ -130,11 +130,40 @@ with sync_playwright() as pw:
     assert not panel.get_by_role('button',name='Kombination übernehmen').is_visible()
     panel.locator('[data-pc=load]').fill('7')
     panel.get_by_role('button',name='Kombination übernehmen').click()
-    panel.get_by_text('2 Positionen hinzugefügt.',exact=False).wait_for()
+    plan=panel.locator('[data-pc-placement]')
+    assert plan.count()==5 and plan.nth(1).input_value()==RID
+    plan.nth(2).select_option(RID)
+    actions.get_by_role('button',name='Ins Projekt übernehmen',exact=True).click()
+    page.get_by_text('Bitte für jedes Innengerät ein anderes Zimmer wählen.',exact=False).wait_for()
+    assert page.evaluate("async()=> (await db.getAll('projectMaterials')).filter(x=>x.note.includes('Multi-Split')).length")==0
+    assert page.evaluate("async()=> (await db.getAll('rooms')).length")==1
+    plan.nth(2).select_option('')
+    panel.get_by_role('button',name='Zurück zum Katalog',exact=True).click()
+    panel.locator('[data-pc=source]').select_option('dn')
+    panel.locator('[data-km=q]').fill('723.6168')
+    panel.get_by_role('button',name='Zur Auswahl',exact=True).click()
+    actions.get_by_role('button',name='Auswahl prüfen (2)',exact=True).click()
+    cable=panel.locator('[data-pc-accessory]')
+    cable.first.select_option('1')
+    panel.get_by_role('button',name='Für weiteres Zimmer auswählen',exact=True).click()
+    cable.nth(1).select_option('2')
+    panel.locator('[data-pc-quantity]').nth(1).fill('2')
+    panel.locator('[data-pc-quantity]').nth(1).blur()
+    actions.get_by_role('button',name='Ins Projekt übernehmen',exact=True).click()
+    panel.get_by_text('7 Positionen hinzugefügt.',exact=False).wait_for()
+
     page.get_by_role('button',name='Zurück zum Projekt',exact=True).click()
     page.locator('.pc-host').wait_for(state='detached')
-    multi=page.evaluate("async()=> (await db.getAll('projectMaterials')).filter(x=>x.note.includes('Multi-Split')).map(x=>x.quantity).sort()")
-    assert multi==[1,4],multi
+    multi=page.evaluate("""async()=>{
+      const rooms=await db.getAll('rooms');
+      return (await db.getAll('projectMaterials')).filter(x=>x.note.includes('Multi-Split')).map(x=>[rooms.find(r=>r.id===x.roomId)?.name,x.quantity]).sort();
+    }""")
+    assert multi==[['Außengerät',1],['Wohnzimmer',1],['Zimmer 2',1],['Zimmer 3',1],['Zimmer 4',1]],multi
+    const_links=page.evaluate("""async()=>{
+      const rs=await db.getAll('rooms'), ms=await db.getAll('materials'), item=ms.find(m=>m.articleNumber==='723.6168');
+      return (await db.getAll('projectMaterials')).filter(l=>l.materialId===item.id).map(x=>[rs.find(r=>r.id===x.roomId)?.name,x.quantity]).sort();
+    }""")
+    assert const_links==[['Wohnzimmer',1],['Wohnzimmer',3],['Zimmer 2',2]],const_links
     page.locator('#projectDetail').get_by_role('button',name='Angebot',exact=True).click()
     offer=page.locator('.modal-overlay').filter(has=page.locator('#offerNumberInput'))
     offer.locator('#offerPosList').get_by_text('Optimal Duct',exact=False).first.wait_for()
@@ -147,7 +176,7 @@ with sync_playwright() as pw:
     assert page.evaluate('async()=>await getMaterialCustomerDiscount()')==20
     assert saved['purchasePriceNet']==14 and saved['price']==24 and saved['priceIncludesVat'] is True,saved
     page.evaluate("""async(projectId)=>{
-      const [x]=(await db.getByIndex('projectMaterials','projectId',projectId)).filter(p=>p._ktmCatalogEkNet===14);
+      const x=(await db.getByIndex('projectMaterials','projectId',projectId)).find(p=>p._ktmCatalogEkNet===14&&p.quantity===3);
       await db.add('projectMaterials',{...x,id:generateUUID(),quantity:1});
       await app.updateProjectMaterial(x.id,'price','27');
     }""",PID)
@@ -156,7 +185,7 @@ with sync_playwright() as pw:
       const [offer]=await db.getAll('offers');
       return [material.sellingPrice,(await db.getAll('projectMaterials')).filter(x=>x.materialId===material.id).map(x=>x.price).sort(),offer.positions.find(x=>x.articleNumber==='723.6168').price]
     }""")
-    assert safe==[20,[24,27],24],safe
+    assert safe==[20,[24,24,24,27],24],safe
     page.evaluate("app.navigate('materials')")
     page.locator('#matPriceF').wait_for()
     assert page.locator('#matPriceF').input_value()=='priced'

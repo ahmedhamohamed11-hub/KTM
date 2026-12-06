@@ -111,9 +111,12 @@ with sync_playwright() as pw:
     page.get_by_role('button',name='Projekt auswählen und übernehmen').click()
     page.get_by_role('combobox',name='Zielprojekt').select_option('demo-series-project')
     page.get_by_role('button',name='Übernehmen',exact=True).click()
-    page.wait_for_function("async()=> (await db.getAll('projectMaterials')).length===3")
-    qtys=page.evaluate("async()=>Object.fromEntries((await db.getAll('projectMaterials')).map(r=>[r.materialId,r.quantity]))")
-    assert qtys=={'series-screw':1,'series-outdoor':1,'series-indoor':2}
+    page.wait_for_function("async()=> (await db.getAll('projectMaterials')).length===4")
+    placed=page.evaluate("""async()=>{
+      const rooms=await db.getAll('rooms');
+      return (await db.getAll('projectMaterials')).map(r=>[r.materialId,r.quantity,rooms.find(x=>x.id===r.roomId)?.name??null]).sort();
+    }""")
+    assert placed==[['series-indoor',1,'Zimmer 1'],['series-indoor',1,'Zimmer 2'],['series-outdoor',1,'Außengerät'],['series-screw',1,None]],placed
     page.evaluate("openKtmProjectCatalog('demo-series-project')")
     current=page.locator('.modal-overlay').locator('.pc-book')
     current.locator('.pc-series-card').first.wait_for()

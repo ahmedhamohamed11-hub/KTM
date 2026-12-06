@@ -269,7 +269,7 @@
         if(saving||!apply.isConnected)return;
         saving=true;apply.disabled=true;
         try{
-          await onApply(lines,'Multi-Split: '+order.map(code).join(' + '));
+          await onApply(lines,'Multi-Split: '+order.map(code).join(' + '),order);
         }catch(e){applyBox.append(create('p',e?.message||'Die Kombination konnte nicht übernommen werden.'));}
         finally{saving=false;apply.disabled=false;}
       });

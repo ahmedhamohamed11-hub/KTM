@@ -1287,7 +1287,7 @@
                         const customer = customers.find(c => String(c.id) === String(project.customerId));
                         const quattro=project.calcData?.quattro;
                         const exteriorId=quattro?.outdoorRoomId;
-                        if(quattro&&window.__ktmQuattroGroupProject!==String(project.id)){
+                        if((quattro||(project.rooms||[]).some(r=>r.tech?.ktmCatalogMultiOutdoor===true))&&window.__ktmQuattroGroupProject!==String(project.id)){
                             window.__ktmQuattroGroupProject=String(project.id);
                             const v=window.__pmView=window.__pmView||{sort:'',dir:1};
                             v.groupBy='raum';
@@ -1298,7 +1298,7 @@
                             const rank=r=>{const i=order.indexOf(String(r.id));return i===-1?999:i;};
                             orderedRooms.sort((a,b)=>rank(a)-rank(b));
                         }
-                        const isOutdoor=r=>!!r&&(String(exteriorId)===String(r.id)||r.tech?.ktmSingleOutdoorFor!=null||r.tech?.ktmQuattroOutdoor===true);
+                        const isOutdoor=r=>!!r&&(String(exteriorId)===String(r.id)||r.tech?.ktmSingleOutdoorFor!=null||r.tech?.ktmQuattroOutdoor===true||r.tech?.ktmCatalogMultiOutdoor===true);
                         const indoorRooms=orderedRooms.filter(r=>!isOutdoor(r));
                         const cooling = calculateCoolingCapacity(indoorRooms);
                         const pm = allPM.filter(x => String(x.projectId) === String(project.id));

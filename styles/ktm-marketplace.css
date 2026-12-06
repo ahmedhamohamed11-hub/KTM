@@ -208,3 +208,5 @@
 .pc-project-actions{flex-wrap:wrap}
 .pc-project-actions .pc-project-action[hidden]{display:none}
 @media(max-width:480px){.pc-project-actions{gap:.4rem;padding-inline:.75rem}.pc-project-actions .btn{flex:1 1 auto}}
+
+.pc-room-plan{display:grid;gap:.45rem;margin-top:.55rem}.pc-room-plan label,.pc-room-plan select{display:block;width:100%;min-width:0}.pc .pc-basket-entry{flex:1 1 11rem;min-width:0;overflow-wrap:anywhere}
