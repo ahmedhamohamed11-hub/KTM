@@ -187,6 +187,15 @@ with sync_playwright() as pw:
     lightbox.wait_for(state='visible')
     assert lightbox.locator('img').get_attribute('src') == second
     assert lightbox.bounding_box()['width'] < 390
+    for width, height in [(390,850),(820,1180),(1440,900),(844,390)]:
+        guest.set_viewport_size({'width':width,'height':height})
+        guest.wait_for_function('''() => {
+            const b=document.querySelector('[data-kmp-lightbox]').getBoundingClientRect();
+            const w=innerWidth,h=innerHeight;
+            return b.left >= 0 && b.top >= 0 && b.right <= w+1 && b.bottom <= h+1
+                && Math.abs(b.x+b.width/2-w/2)<1.5 && Math.abs(b.y+b.height/2-h/2)<1.5;
+        }''',timeout=2000)
+    guest.set_viewport_size({'width':390,'height':850})
     assert lightbox.locator('img').bounding_box()['height'] > thumb.locator('img').bounding_box()['height']
     lightbox.get_by_role('button', name='Schließen').tap()
     lightbox.wait_for(state='detached')

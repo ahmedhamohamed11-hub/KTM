@@ -112,7 +112,7 @@
 /* Tap the product picture itself; the article card keeps its existing actions. */
 [data-kmp-zoom]{cursor:zoom-in}
 [data-kmp-zoom]:focus-visible{outline:2px solid var(--primary,#12808f);outline-offset:2px}
-.ktm-photo-lightbox{width:min(920px,94vw);max-width:94vw;max-height:90vh;max-height:90dvh;padding:14px;border:1px solid var(--border,#bfcbd2);border-radius:16px;background:var(--card,#fff);color:var(--text,#172634);overflow:auto}
+.ktm-photo-lightbox{position:fixed;inset:50% auto auto 50%;transform:translate(-50%,-50%);margin:0;box-sizing:border-box;width:min(920px,94vw);max-width:94vw;max-height:90vh;max-height:90dvh;padding:14px;border:1px solid var(--border,#bfcbd2);border-radius:16px;background:var(--card,#fff);color:var(--text,#172634);overflow:auto}
 .ktm-photo-lightbox::backdrop{background:rgba(9,20,31,.76)}
 .ktm-photo-lightbox-header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
 .ktm-photo-lightbox-header h2{font-size:clamp(1rem,3vw,1.3rem);margin:0;overflow-wrap:anywhere}
