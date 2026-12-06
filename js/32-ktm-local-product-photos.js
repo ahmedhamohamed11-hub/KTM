@@ -93,6 +93,10 @@
         if(!el.isConnected||!encodedBytes(photo?.dataUrl,4*MiB))return;
         const img=document.createElement('img');img.src=photo.dataUrl;img.alt=m.name||m.articleNumber;
         el.replaceChildren(img);
+        if(photo.label==='Serienfoto'){
+          const tag=document.createElement('span');tag.className='ktm-photo-series-tag';tag.textContent='Serienfoto';
+          el.append(tag);img.alt+=' · Serienfoto';
+        }
       }catch(error){console.warn('Lokale Produktfoto-Anzeige nicht verfügbar.',error);}
     };
     host.__ktmPhotoObserver?.disconnect();
@@ -230,7 +234,8 @@
             if(byKey.get(key(row.material))!==row.entry)continue;
             try{
               const img=await imageFrom(row.entry.dataUrl);
-              rows.push({key:key(row.material),photo:{dataUrl:jpeg(img),savedAt:new Date().toISOString()}});
+              rows.push({key:key(row.material),photo:{dataUrl:jpeg(img),savedAt:new Date().toISOString(),
+                ...(row.entry.label==='Serienfoto'?{label:'Serienfoto'}:{})}});
             }catch{failures++;}
           }
           const n=await write(rows,{keepExisting:true});

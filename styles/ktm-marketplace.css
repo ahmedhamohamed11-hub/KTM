@@ -95,3 +95,16 @@
 .ktm-heat-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:.5rem;margin-top:.6rem}
 .ktm-heat [data-heat-out]{margin:.55rem 0}
 .ktm-heat [data-heat-hint]:empty{display:none}
+
+/* Product-catalog browse path and image previews */
+.pc .pc-guide{display:grid;gap:.55rem;padding:.7rem 0}
+.pc .pc-guide [hidden],.pc [hidden]{display:none!important}
+.pc .pc-guide-choices{display:flex;gap:.4rem;flex-wrap:wrap}
+.pc .pc-guide-choices button,.pc .pc-guide-back{min-height:2.55rem}
+.pc .pc-guide-step{font-weight:650;font-size:.95rem;color:var(--text-primary)}
+.pc .pc-card-image{margin:0 0 .45rem;border:1px solid var(--border);height:6.25rem;border-radius:.65rem;display:grid;place-content:center;text-align:center;overflow:hidden;background:var(--bg-primary);color:var(--text-muted)}
+.pc .pc-card-image span{font-size:.68rem}
+.pc .pc-card-image img{width:100%;height:6.15rem;object-fit:contain;display:block}
+.pc .pc-visual-actions{display:flex;justify-content:flex-end;margin-bottom:.3rem}
+[data-kmp-thumb]:has(.ktm-photo-series-tag){position:relative}
+.ktm-photo-series-tag{position:absolute;bottom:.22rem;right:.22rem;padding:.1rem .3rem;border-radius:.25rem;background:#1a2934;color:white;font-size:.67rem}
