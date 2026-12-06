@@ -4258,7 +4258,7 @@
                     case 'dashboard': renderDashboard(); break;
                     case 'calc': (mode==='multi'?ktmQuattro.render(param):renderKtmStandard(false,param))
                         .catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
-                    case 'produktkatalog': openKtmProjectCatalog(null,null,['clima','schiessl'].includes(param)?param:null); break;
+                    case 'produktkatalog': openKtmProjectCatalog(null,null,['clima','schiessl','technocold'].includes(param)?param:null); break;
                     case 'customers': renderCustomers(); break;
                     case 'projects': renderProjects(param); break;
                     case 'calendar': renderCalendar(param); break;
@@ -6496,7 +6496,7 @@
                 const supplier=window.ktmIsSupplierLabel;
                 const numbered = value => value == null || String(value).trim()==='' || !Number.isFinite(Number(value)) || Number(value)<0 || Number(value)>100 ? '' : String(Number(value));
                 const labels = (values,valid) => [...new Map(values.map(x=>String(x??'').trim()).filter(valid).map(x=>[x.toLowerCase(),x])).values()].sort((a,b)=>a.localeCompare(b,'de-AT'));
-                const suppliers=labels(['Klimastore',...mats.map(m=>m.supplier),...Object.keys(map).filter(k=>k.startsWith(supplierPrefix)).map(k=>k.slice(supplierPrefix.length))],x=>supplier(x)&&x.toLowerCase()!=='schiessl');
+                const suppliers=labels(['Klimastore','Technocold',...mats.map(m=>m.supplier),...Object.keys(map).filter(k=>k.startsWith(supplierPrefix)).map(k=>k.slice(supplierPrefix.length))],x=>supplier(x)&&x.toLowerCase()!=='schiessl');
                 const brands=labels(['Bosch','Daikin','Hisense','LG','Samsung',...mats.map(m=>m.manufacturer),...Object.keys(map)],brand);
                 const count=Object.keys(map).filter(k=>!brand(k)&&!k.startsWith(supplierPrefix)&&!k.includes('|')).length;
                 const field=(k,label,val)=>`<div class="dd-row"><label>${escapeHtml(label)}</label><div class="dd-input"><input aria-label="${escapeHtml(label+' Einkaufsrabatt')}" type="number" min="0" max="100" step="any" data-dd-key="${escapeHtml(k)}" value="${numbered(val)}" placeholder="offen"> <span>%</span></div></div>`;
@@ -8181,3 +8181,4 @@
                 });
             });
         }
+

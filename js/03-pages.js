@@ -742,7 +742,7 @@
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
-                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v217</span></div>
+                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v218</span></div>
                         </div>
                     </div>`;
             })().catch(e => {
@@ -1837,7 +1837,7 @@
                 // --------- Intelligente Sofort-Suche: springt direkt zu Produkten ---------
                 const searching = q.length >= 2;
                 if (searching) {
-                    pool = pool.filter(m => `${m.name || ''} ${m.manufacturer || ''} ${m.series || ''} ${m.articleNumber || ''} ${m.size || ''} ${m.category || ''} ${m.bauart || ''} ${m.notes || ''}`.toLowerCase().includes(q));
+                    pool = pool.filter(m => `${m.name || ''} ${m.manufacturer || ''} ${m.series || ''} ${m.articleNumber || ''} ${m.supplier || ''} ${m.size || ''} ${m.category || ''} ${m.bauart || ''} ${m.notes || ''}`.toLowerCase().includes(q));
                 }
 
                 const inScope = pool.filter(m => {
@@ -2872,3 +2872,4 @@
                     : `<div class="empty-state"><div style="font-size:40px;">🔧</div><p>Noch keine Wartungspläne.<br>Erstelle einen Plan mit Intervall – KTM erinnert dich automatisch an fällige Wartungen.</p><button class="btn btn-primary" onclick="app.openMaintenance()">${icon('plus')} Ersten Plan anlegen</button></div>`}
             `;
         }
+

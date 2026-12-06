@@ -4,7 +4,7 @@
     function html(){
         return `<section class="panel settings-form" id="stgCatalogLists" aria-labelledby="stgCatalogListsTitle" style="margin-bottom:18px;">
           <div class="panel-title" id="stgCatalogListsTitle">Material und Lieferantenlisten</div>
-          <p>Importierte Lieferantenlisten, eigene Katalogseiten und lokale Fotos bleiben in diesem Browser. Bestehende Projekte, Angebote und Materialpreise werden hier nicht überschrieben.</p>
+          <p>Hier findest du Lieferantenlisten, Herstellerunterlagen und den Import in deinen Materialstamm.</p>
           <div class="toolbar">
             <button type="button" class="btn btn-sm btn-outline" data-catalog-settings="materials">Materialstamm pflegen</button>
             <button type="button" class="btn btn-sm btn-outline" data-catalog-settings="review">Preisprüfung / Materialbedarf</button>
@@ -22,6 +22,12 @@
             <p id="stgCatalogClimastoreStatus" role="status">Preisstand wird gelesen …</p>
             <button type="button" class="btn btn-sm btn-outline" data-catalog-settings="clima-catalog">Climastore-Liste ansehen</button>
           </div>
+          ${root.ktmTechnocold?`<div class="form-group">
+            <label for="stgCatalogTechnocold">Technocold · KTM-Katalogdatei</label>
+            <input id="stgCatalogTechnocold" type="file" accept=".json,application/json" aria-describedby="stgCatalogTechnocoldStatus">
+            <p id="stgCatalogTechnocoldStatus" role="status">Die Datei ergänzt den Materialstamm um Artikel, Bilder und Listenpreise.</p>
+            <button type="button" class="btn btn-sm btn-outline" data-catalog-settings="technocold-catalog">Technocold-Katalog ansehen</button>
+          </div>`:''}
           <details>
             <summary>Katalogunterlagen und lokale Produktfotos</summary>
             <p>Herstellerunterlagen zeigen Modelle, nicht deine aktuellen Preise.</p>
@@ -77,11 +83,26 @@
                     {title:'Climastore-Liste ersetzen',okText:'Liste ersetzen',cancelText:'Behalten',danger:false}))return current;
                 check();await clima.set(imported);return imported;
             });
+        const technocold=host.querySelector('#stgCatalogTechnocold');
+        technocold?.addEventListener('change',async()=>{
+            const file=technocold.files[0];if(!file)return;
+            const status=host.querySelector('#stgCatalogTechnocoldStatus');
+            technocold.disabled=true;
+            status.textContent='Technocold-Katalog wird importiert …';
+            try {
+                const r=await root.ktmTechnocold.importFile(file);
+                status.textContent=r.added+' neue Artikel · '+r.existing+' bereits vorhanden · '+
+                    r.photoCount+' mit Bild · '+r.openPrices+' Preise auf Anfrage'+
+                    (r.discount==null?'': ' · '+Number(r.discount).toLocaleString('de-AT')+' % Einkaufsrabatt');
+            }catch(error){status.textContent=error.message||'Technocold-Import fehlgeschlagen.';}
+            finally{technocold.value='';technocold.disabled=false;}
+        });
         const el=id=>host.querySelector('[data-catalog-settings="'+id+'"]');
         el('materials').addEventListener('click',()=>app.navigate('materials'));
         el('catalog').addEventListener('click',()=>app.navigate('produktkatalog'));
         el('schiessl-catalog').addEventListener('click',()=>app.navigate('produktkatalog','schiessl'));
         el('clima-catalog').addEventListener('click',()=>app.navigate('produktkatalog','clima'));
+        el('technocold-catalog')?.addEventListener('click',()=>app.navigate('produktkatalog','technocold'));
         el('review').addEventListener('click',()=>root.openKtmPriceReview());
         el('documents').addEventListener('click',()=>{
             el('docPages').innerHTML='<iframe src="katalog.html?v=44d" class="katalog-frame" title="Herstellerkatalog LG, Samsung und weitere" loading="lazy"></iframe>';
@@ -106,3 +127,4 @@
     }
     root.ktmCatalogSettings={html,mount};
 })(globalThis);
+

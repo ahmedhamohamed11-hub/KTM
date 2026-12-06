@@ -6,7 +6,7 @@
         'dübel/schrauben','dübel','schrauben','kabelbinder','kältemittel','kabelkanäle','zubehör',
         'arbeitsleistung','kondensat','kupfer & rohrsysteme','befestigung & montage','elektroinstallation',
         'steuerung & regelung','klimageräte','steuerleitung','rohrisolierung','zuleitung','kompakt','zweck']);
-    const knownSuppliers=new Set(['schiessl','klimastore','klima store','klima-store','kältetechnikshop.com']);
+    const knownSuppliers=new Set(['schiessl','klimastore','klima store','klima-store','kältetechnikshop.com','technocold']);
     function ktmIsSupplierLabel(value) {
         const name=norm(value);
         return (name.length<=72&&/\p{L}/u.test(name)&&!/[;:|<>"=]/.test(name)&&!nonBrands.has(name)&&
@@ -104,3 +104,4 @@
     root.ktmIsSupplierLabel=ktmIsSupplierLabel;
     if (typeof module !== 'undefined') module.exports = { ktmCatalogKey,ktmCatalogPrice,ktmCatalogConflicts,ktmCatalogUnit,ktmSchiesslDiscount,ktmWithLegacySchiesslDiscount,ktmCatalogSupplier };
 })(globalThis);
+

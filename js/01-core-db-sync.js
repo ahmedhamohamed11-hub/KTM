@@ -571,6 +571,25 @@ await db.putLocalOnly(table, merged);
             ktmFullSync=runKtmFullSync().finally(()=>{ktmFullSync=null;});
             return ktmFullSync;
         }
+        async function ktmPullTable(table) {
+            const query=()=>sb.from(sbTable(table)).select('*',{count:'exact'});
+            if(table!=='materials')return query();
+            const data=[];
+            let count;
+            const limit=250;
+            while(count==null||data.length<count){
+                const result=await query().order('id',{ascending:true}).range(data.length,data.length+limit-1);
+                if(result.error||!Array.isArray(result.data))return result;
+                if(count==null)count=result.count;
+                if(result.count!==count)return {error:Error('Materialstamm hat sich während des Abgleichs geändert.')};
+                data.push(...result.data);
+                if(!result.data.length||!Number.isInteger(count))break;
+            }
+            if(new Set(data.map(row=>String(row.id))).size!==data.length)
+                return {error:Error('Materialstamm hat sich während des Abgleichs geändert.')};
+            return {data,count};
+        }
+
         async function runKtmFullSync() {
             if(!supabaseAvailable||!navigator.onLine) return refreshKtmSyncStatus();
             ktmSyncState.busy=true;
@@ -583,7 +602,7 @@ await db.putLocalOnly(table, merged);
                 let localAhead=0;
                 let konflikte = 0;   // lokale Fassungen, die Vorrang behalten haben
                 for (const t of SYNC_STORES) {
-                    const { data, error, count } = await sb.from(sbTable(t)).select('*',{count:'exact'});
+                    const { data, error, count } = await ktmPullTable(t);
                     if (!error && Array.isArray(data)) {
                         const remoteIds = new Set(data.map(r => String(t === 'settings' ? r.key : r.id)));
                         for (const row of data) {
@@ -1831,3 +1850,4 @@ async function reconcileOfferCounter() {
             clock: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
         };
         function icon(name) { return ICONS[name] || ''; }
+

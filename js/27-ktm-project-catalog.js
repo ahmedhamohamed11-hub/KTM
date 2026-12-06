@@ -264,7 +264,9 @@
         rebuild();
         const areaApi=root.ktmCatalogAreas;
         const seriesApi=root.ktmSeriesCatalog;
-        const areaTabs=[{id:'all',label:'Alle'},...(areaApi?.areas||[])];
+        const technocold=root.ktmTechnocold?.isMaterial||(()=>false);
+        const areaTabs=[{id:'all',label:'Alle'},...(areaApi?.areas||[]),
+            ...(own.some(technocold)||sourcePreset==='technocold'?[{id:'technocold',label:'Technocold'}]:[])];
         const sections=[
             ['climate','Klimageräte','klima'],['condensate','Kondensat','klima'],['copper','Kupfer','klima'],
             ['stand','Big Foot & Standfüße','montage'],['brackets','Außenwandkonsolen','montage'],['fixings','Befestigungsmaterial','montage']
@@ -299,7 +301,7 @@
         const cn=new Intl.Collator('de',{numeric:true});
         const items=shell.querySelector('.km-items'), more=shell.querySelector('.km-more'), result=shell.querySelector('.km-results'), multi=shell.querySelector('.pc-multi');
         const toRow=(m,state='priced')=>({name:m.name,cat:category(m),m,state,brand:guide.brand(m),split:guide.type(m),
-            hay:searchKey([m.name,m.articleNumber,m.model,m.manufacturer,m.size,m.category,m.bauart,m.series].join(' '))});
+            hay:searchKey([m.name,m.articleNumber,textCode(m.articleNumber).replace(/\s/g,''),m.model,m.manufacturer,m.supplier,m.size,m.category,m.bauart,m.series].join(' '))});
         let rows;
         function buildRows(){
             rows=[
@@ -332,7 +334,8 @@
             return /\+/.test(full)&&parts.every(code=>full.includes(code));
         }
         buildRows();
-        let shown=36,active=[],redrawModel=null,pendingOutdoor=null,modelBuilder=false,area=f('source').value==='own'?'klima':'all',section='';
+        let shown=36,active=[],redrawModel=null,pendingOutdoor=null,modelBuilder=false,area=sourcePreset==='technocold'?'technocold':f('source').value==='own'?'klima':'all',section='';
+        if(area==='technocold')f('state').value='';
         const basket=new Map(), seriesLimits=new Map();
         let basketGroups=[];
         const basketHost=shell.querySelector('.pc-basket');
@@ -385,8 +388,12 @@
                 default: return true;
             }
         }
-        const sourceRows=()=>rows.filter(x=>(area==='all'||rowArea(x)===area)&&matchesSection(x)&&(!f('source').value||source(x)===f('source').value));
+        const sourceRows=()=>rows.filter(x=>(area==='technocold'?technocold(x.m):area==='all'||rowArea(x)===area)&&
+            matchesSection(x)&&(!f('source').value||source(x)===f('source').value));
         function changeArea(next,nextSection=''){
+            if(next==='technocold'){
+                f('source').value='own';f('state').value='';
+            }else if(area==='technocold')f('state').value='priced';
             area=next;section=nextSection;shown=36;modelBuilder=false;pendingOutdoor=null;
             f('category').value='';f('brand').value='';f('split').value='';filters();draw();
         }
@@ -506,7 +513,7 @@
             more.hidden=groups.length<=shown;
             let index=0;
             items.innerHTML=shownGroups.map((group,groupIndex)=>{
-                const featured=group.rows.find(r=>r.m?.id)||group.rows[0];
+                const featured=group.rows.find(r=>technocold(r.m)&&r.m.image)||group.rows.find(r=>r.m?.id)||group.rows[0];
                 const highlights=seriesApi.facts(featured).filter(([field])=>['Bauart','Kältemittel','Anschlüsse laut Katalog'].includes(field)).map(([,val])=>escapeHtml(val));
                 const badges=highlights.length?'<div class="pc-series-tags">'+highlights.map(val=>'<span>'+val+'</span>').join('')+'</div>':'';
                 const models=group.visible.map(r=>{
@@ -517,7 +524,8 @@
                     const unit=r.m?.priceBasis===100?'je 100 Stk':r.m?.unit?'je '+r.m.unit:'je Set';
                     return '<div class="pc-series-model"><details><summary><span>'+escapeHtml(seriesApi.code(r))+
                         (r.name!==seriesApi.code(r)?'<small>'+escapeHtml(r.name)+'</small>':'')+'</span><span class="pc-series-power">'+escapeHtml(power)+'</span><strong>'+
-                        escapeHtml(price===null?(r.state==='conflict'?'Preis prüfen':'Preis fehlt'):formatCurrency(price)+' · '+unit)+'</strong></summary><dl>'+
+                        escapeHtml(price===null?(r.state==='conflict'?'Preis prüfen':technocold(r.m)?'Preis auf Anfrage':'Preis fehlt'):formatCurrency(price)+' · '+unit)+'</strong></summary>'+
+                        (technocold(r.m)&&r.m.image?renderPhoto(r):'')+'<dl>'+
                         facts.map(([key,val])=>'<dt>'+escapeHtml(key)+'</dt><dd>'+escapeHtml(val)+'</dd>').join('')+
                         '</dl></details><div class="pc-series-actions">'+(intake?'<button type="button" class="btn btn-sm btn-outline" data-pc-select="'+i+'">Zur Auswahl</button>':'')+
                         (root.ktmModelCombination?.modelType(r.m)==='outdoor'&&!r.m?._clima&&r.m?.id?'<button type="button" class="btn btn-sm btn-outline" data-pc-outdoor="'+i+'">Multi-Split prüfen</button>':'')+'</div></div>';
@@ -550,6 +558,8 @@
             }
         }
         function draw() {
+            const heading=shell.querySelector('.pc-book-head h2');
+            heading.textContent=area==='technocold'?'Technocold · Hauptkatalog':'Produktkatalog';
             shell.classList.toggle('pc-show-builder',modelBuilder);
             f('build').setAttribute('aria-pressed',String(modelBuilder));
             f('build').textContent=modelBuilder?'Zurück zum Katalog':'Multi-Split zusammenstellen';
@@ -620,3 +630,4 @@
     root.openKtmProjectCatalog = (...args) => open(...args).catch(e=>{console.error(e);showToast('Katalog konnte nicht geladen werden.','error');});
     if(typeof module!=='undefined')module.exports={limits,prices,models,fromSupplier,singles,recommendQuad};
 })(globalThis);
+
