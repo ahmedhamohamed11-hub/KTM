@@ -40,7 +40,9 @@ with sync_playwright() as pw:
       ['KM1','Optimal Kanal 80×60','Kabelkanäle/Rohrleitungskanäle','m','',10.7,'Test','410 0200',{}],
       ['F1','LC Standfuß 600','Befestigung & Montage/Standfüße','Stk','',38.29,'SUMO','109334',{}],
       ['F2','Sumo LC Standfuß 600','Befestigung & Montage/Standfüße','Set','',38.29,'SUMO','109 334',{}],
-      ['WC1','Wandkonsole Außengerät','Befestigung & Montage/Konsolen','Stk','',30,'Test','WC1',{}]
+      ['WC1','Wandkonsole Außengerät','Befestigung & Montage/Konsolen','Stk','',30,'Test','WC1',{}],
+      ['WCMS','Konsole MS253 - 450mm','Befestigung & Montage/Konsolen','Stk','',50,'Rodigas','105 0011',{}],
+      ['FC','Bodenkonsole Höhe 250 mm','Befestigung & Montage/Konsolen','Stk','',66,'Test','115 0038',{}]
     ];
     for(const [id,name,category,unit,size,sellingPrice,manufacturer,articleNumber,extra] of rows)
       await db.addLocalOnly('materials',{id,name,category,unit,size,sellingPrice,manufacturer,articleNumber,...extra});
@@ -54,13 +56,22 @@ with sync_playwright() as pw:
   assert page.locator('[data-stdpart="fluid"]').input_value()=='L1'
   assert page.locator('[data-stdpart="gas"]').input_value()=='L2'
   assert page.locator('[data-stdpart="drain"]').input_value()=='S1'
-  page.locator('[data-stdpart="duct"]').select_option('KM1')
+  helper=page.get_by_label('Kabelkanal aus dem Materialstamm (optional)')
+  helper.select_option('KK1')
+  expect(page.locator('[data-stdpart="duct"]')).to_have_value('KK1')
+  helper.select_option('KM1')
+  expect(page.locator('[data-stdpart="duct"]')).to_have_value('KM1')
+  page.locator('#ktmStdAddProject').click()
+  expect(page.locator('#ktmStdSaveStatus')).to_contain_text('mit dem Häkchen bestätigen')
   foot=page.locator('[data-stdpart="mount"]')
   assert foot.locator('option[value="F2"]').count()==0
   foot.select_option('F1')
   row=foot.locator('xpath=ancestor::div[contains(@class,"ktm-std-row")]')
   expect(row).to_contain_text(re.compile(r'2 Stk.*76,58',re.S))
   foot.select_option('WC1')
+  expect(row).to_contain_text('1 Stk')
+  expect(foot.locator('option[value="WCMS"]').locator('xpath=..')).to_have_attribute('label','Wandkonsolen · 1 je Außengerät')
+  foot.select_option('FC')
   expect(row).to_contain_text('1 Stk')
   foot.select_option('omit')
   footer=page.get_by_label('Kabelkanal aus dem Materialstamm (optional)')
@@ -83,7 +94,7 @@ with sync_playwright() as pw:
   project.get_by_role('button',name='Klima kalkulieren').click()
   page.locator('#ktmStdConfirm').check()
   page.locator('#ktmStdAddProject').click()
-  page.get_by_text('Nichts doppelt hinzugefügt.',exact=False).wait_for()
+  expect(page.locator('#ktmStdSaveStatus')).to_contain_text('Nichts doppelt hinzugefügt.')
   assert page.evaluate("async()=> (await db.getAll('projectMaterials')).length")==6
   page.evaluate("p=>app.navigate('projects',p)",PID)
   project.get_by_role('button',name='Angebot',exact=True).click()

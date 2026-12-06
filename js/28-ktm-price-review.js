@@ -139,9 +139,11 @@
         const conflicts = ktmCatalogConflicts(catalogue,opts.discounts);
         const panel = make('section',null,'ktm-price-review-duct');
         panel.append(make('h3','Kabelkanal: Projektbedarf und Bestellmenge'));
-        const help=make('p','Die benötigten Meter bleiben im Projekt unverändert. Ganze Stangen werden nur für den Einkauf aufgerundet.');
+        const linked=typeof opts.onSelect==='function';
+        const help=make('p',linked?'Die Artikelauswahl gilt auch für die Schnellberechnung. Ganze Stangen werden nur für den Einkauf aufgerundet.':
+            'Die benötigten Meter bleiben im Projekt unverändert. Ganze Stangen werden nur für den Einkauf aufgerundet.');
         const product=make('select');
-        option(product,'','Ohne Artikel rechnen');
+        option(product,'',linked?'Artikel für die Kalkulation wählen …':'Ohne Artikel rechnen');
         const choices=catalogue.filter(m=>{
             const unit=ktmCatalogUnit(m.unit);
             return (unit==='stange' && float(m.bundleLength)>0)
@@ -162,6 +164,7 @@
             f.type='text'; f.inputMode='decimal'; f.autocomplete='off'; f.placeholder='z. B. 5,0';
         }
         need.value=text(opts.need);
+        if(linked)need.readOnly=true;
         product.value=opts.selectedId!=null&&byId.has(String(opts.selectedId))?String(opts.selectedId):'';
         stock.placeholder='';
         stock.value=rodLength(byId.get(product.value)) || text(opts.rodLength);
@@ -196,7 +199,8 @@
             if (!plan) result.append(make('p',projectMeasure
                 ? 'Für die Bestellmenge die bestätigte Länge pro Stange eingeben (höchstens drei Nachkommastellen).'
                 : 'Projektbedarf größer als 0 eingeben (höchstens drei Nachkommastellen).'));
-            else result.append(make('p','Einzelstücke, Reststücke und Schnittverluste vor der Bestellung prüfen. Keine Position und kein Preis wird gespeichert.'));
+            else result.append(make('p',linked?'Stangenmenge ist nur für die Vorschau. Die Schnellberechnung übernimmt ihre Leitungslänge in Metern.':
+                'Einzelstücke, Reststücke und Schnittverluste vor der Bestellung prüfen. Keine Position und kein Preis wird gespeichert.'));
             if(isMetre && !conflict) result.append(make('p','Der Artikelpreis gilt pro Meter. Kein bestätigter Einkaufspreis für ganze Stangen.'));
             else if(m&&!prices) result.append(make('p','Keine Preisvorschau: Preisbasis, Stangenlänge oder abweichende Einträge prüfen.'));
         }
@@ -204,6 +208,7 @@
             // A manually confirmed length describes the previous selection only.
             stock.value=rodLength(byId.get(product.value));
             draw();
+            if(linked)opts.onSelect(byId.get(product.value)||null);
         });
         need.addEventListener('input',draw);
         stock.addEventListener('input',draw);

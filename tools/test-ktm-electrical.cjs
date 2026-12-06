@@ -26,6 +26,12 @@ const noSwap={electrical:{length:'6.5',cableVerified:true,montage:true}};
 const confirm={...noSwap.electrical,swap:true,existing:'B16',replacement:'C20'};
 const plan=ktmStandardRows(materials,lg,{electrical:confirm},5,{},10);
 assert.equal(plan.electric.reference.amp,20);
+assert.deepEqual(plan.electric.options,['C20']);
+const lg15=ktmStandardRows(materials,lg25,{electrical:{existing:'C16'}},5,{},0).electric;
+assert.deepEqual(lg15.options,[]);
+assert.ok(electric.form({existing:'C16'},lg15,String).includes('Kein automatischer Tauschvorschlag'));
+assert.deepEqual(electric.evaluate(materials,{},electric.reference(mut)).options,[]);
+
 assert.equal(ktmStandardRows(materials,lg25,{electrical:{...confirm,replacement:'C16'}},5,{},10).electric.reference.amp,15);
 assert.ok(ktmStandardRows(materials,lg25,{electrical:{...confirm,replacement:'C16'}},5,{},10).issues.some(i=>i.includes('weicht')));
 assert.deepEqual(plan.electric.rows.map(r=>[r.key,r.qty,r.part.id]),[

@@ -33,6 +33,8 @@
   const labor=(m,name)=>norm(m.name)===name&&category(m)==='arbeitsleistung'&&
       ['stk','set','satz','psch','pauschal'].includes(root.ktmCatalogUnit(m.unit));
   const ratedSku={C16:'5300452',C20:'5300454'};
+  const breakerType=m=>breaker(norm(m.name).match(/\b[bcd]\s*\d+\b/i)?.[0])||
+    breaker(norm(m.name).match(/\b(\d+)\s*a\s*\/\s*([bcd])\b/i)?.slice(1).reverse().join(''));
   const get=(pool,id)=>pool.find(m=>String(m.id)===String(id));
   function priced(materials,predicate,unit,conflicts){
     const rows=new Map();
@@ -70,10 +72,11 @@
     const existing=breaker(input.existing);
     const desired=breaker(input.replacement);
     const requestedType=desired&&ratedSku[desired];
-    const protections=desired?priced(materials,m=>category(m)==='elektroinstallation'&&root.ktmCatalogUnit(m.unit)==='stk'&&
-      (/leitungsschutzschalter/i.test(m.name||''))&&
-      (code(m)===requestedType||breaker(norm(m.name).match(/\b[bcd]\s*\d+\b/i)?.[0])===desired||
-        breaker(norm(m.name).match(/\b(\d+)\s*a\s*\/\s*([bcd])\b/i)?.slice(1).reverse().join(''))===desired),'Stk',conflicts):[];
+    const breakerItems=priced(materials,m=>category(m)==='elektroinstallation'&&root.ktmCatalogUnit(m.unit)==='stk'&&
+      /leitungsschutzschalter/i.test(m.name||''),'Stk',conflicts);
+    const protections=desired?breakerItems.filter(m=>code(m)===requestedType||breakerType(m)===desired):[];
+    // Exact current only. Never convert a maximum to a recommendation or round a value up.
+    const options=r&&!r.max?[...new Set(breakerItems.map(breakerType).filter(v=>v&&Number(v.slice(1))===r.amp))].sort():[];
     if(input.swap){
       if(!existing||!desired||existing===desired)issues.push('Vorhandenen und bestätigten neuen LS unterschiedlich eingeben (z. B. B16 oder C20).');
       else if(r&&(r.max?Number(desired.slice(1))>r.amp:Number(desired.slice(1))!==r.amp))
@@ -91,15 +94,23 @@
       if(rate.net==null)issues.push('Bitte einen positiven Netto-Pauschalpreis mit höchstens zwei Nachkommastellen eingeben.');
       if(montage.length===1&&rate.net!=null)rows.push({key:'assembly',part:montage[0],unit:montage[0].unit,qty:1,label:'Montagepauschale',labor:true,netOverride:rate.net});
     }
-    return {rows,issues,cables,chosenCable,montage,rate,reference:r,existing};
+    return {rows,issues,cables,chosenCable,montage,rate,reference:r,existing,options};
   }
   function form(input,plan,E,{single=false}={}){
     const r=plan.reference;
-    const check=plan.existing&&r?
-      (r.max?Number(plan.existing.slice(1))>r.amp:Number(plan.existing.slice(1))!==r.amp)
-        ?'Der vorhandene LS weicht von der Herstellerangabe ab. Ob er getauscht werden muss, ist vor Ort zu prüfen.'
-        :'Der Nennstrom allein bestätigt nicht, dass der vorhandene LS geeignet ist.'
+    const installedA=plan.existing?Number(plan.existing.slice(1)):null;
+    const comparison=installedA&&r?'Vorhanden: '+plan.existing+' ('+installedA+' A). ':'';
+    const check=plan.existing&&r?comparison+(
+      r.amp===15&&installedA===16
+        ?'Der Hersteller nennt 15 A und gibt hier keine Freigabe für 16 A an. Kein automatischer Tauschvorschlag. Die genaue Montageanleitung und den Stromkreis vor Ort prüfen.'
+        :(r.max?installedA>r.amp:installedA!==r.amp)
+          ?'Der vorhandene LS weicht von der Herstellerangabe ab. Das allein bedeutet nicht, dass er getauscht werden muss.'
+          :'Der Nennstrom allein bestätigt nicht, dass der vorhandene LS geeignet ist.')
       :'Ohne Prüfung des Bestands keine Aussage, ob ein Tausch nötig ist.';
+    const hint=r&&!r.max?(plan.options.length
+      ?'Im Materialstamm mit gleichem Nennstrom: '+plan.options.join(', ')+'. Nur zur Kalkulation nach fachlicher Freigabe, nicht als Einbauempfehlung.'
+      :'Kein bepreister LS mit exakt diesem Nennstrom im Materialstamm. KTM rundet nicht auf die nächste Größe auf.')
+      :'';
     const opt=(m)=>'<option value="'+E(String(m.id))+'" '+(String(m.id)===String(plan.chosenCable?.id)?'selected':'')+'>'+E([m.name,m.articleNumber].filter(Boolean).join(' · '))+'</option>';
     const rate=plan.rate;
     const euro=n=>new Intl.NumberFormat('de-AT',{style:'currency',currency:'EUR'}).format(n);
@@ -116,7 +127,7 @@
         '<label>Länge der Zuleitung zum Außengerät (m)<input type="number" step="any" min="0" inputmode="decimal" data-ktm-elec="length" value="'+E(String(input.length??''))+'" placeholder="0 = nicht berechnen"></label>'+
         '</div>':'')+
       '<label><input type="checkbox" data-ktm-elec="cableVerified" '+(input.cableVerified?'checked':'')+'> Kabeltyp und Querschnitt fachlich bestätigt</label>'+
-      '<label>Vorhandener Leitungsschutzschalter (optional)<input data-ktm-elec="existing" value="'+E(String(input.existing??''))+'" placeholder="z. B. B16" maxlength="5"></label><p>'+E(check)+'</p>'+
+      '<label>Vorhandener Leitungsschutzschalter (optional)<input data-ktm-elec="existing" value="'+E(String(input.existing??''))+'" placeholder="z. B. B16" maxlength="5"></label><p>'+E(check)+'</p>'+(hint?'<p>'+E(hint)+'</p>':'')+
       '<label><input type="checkbox" data-ktm-elec="swap" '+(input.swap?'checked':'')+'> LS-Tausch laut Geräteunterlage durch Elektrofachkraft bestätigt (mit Elektroarbeit)</label>'+
       (input.swap?'<label>Bestätigter neuer Leitungsschutzschalter<input data-ktm-elec="replacement" value="'+E(String(input.replacement??''))+'" placeholder="z. B. C20" maxlength="5"></label>':'')+
       '<label><input type="checkbox" data-ktm-elec="montage" '+(input.montage?'checked':'')+'> Montage als Pauschale übernehmen</label>'+montageFields+

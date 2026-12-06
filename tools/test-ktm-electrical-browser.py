@@ -7,7 +7,7 @@ import re
 from playwright.sync_api import expect, sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 PID='00000000-0000-4000-8000-000000000001'
-RID='00000000-0000-4000-8000-000000000003'
+RID='1001'
 with sync_playwright() as pw:
   b=pw.chromium.launch(executable_path=environ.get('KTM_CHROMIUM','/usr/bin/chromium'), args=['--no-sandbox','--disable-dev-shm-usage','--no-zygote'])
   page=b.new_page(viewport={'width':390,'height':844})
@@ -24,7 +24,7 @@ with sync_playwright() as pw:
   page.locator('.ktm-evap-hero').wait_for()
   assert page.evaluate('() => !supabaseAvailable')
   page.evaluate("""async pid=>{
-    const cid='00000000-0000-4000-8000-000000000002', rid='00000000-0000-4000-8000-000000000003';
+    const cid='00000000-0000-4000-8000-000000000002', rid='1001';
     for(const t of ['projects','customers','rooms','materials','projectMaterials','offers','orders']) await db.clear(t);
     await db.addLocalOnly('customers',{id:cid,firstName:'KTM',lastName:'Test'});
     await db.addLocalOnly('projects',{id:pid,title:'Bosch 5 m',customerId:cid, status:'Neu'});
@@ -41,7 +41,8 @@ with sync_playwright() as pw:
       ['L1','Kupferrohr isoliert 1/4″ · 0,8 mm','Kupfer & Rohrsysteme/Kupferrohre','Bund','1/4″',346.08,'Test','109545',{bundleLength:50,purchasePrice:173.04,priceIncludesVat:false}],
       ['L2','Cupex Gel Kupferrohr 3/8″ · Wand 0,8 mm','Kupfer & Rohrsysteme/Kupferrohre','m','',7.82,'Test','525 0306',{purchasePrice:3.91}],
       ['L3','Isoliertes Kupferrohr 3/8″ · andere Serie','Kupfer & Rohrsysteme/Kupferrohre','m','3/8″',5,'Test','ANDERS',{}],
-      ['K1','Kommunikationskabel','Elektroinstallation','m','',2,'Test','K1',{}],
+      ['K1','Kommunikationskabel 4x1,5 mm2','Elektroinstallation','m','',2,'Test','K1',{customData:{ktmEkBenchmark:{net:2.33,unit:'m',url:'https://example.test/price',label:'Preisquelle Test'}}}],
+      ['K2','Kommunikationsleitung andere Ausführung','Elektroinstallation','m','',5,'Test','K2',{}],
       ['S1','Kondensatschlauch','Kondensat/Kondensatschläuche','m','',3,'Test','S1',{}],
       ['KK1','Kabelkanal','Kabelkanäle','Stange','80×60',24,'Test','KK1',{bundleLength:2}],
       ['KM1','Optimal Kanal 80×60','Kabelkanäle/Rohrleitungskanäle','m','',10.7,'Test','410 0200',{}],
@@ -60,7 +61,14 @@ with sync_playwright() as pw:
   page.locator('#ktmStdKW').select_option('5')
   expect(page.locator('[data-std-electrical]')).to_contain_text('Circuit Breaker 20 A')
   expect(page.locator('[data-std-electrical]')).to_contain_text('B-/C-Charakteristik hier nicht angegeben')
-  page.locator('[data-stdpart="duct"]').select_option('KM1')
+  expect(page.locator('[data-stdpart="comm"]')).to_have_value('K1')
+  expect(page.get_by_text('Online-Vergleich (kein bestätigter EK):')).to_contain_text('2,33 € netto/m')
+  expect(page.locator('[data-stdpart="duct"]')).to_have_value('KM1')
+  page.locator('#ktmStdProject').select_option('')
+  page.locator('#ktmStdSave').click()
+  expect(page.locator('#ktmStdSaveStatus')).to_contain_text('ein Projekt wählen oder anlegen')
+  page.locator('#ktmStdProject').select_option(PID)
+  page.locator('#ktmStdRoom').select_option(RID)
   def e(key): return page.locator('[data-ktm-elec="'+key+'"]')
   def fill(key,value):
     e(key).fill(value);e(key).press('Tab')
@@ -89,6 +97,7 @@ with sync_playwright() as pw:
   page.get_by_text('Angebotsentwurf angelegt.',exact=False).wait_for()
   quote=page.evaluate("""async()=>Object.fromEntries((await db.getAll('offers'))[0].positions.map(x=>[x.materialId,[x.quantity,x.unit,x.discount]]))""")
   assert page.evaluate("async()=> (await db.getAll('offers'))[0].positions.find(x=>x.materialId==='P').price")==325.5
+  assert page.evaluate("async()=> (await db.getAll('offers'))[0].positions.find(x=>x.materialId==='K1').purchasePriceNet == null")
   assert quote['Z']==[12.5,'m',20] and quote['LS']==[1,'Stk',20] and quote['E']==[1,'Stk',0] and quote['P']==[1,'Stk',0],quote
   page.evaluate("p=>{document.querySelector('.modal-overlay')?.remove();app.navigate('projects',p)}",PID)
   project.get_by_role('button',name='Klima kalkulieren').click()
