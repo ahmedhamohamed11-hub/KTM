@@ -39,30 +39,29 @@ with sync_playwright() as pw:
       for(const row of records)await db.addLocalOnly('materials',{...row,unit:'Stk',sellingPrice:100});
       app.navigate('produktkatalog');
     }""")
-    page.get_by_role('button',name='Klimageräte',exact=True).click()
-    page.get_by_text('Klimageräte: Marke wählen',exact=True).wait_for()
-    assert page.locator('.km-card:visible').count()==0
-    page.get_by_role('button',name='LG',exact=True).click()
-    assert page.locator('.km-card:visible').count()==0
-    page.get_by_role('button',name='Single-Split',exact=True).click()
-    assert page.locator('.km-card:visible').count()==1
-    page.locator('.km-card').get_by_text('Single-Split Set Demo',exact=True).wait_for()
-    page.locator('.km-card').get_by_text('Symbolbild',exact=True).wait_for()
-    page.get_by_role('button',name='Multi-Split',exact=True).click()
-    assert page.locator('.km-card:visible').count()==1
-    page.locator('.km-card').get_by_text('LG Test Außengerät',exact=True).wait_for()
-    page.get_by_role('button',name='Zuordnung offen',exact=True).click()
-    page.locator('.km-card').get_by_text('LG Typ unklar',exact=True).wait_for()
-    page.get_by_role('button',name='Andere Marke',exact=True).click()
-    page.get_by_role('button',name='Bosch',exact=True).click()
-    page.get_by_role('button',name='Single-Split',exact=True).click()
-    page.locator('.km-card').get_by_text('Bosch Single-Split Gerät',exact=True).wait_for()
-    page.get_by_role('button',name='Alle Warengruppen',exact=True).click()
-    page.locator('.km-card').get_by_text('LG Kabeladapter',exact=True).wait_for()
-    ref=page.locator('.km-card').filter(has_text='Daikin FTXF25F')
+    page.get_by_role('navigation',name='Häufig benötigte Artikel').get_by_role('button',name='Klimageräte',exact=True).click()
+    page.locator('.pc-brand-chips').get_by_role('button',name='LG',exact=True).click()
+    page.get_by_label('Split-Typ').select_option('single')
+    grp=page.locator('.pc-series-card')
+    assert grp.count()==1
+    grp.get_by_text('Single-Split Set Demo',exact=True).wait_for()
+    grp.get_by_text('Symbolbild',exact=True).wait_for()
+    page.get_by_label('Split-Typ').select_option('multi')
+    assert grp.count()==1
+    grp.get_by_text('LG Test Außengerät',exact=True).wait_for()
+    page.get_by_label('Split-Typ').select_option('unknown')
+    grp.get_by_text('LG Typ unklar',exact=True).wait_for()
+    page.locator('.pc-brand-chips').get_by_role('button',name='Bosch',exact=True).click()
+    page.get_by_label('Split-Typ').select_option('single')
+    grp.get_by_text('Bosch Single-Split Gerät',exact=True).wait_for()
+    page.get_by_role('navigation',name='Katalogbereiche').get_by_role('button',name='Alle',exact=True).click()
+    grp.get_by_text('LG Kabeladapter',exact=True).wait_for()
+    ref=grp.filter(has_text='Daikin FTXF25F')
     assert ref.get_by_role('link',name='Serienfoto bei Daikin',exact=False).get_attribute('href').endswith('/FTXF-F.html')
     assert ref.locator('img').count()==0
-    assert page.locator('.km-card').filter(has_text='LG Kabeladapter').locator('.pc-photo-source').count()==0
+    assert grp.filter(has_text='LG Kabeladapter').locator('.pc-photo-source').count()==0
+    page.evaluate("app.navigate('settings','catalog-lists')")
+    page.get_by_text('Katalogunterlagen und lokale Produktfotos',exact=True).click()
     page.get_by_role('button',name='Foto-Paket laden',exact=True).click()
     pack=page.locator('[data-kmp-pack]')
     pack.wait_for()
@@ -73,7 +72,8 @@ with sync_playwright() as pw:
     pack.locator('[data-kmp-pack-confirm]').check()
     page.locator('.modal-overlay').filter(has=pack).get_by_role('button',name='Speichern').click()
     pack.wait_for(state='detached')
-    card=page.locator('.km-card').filter(has_text='Bosch Single-Split Gerät')
+    page.evaluate("app.navigate('produktkatalog')")
+    card=page.locator('.pc-series-card').filter(has_text='Bosch Single-Split Gerät')
     card.scroll_into_view_if_needed()
     card.get_by_text('Serienfoto',exact=True).wait_for()
     assert card.locator('img').count()==1

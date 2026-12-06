@@ -246,100 +246,61 @@
         if(overlay) overlay.querySelector('.pc-host').append(shell);
         else contentArea.replaceChildren(shell);
         shell.innerHTML='<p>Katalog wird geladen …</p>';
-        const [catalog,discounts,raw,saved,rooms,buyerDiscount,clima]=await Promise.all([
-            db.getAll('materials'),getDealerDiscounts(),ktmPrivatePrices.get('feed').catch(()=>null),ktmPrivatePrices.get('rebate').catch(()=>null),
+        const [catalog,discounts,raw,rooms,buyerDiscount,clima]=await Promise.all([
+            db.getAll('materials'),getDealerDiscounts(),ktmPrivatePrices.get('feed').catch(()=>null),
             projectId==null?[]:db.getByIndex('rooms','projectId',projectId),getMaterialCustomerDiscount(),root.ktmClimastore.get().catch(()=>[])
         ]);
         const supplier=raw?{...raw,rows:raw.rows.map(row=>fromSupplier(row,raw.date))}:{rows:[],date:null,excluded:null};
-        const date=supplier.date?supplier.date.split('-').reverse().join('.'):'nicht geladen';
         if(!shell.isConnected)return;
         const isOwn=m=>clean(m.name)&&!isLaborPos(m)&&!/import[ -]?(notiz|hinweis)/i.test([m.name,m.category].join(' '));
-        let own=catalog.filter(isOwn), groups,okOwn;
+        const own=catalog.filter(isOwn); let groups;
         function rebuild(){
             groups=new Map();
             for(const m of own){
                 const id=ktmCatalogKey(m);if(!groups.has(id))groups.set(id,[]);
                 groups.get(id).push(m);
             }
-            okOwn=[...groups.values()].filter(g=>!ktmCatalogConflicts(g,discounts).size&&valid(g[0])).map(g=>g[0]);
         }
         rebuild();
-        const euro = p => 'Liste netto '+priceLabel(p.list)+' · VK netto '+priceLabel(p.s)+' · VK brutto '+priceLabel(p.sg)+' · EK netto '+priceLabel(p.e)+' · EK brutto '+priceLabel(p.eg);
-        const isLG=m=>clean(m.manufacturer)?textCode(m.manufacturer)==='LG':/^LG\b/i.test(clean(m.name));
-        const isSet = m => /\b(?:set|komplett|kombination)\b/i.test([m.bauart,m.name].join(' '))&&!/innengerät allein|außengerät allein/i.test(m.name);
         const areaApi=root.ktmCatalogAreas;
         const seriesApi=root.ktmSeriesCatalog;
         const areaTabs=[{id:'all',label:'Alle'},...(areaApi?.areas||[])];
+        const sections=[
+            ['climate','Klimageräte','klima'],['condensate','Kondensat','klima'],['copper','Kupfer','klima'],
+            ['stand','Big Foot & Standfüße','montage'],['brackets','Außenwandkonsolen','montage'],['fixings','Befestigungsmaterial','montage']
+        ];
         const showAreas='<nav class="pc-areas" aria-label="Katalogbereiche">'+areaTabs.map(({id,label})=>
-            '<button type="button" class="btn btn-outline btn-sm" data-pc-area="'+escapeHtml(id)+'" aria-pressed="'+(id==='all')+'">'+escapeHtml(label)+'</button>').join('')+'</nav>';
-        shell.innerHTML = (projectId==null?'<div class="km-head"><h2>Produktkatalog</h2><p>Eigenes Material, Geräte und Lieferantenartikel an einem Ort.</p></div>':'<p class="pc-added" aria-live="polite">Raum wählen, Artikel suchen und hinzufügen. Du kannst mehrere Artikel nacheinander übernehmen.</p>')+
-          showAreas+'<div class="pc-display-choices"><button type="button" class="btn btn-outline btn-sm" data-pc="customer" aria-pressed="false">Kundenkatalog</button><button type="button" class="btn btn-outline btn-sm" data-pc="build">Multi-Split zusammenstellen</button><button type="button" class="btn btn-outline btn-sm" data-pc="basket" hidden>Auswahl (0)</button></div><div class="pc-basket" hidden></div>'+
-          '<nav class="pc-guide" aria-label="Klimageräte auswählen"><div class="pc-guide-choices"><button type="button" class="btn btn-primary pc-guide-entry" data-guide-action="start">Klimageräte</button><button type="button" class="btn btn-outline pc-guide-back" data-guide-action="exit" hidden>Alle Warengruppen</button></div><div class="pc-guide-step" aria-live="polite" hidden></div><div class="pc-guide-choices pc-guide-options" hidden></div></nav>'+
-          '<div class="km-filters pc-filters"><label class="km-search">Suche<input type="search" data-km="q" placeholder="Name, Hersteller, Artikelnummer oder Maß"></label>'+
+            '<button type="button" class="btn btn-outline btn-sm" data-pc-area="'+escapeHtml(id)+'" aria-pressed="'+(id==='klima')+'">'+escapeHtml(label)+'</button>').join('')+'</nav>';
+        const showSections='<nav class="pc-sections" aria-label="Häufig benötigte Artikel">'+sections.map(([key,label])=>
+            '<button type="button" class="btn btn-outline btn-sm" data-pc-section="'+key+'" aria-pressed="false">'+label+'</button>').join('')+'</nav>';
+        shell.classList.add('pc-customer-mode','pc-book');
+        shell.innerHTML='<header class="pc-book-head"><p class="pc-book-kicker">KTM · KLIMA &amp; MONTAGE</p><h2>Produktkatalog</h2>'+
+          '<p>Modelle vergleichen, technische Daten ansehen und Artikel auswählen. Verkaufspreise inkl. USt.</p>'+
+          (projectId==null?'':'<p class="pc-added" aria-live="polite">Deine Auswahl kannst du direkt in dieses Projekt übernehmen.</p>')+'</header>'+
+          showAreas+showSections+'<div class="pc-display-choices"><button type="button" class="btn btn-outline btn-sm" data-pc="build" aria-pressed="false">Multi-Split zusammenstellen</button><button type="button" class="btn btn-outline btn-sm" data-pc="basket" hidden>Auswahl (0)</button></div><div class="pc-basket" hidden></div>'+
+          '<div class="pc-book-layout"><aside class="pc-book-sidebar"><div class="km-filters pc-filters"><label class="km-search">Suche<input type="search" data-km="q" placeholder="Modell, Serie, Leistung oder Artikelnummer"></label>'+
           (projectId!=null&&roomId==null&&rooms.length?'<label>Raum<select data-pc="room"><option value="">Ganzes Projekt</option></select></label>':'')+
-          '<label data-pc-brand-label>Hersteller<select data-pc="brand"></select></label><label>Warengruppe<select data-pc="category"></select></label>'+
-          '<label>Quelle<select data-pc="source"><option value="own">Eigener Materialstamm</option><option value="">Alle Quellen</option><option value="dn">Schiessl · '+escapeHtml(date)+'</option><option value="clima">Climastore · '+(clima?.length||0)+' Preiszeilen</option></select></label>'+
-          '<label>Preisstatus<select data-pc="state"><option value="priced">Mit Preis</option><option value="missing">Ohne Preis / Preis prüfen</option><option value="">Alle Artikel</option></select></label></div>'+
-          '<details class="pc-import"><summary>Sets und Preisoptionen</summary><div class="km-filters"><label>Ansicht<select data-pc="mode"><option value="materials">Alle Artikel</option><option value="single">Single-Split Sets</option><option value="multi">Multi-Split prüfen</option></select></label>'+
-          '<label>Schiessl-Einkaufsrabatt % <input data-pc="ek" type="number" min="0" max="100" step="any"><button class="btn btn-sm btn-outline" type="button" data-pc="save">Als Standard merken</button></label>'+
-          '</div>'+
-          '<p>Leerer Einkaufsrabatt bedeutet unbekannter EK.</p></details>'+
-          '<p class="km-meta">VK-Vorschau mit Standard-Kundenrabatt: '+buyerDiscount.toLocaleString('de-AT')+' %. Änderung unter Einstellungen → Materialstamm · Kundenrabatt.</p>'+
-          (projectId==null?'<details class="pc-import"><summary>Katalogunterlagen · LG, Samsung und weitere</summary><p>Produktunterlagen zeigen Modelle, nicht deine aktuellen Preise. Eigene Seiten bleiben in diesem Browser.</p><div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="documents">LG, Samsung und weitere blättern</button><button class="btn btn-sm btn-outline" type="button" data-pc="ownDocs">Eigene Katalogseiten (z. B. Tecno)</button></div><div class="pc-docpages"></div></details><details class="pc-import"><summary>Material und Lieferantenliste verwalten</summary><div class="pc-links"><button class="btn btn-sm btn-outline" type="button" data-pc="manage">Materialstamm pflegen</button><button class="btn btn-sm btn-outline" type="button" data-pc="review">Preisprüfung / Materialbedarf</button></div><p>Schiessl-Datei verwalten · '+escapeHtml(date)+' · DNEU5.zip oder DATANORM.001 bleibt in diesem Browser.</p><input type="file" data-pc="import" accept=".zip,.001"><p class="pc-import-status" aria-live="polite"></p><h4>Climastore-Nettoliste</h4><p>Die KTM-Climastore-CSV einmal komplett laden. Die Liste bleibt in diesem Browser; Angebote und Materialstamm werden nicht überschrieben.</p><input aria-label="Climastore-CSV laden" type="file" data-pc="climaImport" accept=".csv,text/csv,text/plain,.txt"><p class="pc-clima-status" aria-live="polite"></p></details>':'')+
-          (projectId==null?'<div class="pc-visual-actions"><button type="button" class="btn btn-outline btn-sm" data-kmp-import>Foto-Paket laden</button></div>':'')+
-          '<p class="km-results" aria-live="polite"></p><div class="km-items"></div><button type="button" class="btn btn-outline km-more">Weitere Artikel</button><div class="pc-multi" hidden></div>';
+          '<label>Hersteller<select data-pc="brand"></select></label><div class="pc-brand-chips" aria-label="Hersteller auswählen"></div>'+
+          '<label data-pc-split-label>Split-Typ<select data-pc="split"><option value="">Alle Geräte</option><option value="single">Single-Split</option><option value="multi">Multi-Split</option><option value="unknown">Zuordnung offen</option></select></label>'+
+          '<label>Warengruppe<select data-pc="category"></select></label>'+
+          '<label>Preisstatus<select data-pc="state"><option value="priced">Mit Preis</option><option value="missing">Ohne Preis / Preis prüfen</option><option value="">Alle Artikel</option></select></label>'+
+          (projectId!=null&&(supplier.rows.length||clima?.length)?'<label>Katalogbestand<select data-pc="source"><option value="own">Eigener Katalog</option><option value="">Alle verfügbaren Artikel</option>'+
+                (supplier.rows.length?'<option value="dn">Schiessl</option>':'')+(clima?.length?'<option value="clima">Climastore</option>':'')+'</select></label>':'<input type="hidden" data-pc="source" value="own">')+
+          '</div></aside><div class="pc-book-content"><p class="km-results" aria-live="polite"></p><div class="km-items pc-series-items"></div><button type="button" class="btn btn-outline km-more">Weitere Serien und Artikel</button><div class="pc-multi" hidden></div></div></div>';
         const f=k=>shell.querySelector('[data-pc='+k+']'), q=shell.querySelector('[data-km=q]');
-        f('ek').value=saved??'';
         if(projectId==null&&(sourcePreset==='clima'||new URLSearchParams(location.search).get('katalog')==='climastore')){
             f('source').value='clima';
-            f('climaImport')?.closest('details')?.setAttribute('open','');
+        }else if(projectId==null&&sourcePreset==='schiessl'){
+            f('source').value='dn';
         }
         for(const r of rooms) f('room')?.add(new Option(r.name||'Raum',String(r.id)));
-        f('documents')?.addEventListener('click',()=>{
-            const box=shell.querySelector('.pc-docpages');
-            box.innerHTML='<iframe src="katalog.html?v=44d" class="katalog-frame" title="Herstellerkatalog LG, Samsung und weitere" loading="lazy"></iframe>';
-        });
-        f('ownDocs')?.addEventListener('click',()=>app.renderKatalogUpload(null,shell.querySelector('.pc-docpages')).catch(e=>showToast(e.message,'error')));
-        f('manage')?.addEventListener('click',()=>app.navigate('materials'));
-        f('review')?.addEventListener('click',()=>root.openKtmPriceReview());
-        f('import')?.addEventListener('change',async e=>{
-            const file=e.target.files[0];if(!file)return;
-            const status=shell.querySelector('.pc-import-status');
-            e.target.disabled=true;status.textContent='Datei wird gelesen …';
-            try{
-                const data=await ktmPrivatePrices.importFile(file);
-                if(supplier.date&&data.date<supplier.date)throw Error('Diese Liste ist älter als der im Browser gespeicherte Preisstand.');
-                await ktmPrivatePrices.set('feed',data);
-                showToast(data.rows.length.toLocaleString('de-AT')+' Artikel lokal geladen.','success');
-                if(app.currentPage==='produktkatalog')root.openKtmProjectCatalog();
-            }catch(err){
-                status.textContent=err.message||'Die Liste konnte nicht geladen werden.';
-                e.target.value='';e.target.disabled=false;
-            }
-        });
-        f('climaImport')?.addEventListener('change',async e=>{
-            const file=e.target.files[0];if(!file)return;
-            const status=shell.querySelector('.pc-clima-status');
-            e.target.disabled=true;
-            try{
-                if(file.size>2e6)throw Error('Die Climastore-Datei ist zu groß.');
-                const imported=root.ktmClimastore.parse(await file.text());
-                if(clima?.length&&!await showConfirm(
-                    'Die bisherige Climastore-Liste in diesem Browser ersetzen? Bestehende Projekte und Angebote bleiben unverändert.',
-                    {title:'Climastore-Liste ersetzen',okText:'Liste ersetzen',cancelText:'Behalten',danger:false}))return;
-                await root.ktmClimastore.set(imported);
-                showToast(imported.length+' Climastore-Preiszeilen lokal geladen.','success');
-                if(app.currentPage==='produktkatalog')root.openKtmProjectCatalog(null,null,'clima');
-            }catch(err){status.textContent=err.message||'Die Climastore-Liste konnte nicht geladen werden.';}
-            finally{e.target.value='';e.target.disabled=false;}
-        });
         const guide=root.ktmCatalogGuide;
         const category=m=>guide.isDevice(m)?'Klimageräte':clean(m.category)||'Ohne Warengruppe';
         const cn=new Intl.Collator('de',{numeric:true});
         const items=shell.querySelector('.km-items'), more=shell.querySelector('.km-more'), result=shell.querySelector('.km-results'), multi=shell.querySelector('.pc-multi');
         const toRow=(m,state='priced')=>({name:m.name,cat:category(m),m,state,brand:guide.brand(m),split:guide.type(m),
             hay:searchKey([m.name,m.articleNumber,m.model,m.manufacturer,m.size,m.category,m.bauart,m.series].join(' '))});
-        let rows,sets;
+        let rows;
         function buildRows(){
             rows=[
                 ...[...groups.values()].flatMap(g=>{
@@ -352,25 +313,29 @@
                     return toRow({...m,id:existing?.id,_catalogMatch:!!existing});
                 })
             ];
-            sets=singles.map(([id,name,parts,kw,doc])=>{
-                const ownMatches=okOwn.filter(o=>textCode(o.articleNumber)===id&&isSet(o));
-                const m=ownMatches.length===1?ownMatches[0]:supplier.rows.find(x=>x.articleNumber===id);
-                const pair=!m&&name.startsWith('LG')?parts.split(' + ').map(i=>{
-                    const found=okOwn.filter(o=>isLG(o)&&[o.articleNumber,o.model].some(x=>textCode(x)===i));return found.length===1?found[0]:null;
-                }):null;
-                const knownPair=pair?.every(Boolean)?pair:null;
-                return {name,parts,kw,doc,m,pair:knownPair,state:m||knownPair?'priced':'missing',brand:name.split(' ')[0],
-                    cat:'Klimageräte',split:'single',hay:searchKey([name,parts,id].join(' '))};
-            });
-            sets.push(...rows.filter(r=>r.m?._clima&&r.m.bauart==='Single-Split Komplettset'));
+            // Preserve source-verified legacy LG Single-Split pairs without making
+            // duplicate offers or inventing a bundle price.
+            for(const [sku,name,partCodes,kw,doc] of singles.filter(x=>x[1].startsWith('LG '))){
+                const exact=partCodes.split(' + ');
+                const known=rows.some(r=>r.m&&isExactExistingSet(r.m,exact));
+                if(known)continue;
+                const pair=exact.map(code=>{
+                    const list=rows.filter(r=>source(r)==='own'&&r.state==='priced'&&r.brand==='LG'&&[r.m?.articleNumber,r.m?.model].some(v=>textCode(v)===code));
+                    return list.length===1?list[0].m:null;
+                });
+                if(pair.every(Boolean))rows.push({name,parts:partCodes,kw,doc,pair,state:'priced',brand:'LG',
+                    cat:'Klimageräte',split:'single',hay:searchKey([name,partCodes,sku].join(' '))});
+            }
+        }
+        function isExactExistingSet(m,parts){
+            const full=textCode(m.articleNumber||m.model||m.name);
+            return /\+/.test(full)&&parts.every(code=>full.includes(code));
         }
         buildRows();
-        let shown=36,active=[],redrawMulti=null,redrawModel=null,pendingOutdoor=null,modelBuilder=false,customer=false,area='all';
+        let shown=36,active=[],redrawModel=null,pendingOutdoor=null,modelBuilder=false,area=f('source').value==='own'?'klima':'all',section='';
         const basket=new Map(), seriesLimits=new Map();
         let basketGroups=[];
         const basketHost=shell.querySelector('.pc-basket');
-        const nav=shell.querySelector('.pc-guide'), step=nav.querySelector('.pc-guide-step'), choices=nav.querySelector('.pc-guide-options');
-        let guided=false,chosenBrand='',chosenType='';
         const pictureSource=r=>{
             let m=r.m;
             if(!m&&r.pair?.length===2)m={manufacturer:r.brand,articleNumber:r.parts?.replace(/\s*\+\s*/,'+')};
@@ -386,53 +351,6 @@
                 ?'<img loading="lazy" alt="'+escapeHtml(r.name)+'" src="'+escapeHtml(url)+'">':'';
             return '<div class="pc-card-image"'+attrs+'>'+ (img||guide.symbol(m,r.parts?'set':r.split))+'</div>';
         };
-        // Mount the import button once; card thumbnails are mounted after each redraw.
-        root.ktmLocalProductPhotos?.mount(shell,catalog,()=>draw());
-        function refreshGuide(){
-            nav.querySelector('.pc-guide-entry').hidden=guided;
-            nav.querySelector('.pc-guide-back').hidden=!guided;
-            step.hidden=choices.hidden=!guided;
-            f('brand').closest('label').hidden=guided;
-            if(!guided)return;
-            const available=sourceRows().filter(r=>r.cat==='Klimageräte');
-            const brands=[...new Set(available.map(r=>r.brand||'Marke offen'))].sort(cn.compare);
-            const current=chosenBrand;
-            step.textContent=!current?'Klimageräte: Marke wählen':'Klimageräte › '+current+(chosenType?' › '+guide.kindNames[chosenType]:' · Split-Typ wählen');
-            choices.replaceChildren();
-            const btn=(action,label,value='')=>{
-                const b=document.createElement('button');b.type='button';b.className='btn btn-outline';
-                b.dataset.guideAction=action;b.dataset.guideValue=value;b.textContent=label;choices.append(b);
-            };
-            if(!current)brands.forEach(x=>btn('brand',x,x));
-            else{
-                btn('back-brand','Andere Marke');
-                for(const key of ['single','multi','unknown']){
-                    const found=available.some(r=>(r.brand||'Marke offen')===current&&r.split===key);
-                    if(found&&chosenType!==key)btn('type',guide.kindNames[key],key);
-                }
-            }
-        }
-        nav.addEventListener('click',e=>{
-            const b=e.target.closest('[data-guide-action]');if(!b)return;
-            const action=b.dataset.guideAction;
-            if(action==='start'){
-                f('mode').value='materials';
-                area='klima';modelBuilder=false;guided=true;chosenBrand=chosenType='';f('source').value='';q.value='';filters();f('category').value='Klimageräte';f('brand').value='';
-            }else if(action==='exit'){
-                area='all';modelBuilder=false;guided=false;chosenBrand=chosenType='';f('category').value='';f('brand').value='';
-            }else if(action==='back-brand'){
-                chosenBrand=chosenType='';q.value='';
-            }else if(action==='brand'){
-                chosenBrand=b.dataset.guideValue;chosenType='';q.value='';
-            }else if(action==='type'){
-                chosenType=b.dataset.guideValue;q.value='';
-            }
-            shown=36;draw();
-        });
-        const pickModel=id=>{
-            const ownMatches=okOwn.filter(o=>isLG(o)&&[o.articleNumber,o.model].some(x=>textCode(x)===id));
-            return ownMatches.length===1?ownMatches[0]:null;
-        };
         const saveToProject=projectId==null?null:async(lines,description)=>{
             const target=roomId??(f('room')?.value?parseId(f('room').value):null);
             if(adding)throw Error('Die vorherige Auswahl wird noch gespeichert.');
@@ -446,44 +364,42 @@
             }finally{adding=false;if(done)done.disabled=false;}
         };
         function apply(m,preview=true) {
-            const defaultEk=isSchiessl(m)?pct(f('ek').value):null;
-            if(m._clima){
-                const p=ktmCatalogPrice({...m,supplier:'Klimastore'},discounts,preview?buyerDiscount:0);
-                return {list:p.listNet,s:p.saleNet,sg:p.saleGross,e:p.ekNet==null?null:round(p.ekNet),eg:p.ekGross};
-            }
-            const gross=m.priceIncludesVat===true;
-            const value=n(m.sellingPrice)/(gross?1.2:1);
-            const buyer=preview?buyerDiscount:0;
-            const p=prices(value,defaultEk,buyer);
-            if(!p||isSchiessl(m))return p;
-            const legacy=ktmCatalogPrice(m,discounts,buyer);
-            if(legacy.recordedEkNet!=null || legacy.ekNet!=null){
-                p.e=round(legacy.recordedEkNet??legacy.ekNet);p.eg=round(p.e*1.2);
-            }
-            return p;
+            const item=m._clima?{...m,supplier:'Klimastore'}:m;
+            const p=ktmCatalogPrice(item,discounts,preview?buyerDiscount:0);
+            if(!p?.known||p.saleNet==null)return null;
+            const ek=p.recordedEkNet??p.ekNet;
+            return {list:p.listNet,s:p.saleNet,sg:p.saleGross,e:ek==null?null:round(ek),eg:ek==null?null:round(ek*1.2)};
         }
-        const source = r=>r.m? r.m._dn?'dn':r.m._clima?'clima':'own':r.pair?'own':'';
-        const catalogForMode=()=>f('mode').value==='single'?sets:rows;
+        function source(r){return r.m?r.m._dn?'dn':r.m._clima?'clima':'own':r.pair?'own':'';}
         const rowArea=r=>r.m?(areaApi?.classify(r.m)||'other'):r.cat==='Klimageräte'?'klima':'other';
-        const sourceRows=()=>catalogForMode().filter(x=>(area==='all'||rowArea(x)===area)&&(!f('source').value||source(x)===f('source').value||!source(x)&&f('mode').value==='single'));
-        function changeArea(next){
-            area=next;shown=36;modelBuilder=false;guided=false;chosenBrand=chosenType='';
-            f('mode').value='materials';f('category').value='';f('brand').value='';
-            filters();draw();
+        function matchesSection(row){
+            if(!section)return true;
+            const name=searchKey(row.m?.name||row.name).replace(/[^a-z0-9]+/g,' ');
+            switch(section){
+                case 'climate': return row.cat==='Klimageräte';
+                case 'condensate': return /kondens/.test(name)||/kondens/i.test(row.cat);
+                case 'copper': return /kupfer/.test(name);
+                case 'stand': return /big\s*foot|stand\s*fuss|bodenkonsole/.test(name);
+                case 'brackets': return /wand\s*konsole|aussen\s*(?:wand\s*)?konsole/.test(name);
+                case 'fixings': return rowArea(row)==='montage'&&!/big\s*foot|stand\s*fuss|bodenkonsole|wand\s*konsole|aussen\s*(?:wand\s*)?konsole/.test(name);
+                default: return true;
+            }
+        }
+        const sourceRows=()=>rows.filter(x=>(area==='all'||rowArea(x)===area)&&matchesSection(x)&&(!f('source').value||source(x)===f('source').value));
+        function changeArea(next,nextSection=''){
+            area=next;section=nextSection;shown=36;modelBuilder=false;pendingOutdoor=null;
+            f('category').value='';f('brand').value='';f('split').value='';filters();draw();
         }
         shell.querySelector('.pc-areas')?.addEventListener('click',e=>{
             const b=e.target.closest('[data-pc-area]');if(b)changeArea(b.dataset.pcArea);
         });
-        f('customer').addEventListener('click',()=>{
-            customer=!customer;
-            if(customer&&area==='all'){changeArea('klima');return;}
-            if(customer&&f('mode').value==='multi')f('mode').value='materials';
-            shown=36;filters();draw();
+        shell.querySelector('.pc-sections')?.addEventListener('click',e=>{
+            const b=e.target.closest('[data-pc-section]');if(!b)return;
+            const selected=sections.find(([key])=>key===b.dataset.pcSection);
+            if(selected)changeArea(selected[2],section===selected[0]?'':selected[0]);
         });
         f('build').addEventListener('click',()=>{
-            modelBuilder=!modelBuilder;pendingOutdoor=null;
-            if(modelBuilder){area='klima';guided=false;chosenBrand=chosenType='';f('mode').value='materials';}
-            filters();draw();
+            modelBuilder=!modelBuilder;pendingOutdoor=null;draw();
         });
         const purchaseKey=m=>[m._dn?'dn':m._clima?'clima':'own',m.id||m.articleNumber].join(':');
         const canPick=m=>Boolean(m&&m.priceBasis!==100&&clean(m.unit)&&(!m._clima||m._catalogMatch)&&apply(m)?.sg>0);
@@ -516,18 +432,36 @@
             const list=basketLines(true), total=seriesApi?.total(list)??0;
             const listText=[...basket.values()].map((item,i)=>{
                 const lines=item.combination?item.lines:[item];
-                const listing=lines.map(({m,qty})=>escapeHtml(qty.toLocaleString('de-AT')+' '+m.unit+' · '+m.name)).join('<br>');
+                const listing=lines.map(({m,qty})=>escapeHtml((item.combination?qty.toLocaleString('de-AT')+' '+m.unit+' · ':'')+m.name)).join('<br>');
                 const sum=seriesApi.total(lines.map(l=>({...l,p:apply(l.m)})));
-                return '<li><span>'+(item.combination?'<strong>Geprüfte Multi-Split-Kombination</strong><br>':'')+listing+'</span><strong>'+
+                const decimalQty=!item.combination&&/^(?:m|kg|l|liter)$/i.test(item.m.unit);
+                const quantity=item.combination?'':'<label class="pc-basket-quantity"><span>'+escapeHtml(item.m.unit)+'</span><input type="number" aria-label="Menge für '+
+                    escapeHtml(item.m.name)+'" data-pc-quantity="'+i+'" min="'+(decimalQty?'0.01':'1')+'" step="'+(decimalQty?'any':'1')+'" value="'+item.qty+'"></label>';
+                return '<li><span>'+(item.combination?'<strong>Geprüfte Multi-Split-Kombination</strong><br>':'')+listing+'</span>'+quantity+'<strong data-pc-basket-amount>'+
                     escapeHtml(sum>0?formatCurrency(sum):'Preis prüfen')+'</strong><button type="button" class="btn btn-outline btn-sm" data-pc-unselect="'+i+
                     '">Entfernen</button></li>';
             }).join('');
-            basketHost.innerHTML='<h3>Deine Auswahl</h3><ul>'+listText+'</ul><p><strong>'+escapeHtml(formatCurrency(total))+
+            basketHost.innerHTML='<h3>Deine Auswahl</h3><ul>'+listText+'</ul><p><strong data-pc-basket-total>'+escapeHtml(formatCurrency(total))+
                 ' inkl. USt.</strong> · Materialauswahl, noch kein Angebot.</p>'+
                 (projectId!=null?'<button type="button" class="btn btn-primary" data-pc-apply-basket>In dieses Projekt übernehmen</button>':
                     '<button type="button" class="btn btn-primary" data-pc-choose-project>Projekt auswählen und übernehmen</button><div class="pc-basket-project"></div>');
         }
         f('basket').addEventListener('click',()=>{basketHost.hidden=!basketHost.hidden;if(!basketHost.hidden){drawBasket();basketHost.scrollIntoView({block:'nearest'});}});
+        basketHost.addEventListener('change',e=>{
+            const input=e.target.closest('[data-pc-quantity]');if(!input)return;
+            const key=[...basket.keys()][Number(input.dataset.pcQuantity)], item=basket.get(key), qty=n(input.value);
+            if(!item||item.combination)return;
+            const decimal=/^(?:m|kg|l|liter)$/i.test(item.m.unit);
+            if(!Number.isFinite(qty)||qty<(decimal ? .01 : 1)||(!decimal&&!Number.isInteger(qty))){
+                input.value=item.qty;showToast('Bitte eine gültige Menge für '+item.m.unit+' eingeben.','error');return;
+            }
+            item.qty=qty;
+            const amount=input.closest('li')?.querySelector('[data-pc-basket-amount]');
+            const total=basketHost.querySelector('[data-pc-basket-total]');
+            const price=apply(item.m);
+            if(amount)amount.textContent=price?formatCurrency(round(price.sg*qty)):'Preis prüfen';
+            if(total)total.textContent=formatCurrency(seriesApi.total(basketLines(true)))+' inkl. USt.';
+        });
         basketHost.addEventListener('click',async e=>{
             const remove=e.target.closest('[data-pc-unselect]');
             if(remove){const k=[...basket.keys()][Number(remove.dataset.pcUnselect)];basket.delete(k);drawBasket();return;}
@@ -590,7 +524,7 @@
                 }).join('');
                 return '<section class="pc-series-card"><h3>'+escapeHtml(group.title)+'</h3>'+
                     '<div class="pc-series-visual">'+renderPhoto(featured)+'<div>'+badges+'<p>'+group.rows.length+' '+(group.rows.length===1?'Modell / Artikel':'Modelle / Artikel')+
-                    ' · Tippe auf ein Modell für Details. Preise inkl. USt.</p></div></div><div class="pc-series-models">'+models+'</div>'+
+                    ' · Modell für Details öffnen.</p>'+pictureSource(featured)+'</div></div><div class="pc-series-models">'+models+'</div>'+
                     (group.visible.length<group.rows.length?'<button type="button" class="btn btn-sm btn-outline" data-pc-series-more="'+groupIndex+'">Weitere Modelle / Artikel anzeigen</button>':'')+'</section>';
             }).join('')||'<p class="km-empty">Keine passenden Artikel. Suche oder Filter ändern. Artikel ohne Preis findest du unter „Preisstatus“.</p>';
             root.ktmLocalProductPhotos?.mount(items,own,()=>draw());
@@ -603,66 +537,55 @@
                 if(opts.includes(keep))f(id).value=keep;
             }
         }
+        function drawBrands(){
+            const chips=shell.querySelector('.pc-brand-chips');
+            const distinct=[...f('brand').options].filter(o=>o.value);
+            chips.replaceChildren();
+            if(area!=='klima'||distinct.length<2)return;
+            for(const opt of [{value:'',text:'Alle Marken'},...distinct.slice(0,14)]){
+                const btn=document.createElement('button');btn.type='button';btn.className='btn btn-sm btn-outline';
+                btn.textContent=opt.text;btn.setAttribute('aria-pressed',String(f('brand').value===opt.value));
+                btn.addEventListener('click',()=>{f('brand').value=opt.value;shown=36;draw();});
+                chips.append(btn);
+            }
+        }
         function draw() {
-            shell.classList.toggle('pc-customer-mode',customer);
-            items.classList.toggle('pc-series-items',customer);
-            f('customer').setAttribute('aria-pressed',String(customer));
-            f('customer').textContent=customer?'Normale Artikelansicht':'Kundenkatalog';
+            shell.classList.toggle('pc-show-builder',modelBuilder);
             f('build').setAttribute('aria-pressed',String(modelBuilder));
             f('build').textContent=modelBuilder?'Zurück zum Katalog':'Multi-Split zusammenstellen';
             shell.querySelector('.pc-areas')?.querySelectorAll('[data-pc-area]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pcArea===area)));
-            shell.querySelector('.pc-filters').hidden=modelBuilder;
-            nav.hidden=modelBuilder;
+            shell.querySelector('.pc-sections')?.querySelectorAll('[data-pc-section]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pcSection===section)));
             if(modelBuilder){
                 items.hidden=true;more.hidden=true;result.hidden=true;multi.hidden=false;
-                if(redrawMulti){redrawMulti=null;multi.replaceChildren();}
                 if(!redrawModel){
                     multi.replaceChildren();
                     if(root.ktmModelCombination?.mount){
                         const candidates=[...groups.values()].map(g=>g[0]);
-                        redrawModel=root.ktmModelCombination.mount(multi,candidates,{initialOutdoor:pendingOutdoor,priceOf:m=>
+                        const modelHost=document.createElement('div');multi.append(modelHost);
+                        redrawModel=root.ktmModelCombination.mount(modelHost,candidates,{initialOutdoor:pendingOutdoor,priceOf:m=>
                             groups.get(ktmCatalogKey(m))&&ktmCatalogConflicts(groups.get(ktmCatalogKey(m)),discounts).size?null:apply(m),
                             onApply:async (lines,description)=>{addSelection(lines,description);basketHost.hidden=false;drawBasket();basketHost.scrollIntoView({block:'nearest'});}});
                         pendingOutdoor=null;
+                        if(projectId!=null&&rooms.length){
+                            const exp=document.createElement('details'), summary=document.createElement('summary'), legacy=document.createElement('div');
+                            summary.textContent='Vorauswahl nach Raum-Kühllast (vier Innengeräte)';exp.append(summary,legacy);multi.append(exp);
+                            exp.addEventListener('toggle',()=>{if(exp.open&&!legacy.hasChildNodes())multiUI(legacy,id=>{
+                                const hits=candidates.filter(m=>guide.brand(m)==='LG'&&[m.articleNumber,m.model].some(v=>textCode(v)===id));
+                                return hits.length===1?hits[0]:null;
+                            },apply,saveToProject,rooms);});
+                        }
                     }else multi.textContent='Die Kombination kann gerade nicht geprüft werden.';
                 }
                 return;
             }
-            if(redrawModel){redrawModel=false;multi.replaceChildren();}
-            refreshGuide();
-            const waiting=guided&&(!chosenBrand||!chosenType);
-            const isMulti=f('mode').value==='multi';
-            if(!isMulti&&waiting){
-                items.hidden=true;more.hidden=true;multi.hidden=true;result.hidden=false;result.textContent='';
-                items.replaceChildren();return;
-            }
-            multi.hidden=!isMulti;items.hidden=isMulti;result.hidden=isMulti;shell.querySelector('.pc-filters').hidden=isMulti;
-            if(isMulti){more.hidden=true;if(!redrawMulti)redrawMulti=multiUI(multi,pickModel,apply,saveToProject,rooms);else redrawMulti();return;}
+            if(redrawModel){redrawModel=null;multi.replaceChildren();}
+            items.hidden=false;result.hidden=false;multi.hidden=true;
+            drawBrands();
+            shell.querySelector('[data-pc-split-label]').hidden=area!=='klima'||Boolean(section&&section!=='climate');
             const terms=searchKey(q.value).split(/\s+/).filter(Boolean);
-            const base=sourceRows().filter(x=>(!guided||(x.cat==='Klimageräte'&&(x.brand||'Marke offen')===chosenBrand&&x.split===chosenType))&&(!f('category').value||x.cat===f('category').value)&&(!f('brand').value||x.brand===f('brand').value)&&terms.every(t=>x.hay.includes(t)));
+            const base=sourceRows().filter(x=>(!f('category').value||x.cat===f('category').value)&&(!f('brand').value||x.brand===f('brand').value)&&(!f('split').value||x.cat==='Klimageräte'&&x.split===f('split').value)&&terms.every(t=>x.hay.includes(t)));
             const matches=base.filter(x=>!f('state').value||(f('state').value==='priced'?x.state==='priced':x.state!=='priced'));
-            if(guided)matches.sort((a,b)=>{
-                const rank=r=>r.parts||r.m?.bauart?.includes('Komplettset')||r.m&&isSet(r.m)?0:1;
-                return rank(a)-rank(b)||cn.compare(a.name,b.name);
-            });
-            if(customer&&seriesApi){customerCards(matches);return;}
-            active=matches.slice(0,shown);
-            const checks=base.filter(x=>x.state!=='priced').length;
-            result.textContent=active.length+' von '+matches.length+' Treffern'+(checks&&f('state').value==='priced'?' · '+checks+' ohne Preis / Preis prüfen':'');
-            more.hidden=matches.length<=shown;
-            items.innerHTML=active.map((r,i)=>{
-                const m=r.m, pp=r.state==='priced'?(m?[m]:r.pair||[]).map(x=>apply(x)):[];
-                const p=pp.length&&pp.every(Boolean)?Object.fromEntries(['list','s','sg','e','eg'].map(k=>[k,pp.every(x=>x[k]!=null)?round(pp.reduce((v,x)=>v+x[k],0)):null])):null;
-                const linked=m?.priceBasis===100?'Preis je 100 Stück · Gebinde vor Übernahme prüfen':m?.unit||'Set';
-                const notes=[m?.articleNumber,m?.model,r.parts,m?._clima?m.bauart:'',m?.bundleLength?'1 Stange = '+m.bundleLength+' m':'',linked].filter(Boolean).join(' · ');
-                return '<article class="km-card">'+renderPhoto(r)+'<div class="km-card-head"><span class="km-category">'+escapeHtml([r.cat,r.brand].filter(Boolean).join(' · '))+'</span></div><h3>'+escapeHtml(r.name)+'</h3><p class="km-meta">'+escapeHtml(notes)+'</p>'+pictureSource(r)+
-                    '<p>'+escapeHtml(p?euro(p):r.state==='conflict'?'Preiswiderspruch. Vor Übernahme klären.':r.state==='missing'?'Kein bestätigter Preis hinterlegt.':'Preis prüfen.')+'</p>'+
-                    (m?.supplier||r.doc?'<p>'+escapeHtml(m?.supplier||'')+(m?.rebate?' · Rabattgruppe '+escapeHtml(m.rebate):'')+(r.doc?' · <a rel="noopener noreferrer" target="_blank" href="'+r.doc+'">Herstellerdaten</a>':'')+'</p>':'')+
-                    (m?._clima?'<p>'+escapeHtml(m.listPriceSource+(m._catalogNote?' · '+m._catalogNote:''))+'</p>':'')+
-                    (projectId!=null&&m?._clima&&!m._catalogMatch?'<p>Nur Preisvergleich: Kein eindeutig passendes Modell im Materialstamm.</p>':'')+
-                    (projectId!=null&&p&&(!m?._clima||m._catalogMatch)&&m?.priceBasis!==100&&(!m||clean(m.unit))?'<div class="pc-add"><label>Menge <input type="number" min="0.01" value="1" step="any" data-pc-qty></label><button type="button" class="btn btn-primary" data-pc-add="'+i+'">Hinzufügen</button></div>':'')+(r.state!=='priced'&&m&&!m._dn?'<button type="button" class="btn btn-outline" data-pc-price="'+i+'">Preis bearbeiten</button>':'')+'</article>';
-            }).join('')||'<p class="km-empty">Keine passenden Artikel. Suche oder Filter ändern. Artikel ohne Preis findest du unter „Preisstatus“.</p>';
-            root.ktmLocalProductPhotos?.mount(items,own,()=>draw());
+            customerCards(matches);
         }
         items.addEventListener('click',async e=>{
             const moreSeries=e.target.closest('[data-pc-series-more]');
@@ -683,49 +606,9 @@
                 try{addSelection(rowParts(row).map(m=>({m,qty:1})));}catch(e){showToast(e.message,'error');}
                 return;
             }
-            const edit=e.target.closest('[data-pc-price]');
-            if(edit){
-                const m=active[Number(edit.dataset.pcPrice)]?.m;
-                if(m)app.openMaterialModal(m.id,{focusField:'matSellingPrice',skipNavigate:true,onSaved:async()=>{
-                    own=(await db.getAll('materials')).filter(isOwn);
-                    if(!shell.isConnected)return;
-                    rebuild();buildRows();filters();draw();
-                }});
-                return;
-            }
-            const b=e.target.closest('[data-pc-add]');if(!b||b.disabled||adding)return;
-            b.disabled=true;
-            const r=active[Number(b.dataset.pcAdd)];
-            const qty=n(b.closest('article').querySelector('[data-pc-qty]').value);
-            const entries=(r.m?[r.m]:r.pair||[]).map(m=>({m,p:apply(m,false),qty}));
-            try{
-                if((r.parts||r.m?._dn||r.m?._clima)&&!Number.isInteger(qty))throw Error('Bitte eine ganze Anzahl an Sets, Stück oder Paketen eingeben.');
-                await saveToProject(entries,r.parts?'Set: '+r.parts:'');b.textContent='Hinzugefügt ✓';
-            }catch(err){showToast(err.message||'Konnte nicht gespeichert werden.','error');b.disabled=false;}
         });
-        items.addEventListener('input',e=>{
-            if(!e.target.matches('[data-pc-qty]'))return;
-            const b=e.target.closest('article').querySelector('[data-pc-add]');
-            if(b?.textContent==='Hinzugefügt ✓'){b.disabled=false;b.textContent='Hinzufügen';}
-        });
-        f('save').addEventListener('click',async ()=>{
-            const v=f('ek').value;
-            if((v!==''&&pct(v)==null)||f('ek').validity.badInput){showToast('Bitte 0 bis 100 % eingeben.','error');return;}
-            await ktmPrivatePrices.set('rebate',v||null);root.__ktmDealerDiscounts=null;showToast(v===''?'Einkaufsrabatt zurückgesetzt.':'Schiessl-Standard gespeichert.','success');
-        });
-        for(const k of ['mode','source']) f(k).addEventListener('change',()=>{
-            shown=36;
-            if(k==='mode'&&f(k).value==='multi'){guided=false;chosenBrand=chosenType='';}
-            filters();
-            if(guided){chosenBrand=chosenType='';f('brand').value='';}
-            draw();
-        });
-        f('category').addEventListener('input',()=>{
-            guided=f('category').value==='Klimageräte';chosenBrand=chosenType='';shown=36;
-            if(guided){f('brand').value='';q.value='';}
-            draw();
-        });
-        for(const k of ['brand','state','ek'])f(k).addEventListener('input',()=>{shown=36;draw();});
+        for(const k of ['category','brand','state','split'])f(k).addEventListener('input',()=>{shown=36;draw();});
+        f('source').addEventListener('change',()=>{shown=36;f('category').value='';f('brand').value='';filters();draw();});
         q.addEventListener('input',()=>{shown=36;draw();});
         more.addEventListener('click',()=>{shown+=36;draw();});
         filters();draw();

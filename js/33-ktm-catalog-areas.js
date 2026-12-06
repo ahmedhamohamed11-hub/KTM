@@ -12,7 +12,7 @@
     const condensate = /\bkondensat\w*/;
     const copperLine = /\b(?:kupfer\s*(?:rohr|leitung|ring|rolle|bund)\w*|kaeltemittelleitung\w*)/;
     const copperPart = /\b(?:kupfer\s*(?:rohr)?\s*(?:bogen|fitting|muffe|winkel|reduzier|adapter|nippel)|t stueck)\w*/;
-    const climateMount = /\b(?:wandkonsole|standkonsole|bodenkonsole|standfuss|montageblock|schwingungsdaempfer)\w*/;
+    const climateMount = /\b(?:wandkonsole|aussenwandkonsole|aussenkonsole|standkonsole|bodenkonsole|standfuss|big\s*foot|montageblock|schwingungsdaempfer)\w*/;
     function classify(material) {
         const name = normalize(material?.name);
         const series = normalize(material?.series);

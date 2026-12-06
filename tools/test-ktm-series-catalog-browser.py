@@ -42,13 +42,18 @@ with sync_playwright() as pw:
         {id:'series-copper',name:'Test Kupferbund',category:'Zubehör',unit:'Stk',sellingPrice:50},
         {id:'series-valve',name:'Test Einspritzventil',category:'Klimageräte',unit:'Stk',sellingPrice:30},
         {id:'series-screw',name:'Test Schrauben',category:'Zubehör',unit:'Stk',sellingPrice:4.5},
+        {id:'series-stand',name:'Test Big Foot Konsole',category:'Befestigung & Montage',unit:'Set',sellingPrice:50},
+        {id:'series-bracket',name:'Test Außenwandkonsole',category:'Befestigung & Montage',unit:'Stk',sellingPrice:60},
         {id:'series-dowel',name:'Test Dübel ohne Preis',category:'Zubehör',unit:'Stk',sellingPrice:0},
       ];
       for(const row of items)await db.addLocalOnly('materials',row);
       app.navigate('produktkatalog');
     }"""
     page.evaluate(await_init)
-    page.get_by_role('button',name='Kundenkatalog',exact=True).click()
+    page.get_by_role('heading',name='Produktkatalog',exact=True).last.wait_for()
+    catalog=page.locator('section.pc-book')
+    assert catalog.get_by_text('Material und Lieferantenliste verwalten',exact=True).count()==0
+    assert catalog.get_by_text('Schiessl-Einkaufsrabatt',exact=False).count()==0
     results=page.locator('.km-items')
     group=results.locator('.pc-series-card').filter(has_text='DUALCOOL Premium TEST')
     c1=group.locator('summary').filter(has_text='TEST-C1')
@@ -67,6 +72,12 @@ with sync_playwright() as pw:
     assert 'Test Kupferbund' not in results.inner_text()
     areas.get_by_role('button',name='Montagematerial',exact=True).click()
     assert 'Test Schrauben' in results.inner_text() and 'Test Kondensatpumpe' not in results.inner_text()
+    quick=page.get_by_role('navigation',name='Häufig benötigte Artikel')
+    quick.get_by_role('button',name='Big Foot & Standfüße').click()
+    assert 'Test Big Foot Konsole' in results.inner_text() and 'Test Schrauben' not in results.inner_text()
+    quick.get_by_role('button',name='Außenwandkonsolen').click()
+    assert 'Test Außenwandkonsole' in results.inner_text() and 'Test Big Foot Konsole' not in results.inner_text()
+    quick.get_by_role('button',name='Befestigungsmaterial').click()
     page.get_by_label('Preisstatus').select_option('missing')
     assert 'Test Dübel ohne Preis' in results.inner_text() and 'Preis fehlt' in results.inner_text()
     assert results.get_by_role('button',name='Zur Auswahl').count()==0
@@ -103,5 +114,10 @@ with sync_playwright() as pw:
     page.wait_for_function("async()=> (await db.getAll('projectMaterials')).length===3")
     qtys=page.evaluate("async()=>Object.fromEntries((await db.getAll('projectMaterials')).map(r=>[r.materialId,r.quantity]))")
     assert qtys=={'series-screw':1,'series-outdoor':1,'series-indoor':2}
+    page.evaluate("openKtmProjectCatalog('demo-series-project')")
+    current=page.locator('.modal-overlay').locator('.pc-book')
+    current.locator('.pc-series-card').first.wait_for()
+    assert current.get_by_role('heading',name='Produktkatalog').is_visible()
+    assert current.get_by_text('Material und Lieferantenliste verwalten',exact=True).count()==0
     assert not errors,errors
     print('Kundenkatalog: Serienfoto, Modellfelder, Preis/Kundenansicht, getrennte Bereiche, Auswahl und Preisprüfung, tatsächliche Projektübernahme erfolgreich.')

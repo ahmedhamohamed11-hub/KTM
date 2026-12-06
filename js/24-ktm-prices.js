@@ -24,6 +24,23 @@
     };
     const amount = v => number(v) > 0 ? number(v) : null;
     const percent = v => number(v) != null && number(v) >= 0 && number(v) <= 100 ? number(v) : null;
+    const schiesslKey = 'Lieferant:Schiessl';
+    const discountEntry = (discounts, key) => {
+        const name = norm(key).replace(/\s*([:|])\s*/g,'$1');
+        return name ? Object.entries(discounts || {}).find(([k]) => norm(k).replace(/\s*([:|])\s*/g,'$1') === name) : undefined;
+    };
+    const ktmSchiesslDiscount = discounts => percent(discountEntry(discounts,schiesslKey)?.[1]);
+    function ktmWithLegacySchiesslDiscount(discounts, local) {
+        const map = discounts && typeof discounts === 'object' && !Array.isArray(discounts) ? discounts : {};
+        // A saved null explicitly cleared the setting; never revive a browser-local rate.
+        const old = percent(local);
+        return discountEntry(map,schiesslKey) || old == null ? map : {...map,[schiesslKey]:old};
+    }
+    const ktmCatalogSupplier = m => {
+        const name = norm(m?.supplier);
+        if (name) return name;
+        return /^\s*Schiessl[ \t]+DATANORM(?:\s|$)/i.test(m?.notes||'') ? 'schiessl' : '';
+    };
     const round = v => Math.round((v + Number.EPSILON) * 100) / 100;
     const vat = 0.20;  // KTM's configured default for this standard material workflow
     const packs = new Set(['rolle','bund','stange','pack','paket','karton']);
@@ -41,8 +58,8 @@
         const stored = amount(m?.sellingPrice);
         const catalogueNet = stored == null ? null : stored / (m?.priceIncludesVat === true ? 1+vat : 1);
         const specific = percent(m?.dealerDiscount);
-        const byName = (key) => percent(Object.entries(discounts || {}).find(([k]) => norm(k) === norm(key) && norm(key))?.[1]);
-        const supplierName=norm(m?.supplier)||(/^Schiessl DATANORM /i.test(m?.notes||'')?'schiessl':'');
+        const byName = (key) => percent(discountEntry(discounts,key)?.[1]);
+        const supplierName=ktmCatalogSupplier(m);
         const manufacturer=ktmIsManufacturerLabel(m?.manufacturer)?m.manufacturer:'';
         const supplier = ktmIsSupplierLabel(supplierName) && manufacturer ? byName(supplierName+'|'+manufacturer) : null;
         const brand=manufacturer?byName(manufacturer):null;
@@ -80,7 +97,10 @@
     root.ktmCatalogPrice = ktmCatalogPrice;
     root.ktmCatalogConflicts = ktmCatalogConflicts;
     root.ktmCatalogUnit = unitName;
+    root.ktmSchiesslDiscount = ktmSchiesslDiscount;
+    root.ktmWithLegacySchiesslDiscount = ktmWithLegacySchiesslDiscount;
+    root.ktmCatalogSupplier = ktmCatalogSupplier;
     root.ktmIsManufacturerLabel=ktmIsManufacturerLabel;
     root.ktmIsSupplierLabel=ktmIsSupplierLabel;
-    if (typeof module !== 'undefined') module.exports = { ktmCatalogKey,ktmCatalogPrice,ktmCatalogConflicts,ktmCatalogUnit };
+    if (typeof module !== 'undefined') module.exports = { ktmCatalogKey,ktmCatalogPrice,ktmCatalogConflicts,ktmCatalogUnit,ktmSchiesslDiscount,ktmWithLegacySchiesslDiscount,ktmCatalogSupplier };
 })(globalThis);

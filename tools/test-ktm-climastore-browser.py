@@ -32,26 +32,27 @@ with sync_playwright() as pw:
        window.__ktmDealerDiscounts=null;
        await db.addLocalOnly('projects',{id:pid,title:'Synthetische Klima'});
        await db.addLocalOnly('materials',{id:'ktm-multi',name:'Samsung Test Multi Innengerät',manufacturer:'Samsung',articleNumber:'DEMO-09 (Multi)',unit:'Stk',sellingPrice:555});
-       app.navigate('produktkatalog');
+       app.navigate('settings','catalog-lists');
     }""",PID)
-    page.get_by_text('Material und Lieferantenliste verwalten',exact=True).click()
     head='Lieferant;Hersteller;Serie;Kataloggruppe;Modellcode;Einheit;Listenpreis_netto_EUR;Preisstand;Quelle;Hinweis'
     one='Climastore;Samsung;Test;Multi-Split Innengerät;DEMO-09;Stk;200;Test;Fixture;'
     two='Climastore;Samsung;Test;Single-Split Innengerät;DEMO-09;Stk;300;Test;Fixture;'
-    inp=page.get_by_label('Climastore-CSV laden')
+    inp=page.locator('#stgCatalogClimastore')
     inp.set_input_files({'name':'test.csv','mimeType':'text/csv','buffer':(head+'\n'+one+'\n'+one).encode()})
     page.get_by_text('Doppelte Preiszeile für DEMO-09',exact=False).wait_for()
     inp.set_input_files({'name':'test.csv','mimeType':'text/plain','buffer':(head+'\n'+one+'\n'+two).encode()})
-    page.get_by_text('2 von 2 Treffern',exact=False).wait_for()
+    page.get_by_text('Gespeichert: 2 Preiszeilen.',exact=True).wait_for()
     assert page.evaluate("""async()=> (await db.getAll('materials')).length===1 && (await db.getAll('offers')).length===0""")
     page.evaluate("pid=>openKtmProjectCatalog(pid)",PID)
     overlay=page.locator('.modal-overlay').filter(has_text='Climastore')
     overlay.locator('[data-pc=source]').select_option('clima')
-    card=overlay.locator('article').filter(has_text='Multi-Split Innengerät')
-    card.get_by_text('EK netto 175,00',exact=False).wait_for()
-    assert overlay.locator('article').filter(has_text='Single-Split Innengerät').get_by_text('Kein eindeutig passendes Modell',exact=False).count()==1
-    card.get_by_role('button',name='Hinzufügen').click()
-    card.get_by_role('button',name='Hinzugefügt ✓').wait_for()
+    card=overlay.locator('.pc-series-model').filter(has_text='240,00')
+    card.get_by_text('240,00',exact=False).wait_for()
+    assert overlay.locator('.pc-series-model').filter(has_text='360,00').get_by_role('button',name='Zur Auswahl').count()==0
+    card.get_by_role('button',name='Zur Auswahl').click()
+    overlay.get_by_role('button',name='Auswahl (1)').click()
+    overlay.get_by_role('button',name='In dieses Projekt übernehmen').click()
+    page.wait_for_function("async()=> (await db.getAll('projectMaterials')).length===1")
     assert page.evaluate("""async()=> {
       const m=(await db.getAll('materials'))[0], row=(await db.getAll('projectMaterials'))[0];
       return m.sellingPrice===555 && row.materialId==='ktm-multi' && row.price===240 && row._ktmCatalogEkNet===175;

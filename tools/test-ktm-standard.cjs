@@ -34,7 +34,6 @@ assert.equal(ktmCatalogConflicts([...mats,clash]).has(ktmCatalogKey(mats[6])),tr
 assert.match(ktmStandardRows([...mats,clash],set,{},5,{},20).issues.join(' '),/Preiswiderspruch/);
 const missing=mats.map(x=>x.id==='duct'?{...x,sellingPrice:0}:x);
 assert.match(ktmStandardRows(missing,set,{},5,{},20).issues.join(' '),/Netto-Listenpreis fehlt/);
-console.log('OK: 100/95/114/80/96; brutto gespeicherter Listenpreis; Mengen und Gebinde; Bosch 5 m; Fehlpreis und Konflikte blockieren.');
 
 const priceGroup = {sellingPrice:100,unit:'Stk',manufacturer:'LG',supplier:'Klimastore'};
 const rates = {'Lieferant:Klimastore':30,LG:20,Meterware:100,'4156':100};
@@ -46,3 +45,22 @@ assert.equal(ktmCatalogPrice({...priceGroup,supplier:'Anderer Händler'},rates).
 assert.equal(ktmCatalogPrice({...priceGroup,supplier:'',manufacturer:'Meterware'},rates).ekNet,null);
 assert.equal(ktmCatalogPrice({...priceGroup,supplier:'',manufacturer:'4156'},rates).ekNet,null);
 assert.equal(ktmCatalogPrice({...priceGroup,supplier:'',notes:'Schiessl DATANORM 2026-03-01'},{'Lieferant:Schiessl':10,LG:30}).ekNet,90);
+
+{
+    const {ktmSchiesslDiscount, ktmWithLegacySchiesslDiscount, ktmCatalogSupplier}=require('../js/24-ktm-prices');
+    const material={unit:'Stk',sellingPrice:100,supplier:'Schiessl',manufacturer:'Bosch'};
+    const rates={Bosch:12,' lieferant : schiessl ':0};
+    assert.equal(ktmSchiesslDiscount(ktmWithLegacySchiesslDiscount(rates,18)),0);
+    assert.deepEqual(ktmWithLegacySchiesslDiscount({'Lieferant:Schiessl':null},18),{'Lieferant:Schiessl':null});
+    assert.equal(ktmCatalogPrice(material,ktmWithLegacySchiesslDiscount({'Lieferant:Schiessl':null},18)).ekNet,null);
+    assert.equal(ktmCatalogPrice(material,ktmWithLegacySchiesslDiscount({},'18,5')).ekNet,81.5);
+    assert.equal(ktmCatalogPrice(material,ktmWithLegacySchiesslDiscount({},' ')).ekNet,null);
+    assert.equal(ktmCatalogPrice(material,rates,20).ekGross,120);
+    assert.equal(ktmCatalogPrice(material,rates,20).saleGross,96);
+    assert.equal(ktmCatalogPrice({...material,purchasePrice:44},rates).recordedEkNet,44);
+    assert.equal(ktmCatalogPrice({...material,supplier:'Climastore'},rates).ekNet,88);
+    assert.equal(ktmCatalogSupplier({...material,supplier:'',notes:'  Schiessl DATANORM 2026-03-01'}),'schiessl');
+    assert.equal(ktmCatalogSupplier({...material,supplier:'',notes:'Preisvergleich Schiessl DATANORM 2026-03-01'}),'');
+}
+
+console.log('OK: Standardpreise, Gebinde, Bosch 5 m, Konflikte und Schiessl-Rabatt (Einstellungen vor lokal; 0 % und Löschen).');

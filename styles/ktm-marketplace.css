@@ -126,7 +126,7 @@
 .pc .pc-areas [aria-pressed=true],.pc .pc-display-choices [aria-pressed=true],.ktm-mat-areas [aria-pressed=true]{
   background:var(--primary,#126b74);color:#fff;border-color:transparent
 }
-.pc.pc-customer-mode .pc-import,.pc.pc-customer-mode .pc-visual-actions,.pc.pc-customer-mode .pc-filters label:has([data-pc=source]){display:none!important}
+.pc.pc-customer-mode .pc-import,.pc.pc-customer-mode .pc-visual-actions{display:none!important}
 .pc .pc-series-items{display:grid;grid-template-columns:minmax(0,1fr)}
 .pc .pc-series-card,.pc .pc-basket{
   min-width:0;border:1px solid var(--border);border-radius:.8rem;background:var(--bg-secondary,var(--bg-primary));padding:clamp(.65rem,2vw,1.1rem)
@@ -163,3 +163,38 @@
 .pc .pc-series-tags{display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.35rem}
 .pc .pc-series-tags span{padding:.18rem .45rem;border:1px solid var(--border);border-radius:.5rem;font-size:.8rem}
 @media(max-width:620px){.pc .pc-series-actions{justify-content:flex-start}}
+/* The product catalogue is a customer-facing book; management is in Settings. */
+.pc .pc-book-head{padding:clamp(.65rem,2.4vw,1.3rem) 0 .4rem}
+.pc .pc-book-kicker{font-size:.77rem;letter-spacing:.13em;font-weight:750;color:var(--text-muted)}
+.pc .pc-book-head h2{margin:.16rem 0 .38rem;font-size:clamp(1.7rem,4vw,2.65rem);line-height:1.04}
+.pc .pc-book-head p:not(.pc-book-kicker){color:var(--text-muted)}
+.pc .pc-sections,.pc .pc-brand-chips{display:flex;flex-wrap:wrap;gap:.35rem}
+.pc .pc-sections{margin:.5rem 0}
+.pc .pc-sections [aria-pressed=true],.pc .pc-brand-chips [aria-pressed=true]{background:var(--primary,#126b74);color:#fff;border-color:transparent}
+.pc .pc-book-layout{display:grid;grid-template-columns:minmax(155px,214px) minmax(0,1fr);gap:clamp(.7rem,2vw,1.5rem);align-items:start}
+.pc .pc-book-sidebar{min-width:0;border-right:1px solid var(--border);padding-right:.75rem}
+.pc .pc-book-sidebar .pc-filters{display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem}
+.pc .pc-book-sidebar .km-search{grid-column:auto}
+.pc .pc-book-sidebar label{max-width:100%;min-width:0}
+.pc .pc-book-content{min-width:0}
+.pc .pc-series-card{border:1px solid var(--border);background:var(--bg-secondary,var(--bg-primary));padding:clamp(.7rem,2.4vw,1.3rem);box-shadow:0 2px 6px rgba(9,26,34,.05)}
+.pc .pc-series-card h3{margin-bottom:.55rem;font-size:clamp(1.10rem,2vw,1.42rem)}
+.pc .pc-series-visual{grid-template-columns:minmax(0,1fr);gap:.35rem}
+.pc .pc-series-visual .pc-card-image{height:clamp(8.7rem,22vw,14.5rem);background:#f8fafb}
+.pc .pc-series-visual .pc-card-image img{height:clamp(8.55rem,21.8vw,14.35rem)}
+.pc .pc-series-model summary{grid-template-columns:minmax(0,1fr) minmax(.1rem,6.6rem) max-content}
+.pc .pc-series-model summary span:first-child{font-weight:650}
+.pc .pc-show-builder .pc-book-layout{grid-template-columns:minmax(0,1fr)}
+.pc .pc-show-builder .pc-book-sidebar{display:none}
+@media(max-width:850px){
+ .pc .pc-book-layout{grid-template-columns:minmax(0,1fr)}
+ .pc .pc-book-sidebar{padding:0;border:0}
+ .pc .pc-book-sidebar .pc-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pc .pc-book-sidebar .km-search,.pc .pc-brand-chips{grid-column:1/-1}
+}
+@media(max-width:620px){
+ .pc .pc-book-sidebar .pc-filters{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ .pc .pc-series-model summary{grid-template-columns:minmax(0,1fr) auto}
+}
+.pc .pc-basket-quantity{display:flex;align-items:center;gap:.22rem}
+.pc .pc-basket-quantity input{max-width:5rem}

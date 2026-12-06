@@ -41,8 +41,8 @@ with sync_playwright() as pw:
     }""", PID)
     page.locator('#projectDetail').get_by_role('button', name='Material hinzufügen', exact=True).click()
     panel = page.locator('.pc-host .pc')
-    panel.get_by_text('Sets und Preisoptionen',exact=True).click()
-    panel.locator('[data-pc=mode]').select_option('multi')
+    panel.get_by_role('button',name='Multi-Split zusammenstellen').click()
+    panel.get_by_text('Vorauswahl nach Raum-Kühllast (vier Innengeräte)',exact=True).click()
     results = panel.locator('[data-pc-recommendations]')
     results.get_by_text('7 + 7 + 7 + 9', exact=False).first.wait_for()
     assert panel.get_by_label('Wohnzimmer · Kühllast (kW)').input_value() == '2.4'

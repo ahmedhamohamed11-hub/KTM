@@ -2459,6 +2459,8 @@
                         <button class="btn btn-primary" id="stgSaveBtn">Firmendaten speichern</button>
                     </div>
 
+                    ${window.ktmCatalogSettings?.html() || ''}
+
                     <div class="panel settings-form" id="stgMaterialCustomerPanel" style="margin-bottom:18px;">
                         <div class="panel-title">Materialstamm · Kundenrabatt</div>
                         <p>Standard für neue Angebote. Der Rabatt wird vom Netto-Materialpreis abgezogen, bevor die USt. berechnet wird. Arbeitsleistung und Schiessl-Einkaufsrabatt bleiben unverändert.</p>
@@ -2553,6 +2555,9 @@
                     finally{btn.disabled=false;}
                 });
                 if(section==='material-rabatt')document.getElementById('stgMaterialCustomerPanel')?.scrollIntoView({block:'start'});
+                const catalogSettings=document.getElementById('stgCatalogLists');
+                window.ktmCatalogSettings?.mount(catalogSettings);
+                if(section==='catalog-lists')catalogSettings?.scrollIntoView({block:'start'});
 
                 document.getElementById('stgDiagBtn').addEventListener('click', () => {
                     runSyncDiagnosis(document.getElementById('stgDiagResult'));
