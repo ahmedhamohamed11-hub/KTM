@@ -157,13 +157,66 @@
     refreshing=task;
     try{return await task;}finally{if(refreshing===task)refreshing=null;}
   }
+  let publicList=null, publicLoad=null, publicReadAt=0, sourceLoad=null;
+  const publicCache=new Map(), publicRequests=new Map();
+  async function readPublic(k=null){
+    if(typeof sb==='undefined'||!sb)return null;
+    const {data,error}=await sb.rpc('ktm_catalog_product_photo_v1',{p_key:k});
+    return error?null:data;
+  }
+  async function loadPublic(){
+    if(publicLoad)return publicLoad;
+    if(Date.now()-publicReadAt<15000)return publicList;
+    publicReadAt=Date.now();
+    const task=readPublic().then(next=>{
+      if(!next||typeof next!=='object'||Array.isArray(next))return publicList;
+      const changed=JSON.stringify(publicList)!==JSON.stringify(next);
+      publicList=next;
+      if(changed)repaint();
+      return next;
+    }).catch(()=>publicList);
+    publicLoad=task;
+    try{return await task;}finally{if(publicLoad===task)publicLoad=null;}
+  }
+  async function fromPublic(id){
+    const available=publicList||await loadPublic(), rev=available?.[id];
+    if(!rev)return null;
+    const cached=publicCache.get(id);
+    if(cached?.version===rev)return cached;
+    const reqId=id+rev;
+    if(!publicRequests.has(reqId)){
+      const task=readPublic(id).then(photo=>{
+        if(!encodedBytes(photo?.dataUrl,4*MiB))return null;
+        publicCache.set(id,photo);
+        return photo;
+      }).catch(()=>null).finally(()=>publicRequests.delete(reqId));
+      publicRequests.set(reqId,task);
+    }
+    return await publicRequests.get(reqId)||cached||null;
+  }
+  function publicSources(){
+    if(!sourceLoad){
+      sourceLoad=fetch('/assets/catalog-photo-sources-v1.json',{credentials:'omit',referrerPolicy:'no-referrer'})
+        .then(res=>res.ok?res.json():null).catch(()=>null);
+    }
+    return sourceLoad;
+  }
+  const onlineSource=v=>typeof v==='string'&&/^https:\/\//.test(v)?v:null;
+  async function displayFallback(k,id){
+    const shared=await fromPublic(id);
+    if(shared)return shared;
+    const own=await getDisplayed(k);
+    if(own)return own;
+    const row=(await publicSources())?.[id], src=onlineSource(row?.[0]);
+    return src?{onlineSrc:src, label:imageLabel(row[1]), otherSrc:onlineSource(row[2])}:null;
+  }
   async function shownPhoto(k){
-    if(!teamAccess)return getDisplayed(k);
+    const id=await cloudKey(k);
+    if(!teamAccess)return displayFallback(k,id);
     let current=listing;
     if(!current){try{current=await loadTeam();}catch{}}
-    if(!current)return getDisplayed(k);
-    if(!teamAccess||listing!==current)return getDisplayed(k);
-    const id=await cloudKey(k), rev=current.photos[id], code=teamAccess, epoch=teamEpoch;
+    if(!current||!teamAccess||listing!==current)return displayFallback(k,id);
+    const rev=current.photos[id], code=teamAccess, epoch=teamEpoch;
     // Keep an unsent local edit visible, including while offline.
     const d=await openDb();
     const pending=await new Promise((ok,fail)=>{
@@ -171,7 +224,7 @@
       q.onsuccess=()=>ok(q.result);q.onerror=()=>fail(q.error);
     });
     if(pending&&!pending.conflict)return pending.photo;
-    if(!rev)return getDisplayed(k);
+    if(!rev)return displayFallback(k,id);
     const cached=teamCache.get(id);
     if(cached?.version===rev)return cached;
     const requestId=id+rev+epoch;
@@ -183,7 +236,7 @@
       }).finally(()=>teamRequests.delete(requestId));
       teamRequests.set(requestId,job);
     }
-    try{return await teamRequests.get(requestId)||getDisplayed(k);}catch{return cached||getDisplayed(k);}
+    try{return await teamRequests.get(requestId)||displayFallback(k,id);}catch{return cached||displayFallback(k,id);}
   }
   async function syncPending(){
     if(syncing)return syncing;
@@ -195,7 +248,7 @@
         for(const job of jobs){
           if(epoch!==teamEpoch)return;
           if(job.conflict)continue;
-          const result=await rpc(code,'put',job.key,job.photo,job.expected);
+          const result=await rpc(code,job.public?'publish':'put',job.key,job.photo,job.expected);
           if(epoch!==teamEpoch)return;
           if(!['saved','conflict'].includes(result?.result))throw Error('Foto-Abgleich unvollständig.');
           await finishJob(job,result);
@@ -243,14 +296,14 @@
     if(document.querySelector('[data-kmp-team-dialog]'))return;
     if(!teamAccess){
       const modal=showModal('Team-Fotos',`
-        <div data-kmp-team-dialog><p>Öffne euren privaten Team-Foto-Link einmal in dem Browser, in dem du KTM verwendest. Du musst nichts eingeben.</p></div>`);
+        <div data-kmp-team-dialog><p>Katalogfotos werden automatisch angezeigt. Nur zum Teilen oder Ändern eigener Fotos muss dieses Gerät berechtigt sein.</p></div>`);
       modal?.querySelector('.cancel-btn')?.replaceChildren('Schließen');
       return;
     }
     const modal=showModal('Team-Fotos',`
       <div data-kmp-team-dialog>
         <p data-team-message role="status"></p>
-        <p>Neue Fotos werden automatisch mit dem Team abgeglichen. Die Fotos, die schon auf diesem Gerät gespeichert sind, kannst du einmal gesammelt teilen. Vorhandene Team-Fotos werden dabei nicht überschrieben.</p>
+        <p>Neue freigegebene Produktfotos erscheinen automatisch im Online-Katalog. Vorhandene lokale Fotos kannst du bei Bedarf privat mit dem Team teilen. Dabei werden keine Team-Fotos überschrieben.</p>
         <label><input type="checkbox" data-team-rights> Ich darf die vorhandenen Fotos mit meinem Team teilen.</label>
         <button type="button" class="btn btn-primary" data-team-seed>Vorhandene Fotos teilen</button>
         <button type="button" class="btn btn-outline" data-team-disconnect>Dieses Gerät trennen</button>
@@ -309,9 +362,9 @@
   }
   if(typeof document!=='undefined'&&typeof root.setInterval==='function'&&!(typeof process!=='undefined'&&process.versions?.node)){
     void connectFromLink();
-    root.setInterval(checkTeam,25000);
-    root.addEventListener('online',checkTeam);
-    document.addEventListener('visibilitychange',checkTeam);
+    root.setInterval(()=>{void loadPublic();void checkTeam();},25000);
+    root.addEventListener('online',()=>{publicReadAt=0;void loadPublic();void checkTeam();});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden){void loadPublic();void checkTeam();}});
   }
   function buttonHtml(m){
     return eligible(m)?'<button type="button" class="btn btn-sm btn-outline" style="align-self:flex-start;margin:0 10px 8px" data-kmp-edit="'
@@ -331,10 +384,20 @@
         const n=(paints.get(el)||0)+1;paints.set(el,n);
         const photo=await shownPhoto(key(m));
         if(!el.isConnected||paints.get(el)!==n)return;
-        if(!encodedBytes(photo?.dataUrl,4*MiB)){if(el.__ktmPhotoOriginal)el.replaceChildren(...el.__ktmPhotoOriginal);return;}
+        const src=encodedBytes(photo?.dataUrl,4*MiB)?photo.dataUrl:onlineSource(photo?.onlineSrc);
+        if(!src){if(el.__ktmPhotoOriginal)el.replaceChildren(...el.__ktmPhotoOriginal);return;}
         if(!el.__ktmPhotoOriginal)el.__ktmPhotoOriginal=[...el.childNodes];
-        const img=document.createElement('img');img.src=photo.dataUrl;img.alt=m.name||m.articleNumber;
-        el.replaceChildren(img);
+        const img=document.createElement('img');img.referrerPolicy='no-referrer';img.alt=m.name||m.articleNumber;
+        if(photo.onlineSrc)img.addEventListener('error',()=>{
+          if(paints.get(el)===n)el.replaceChildren(...el.__ktmPhotoOriginal);
+        },{once:true});
+        img.src=src;el.replaceChildren(img);
+        if(onlineSource(photo.otherSrc)){
+          const second=document.createElement('img');second.referrerPolicy='no-referrer';second.src=photo.otherSrc;
+          second.alt='Zweites Gerät';img.style.width='50%';second.style.width='50%';
+          second.addEventListener('error',()=>{second.remove();img.style.width='';},{once:true});
+          el.append(second);
+        }
         if(imageLabel(photo.label)){
           const tag=document.createElement('span');tag.className='ktm-photo-series-tag';tag.textContent=photo.label;
           el.append(tag);img.alt+=' · '+photo.label;
@@ -375,7 +438,7 @@
       <div data-kmp-editor style="display:grid;gap:10px">
         <p><strong>${escapeHtml(m.name||m.articleNumber)}</strong><br>${escapeHtml(m.manufacturer+' · '+photoArticle(m))}</p>
         <p>Nur ein eigenes oder freigegebenes Bild verwenden, das genau zu dieser Artikelnummer passt.
-          JPG, PNG oder WebP bis 15 MB. ${share?'Bei verbundenem Fotozugang wird das neue Foto mit dem Team geteilt.':'Das Foto bleibt auf diesem Gerät.'}</p>
+          JPG, PNG oder WebP bis 15 MB. ${share?'Dieses neue Foto wird im Online-Katalog angezeigt. Bitte nur veröffentlichbare Produktfotos verwenden.':'Das Foto bleibt auf diesem Gerät.'}</p>
         <label>Bild auswählen <input type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" data-kmp-file></label>
         <canvas aria-label="Vorschau des Bildausschnitts" data-kmp-canvas hidden style="width:auto;max-width:100%;max-height:24vh;object-fit:contain"></canvas>
         <details data-kmp-crop hidden><summary>Bildausschnitt wählen</summary>
@@ -383,7 +446,7 @@
             ${['Links','Oben','Rechts','Unten'].map(label=>`<label>${label} abschneiden <input type="range" min="0" max="90" value="0" aria-label="${label} abschneiden" style="width:100%"></label>`).join('')}
           </div>
         </details>
-        <label><input type="checkbox" data-kmp-confirm> Das Bild zeigt genau diesen Artikel, und ich darf es ${share?'mit meinem Team teilen':'verwenden'}.</label>
+        <label><input type="checkbox" data-kmp-confirm> Das Bild zeigt genau diesen Artikel, und ich darf es ${share?'im Online-Katalog veröffentlichen':'verwenden'}.</label>
         <p data-kmp-status aria-live="polite"></p>
         <button type="button" class="btn btn-outline" data-kmp-remove hidden>Lokales Foto entfernen</button>
       </div>`,async overlay=>{
@@ -401,7 +464,7 @@
             if(!info)throw Error('Team-Fotos sind nicht verbunden.');
             if(photo.dataUrl.length>1600023)throw Error('Bild zu groß für den Fotoabgleich. Bitte einen kleineren Ausschnitt wählen.');
             const id=await cloudKey(key(m)), old=(await pendingRows(info.team)).find(row=>row.key===id);
-            teamJob={team:info.team,key:id,jobId:crypto.randomUUID(),photo,expected:old&&!old.conflict?old.expected:info.photos[id]??null};
+            teamJob={team:info.team,key:id,jobId:crypto.randomUUID(),photo,public:true,expected:old&&!old.conflict?old.expected:info.photos[id]??null};
           }
           await write([{key:target,photo}],{teamJob});
           overlay.remove();onChange?.();

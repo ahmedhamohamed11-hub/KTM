@@ -1,5 +1,7 @@
 """Private photo UI across separate Windows/mobile browser contexts; only synthetic data."""
 import base64
+import hashlib
+import json
 import mimetypes
 import uuid
 from os import environ
@@ -14,12 +16,21 @@ test_item = dict(id=sku, name='Fotoabgleich Testgerät', manufacturer='Muster',
                  articleNumber='P-9000', category='Kabelkanäle', unit='Stk', sellingPrice=10)
 codes = {'a'*64: 'Team-Fotos'}
 remote = {}
+published = set()
+source_url = 'https://catalog-image.test/photo.png'
+artifact_key = hashlib.sha256(json.dumps([sku, '["muster","p-9000"]'],separators=(',',':')).encode()).hexdigest()
 fails = False
 calls = []
 
 
 def photo_rpc(route):
     req = route.request.post_data_json
+    if 'p_action' not in req:
+        key = req['p_key']
+        if fails:
+            return route.fulfill(status=503, json={'error': {'code': '503'}})
+        data = (remote.get(key) if key in published else None) if key else {k: remote[k]['version'] for k in published}
+        return route.fulfill(json={'data': data, 'error': None})
     action, key, code = (req[k] for k in ('p_action', 'p_key', 'p_code'))
     calls.append((action, code in codes))
     if code not in codes:
@@ -34,12 +45,13 @@ def photo_rpc(route):
         prev = remote.get(key, {}).get('version')
         if action == 'seed' and prev:
             result = dict(result='exists', version=prev)
-        elif action == 'put' and prev != req['p_expected']:
+        elif action in ('put','publish') and prev != req['p_expected']:
             result = dict(result='conflict', version=prev)
         else:
             assert req['p_image'].startswith('data:image/jpeg;base64,/9j/')
             version = str(uuid.uuid4())
             remote[key] = dict(dataUrl=req['p_image'], label=req['p_label'], version=version)
+            if action == 'publish': published.add(key)
             result = dict(result='saved', version=version)
     route.fulfill(json={'data': result, 'error': None})
 
@@ -52,8 +64,13 @@ def setup(browser, width, activation=None):
 
     def serve(route):
         u = urlsplit(route.request.url)
+        if route.request.url == source_url:
+            raster = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9lVB8AAAAASUVORK5CYII=')
+            return route.fulfill(body=raster, content_type='image/png')
         if u.netloc != '127.0.0.1:8765':
             return route.abort()
+        if u.path == '/assets/catalog-photo-sources-v1.json':
+            return route.fulfill(json={artifact_key: [source_url,'Beispielfoto',None]})
         if u.path == '/test-photo-rpc':
             return photo_rpc(route)
         file = root / (u.path.lstrip('/') or 'index.html')
@@ -120,6 +137,8 @@ with sync_playwright() as pw:
     executable = environ.get('KTM_CHROMIUM', '/usr/bin/chromium')
     browser = pw.chromium.launch(executable_path=executable, args=['--no-sandbox', '--disable-dev-shm-usage'])
     pc = setup(browser, 1200)
+    guest = setup(browser, 390)
+    expect_photo(guest, source_url)
     upload(pc, '#127650')
     assert not calls and not remote
     connect(pc, 'c'*64, rejected=True)
@@ -134,6 +153,8 @@ with sync_playwright() as pw:
     dialog.get_by_text('1 Fotos geteilt, 0 bereits im Team.').wait_for()
     pc.get_by_role('button', name='Schließen', exact=True).click()
     first = next(iter(remote.values()))['dataUrl']
+    assert not published
+    expect_photo(guest, source_url)
     phone = setup(browser, 390, activation='a'*64)
     assert phone.evaluate('location.hash') == ''
     phone.wait_for_function("code=>localStorage.getItem('ktm-photo-team-access-v1')===code",arg='a'*64)
@@ -151,8 +172,11 @@ with sync_playwright() as pw:
     assert second != first
     phone.evaluate("dispatchEvent(new Event('online'))")
     expect_photo(phone, second)
+    guest.evaluate("dispatchEvent(new Event('online'))")
+    expect_photo(guest, second)
     phone.get_by_role('button', name='Team-Fotos', exact=True).click()
     phone.get_by_role('button', name='Dieses Gerät trennen').click()
-    phone.wait_for_function('''id=>!document.querySelector('[data-kmp-thumb="'+id+'"] img')''', arg=sku)
+    assert phone.evaluate("localStorage.getItem('ktm-photo-team-access-v1')") is None
+    expect_photo(phone, second)
     assert pc.evaluate("async id=>(await db.get('materials',id)).sellingPrice", sku) == 10
-    print('Team photo UI: denied invalid link, same link used on two devices, local-only before connecting, seed approval, mobile display, queued offline edit, refresh and disconnect passed.')
+    print('Team photo UI: denied invalid link, same link used on two devices, local-only before connecting, seed approval, private seed, public photo without a link, public fallback, queued offline publication, refresh and disconnect passed.')
