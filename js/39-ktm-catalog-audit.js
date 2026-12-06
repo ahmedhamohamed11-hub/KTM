@@ -3,6 +3,12 @@
     'use strict';
     const norm = v => String(v ?? '').trim().toLowerCase().replace(/\s+/g,' ');
     const model = v => norm(v).replace(/\s+/g,'');
+    // Imported labels like "Kategorie-Empfehlung" are not article numbers.
+    // If the field is not a plausible code, only the complete article name can match.
+    const articleCode = v => {
+        const k = model(v);
+        return /\d/.test(k) && /^[a-z0-9][a-z0-9._+/:-]*$/.test(k) ? k : '';
+    };
     const label = v => norm(v).replace(/[×*]/g,'x');
     const net = m => root.ktmCatalogPrice(m).listNet;
     const cents = x => Math.round((x + Number.EPSILON) * 100);
@@ -11,7 +17,7 @@
         const name = label(m.name), maker = norm(m.manufacturer);
         return maker && name.startsWith(maker + ' ') ? name.slice(maker.length + 1) : name;
     }
-    const kit = m => /\+/.test(model(m.articleNumber)) || (device(m) &&
+    const kit = m => /\+/.test(articleCode(m.articleNumber)) || (device(m) &&
         /\b(?:klimaset|komplett[ -]?set|set)\b/i.test([m.name,m.bauart].join(' ')));
     const shape = m => {
         if (kit(m)) return 'set';
@@ -41,7 +47,7 @@
         for (const bucket of scopes.values()) {
             const ids = new Map(), groups = new Map();
             for (const row of bucket) {
-                const code = model(row.articleNumber);
+                const code = articleCode(row.articleNumber);
                 if (!code) continue;
                 // Anchors allow only complete names or complete codes for uncoded rows.
                 for (const alias of [itemName(row),code]) {
@@ -51,7 +57,7 @@
             }
             for (const row of bucket) {
                 const name = itemName(row);
-                const code = model(row.articleNumber);
+                const code = articleCode(row.articleNumber);
                 const aliases = ids.get(name);
                 if (!code && aliases?.size > 1) continue;
                 const key = code || (aliases?.size === 1 ? [...aliases][0] : 'name:' + name);
@@ -61,7 +67,7 @@
             for (const g of groups.values()) {
                 // Inconsistent specifications belong in manual review, not a merge.
                 if (g.length < 2 || !g.every(a => g.every(b => compatible(a,b)))) continue;
-                g.sort((a,b) => Number(!!b.articleNumber)-Number(!!a.articleNumber) ||
+                g.sort((a,b) => Number(!!articleCode(b.articleNumber))-Number(!!articleCode(a.articleNumber)) ||
                     Number(net(b)!=null)-Number(net(a)!=null));
                 output.push(g);
             }
@@ -97,7 +103,7 @@
         }
         for (const r of [...(katalog||[]),...extra]) {
             if (!norm(r.manufacturer) || net(r) == null) continue;
-            const key = keyScope(r) + ':', code = model(r.articleNumber);
+            const key = keyScope(r) + ':', code = articleCode(r.articleNumber);
             if (code) {
                 if (extra.includes(r)) codes.set(key + code,[r]);
                 else add(codes,key + code,r);
@@ -106,9 +112,9 @@
             if (itemName(r) !== code) add(names,key + itemName(r),r);
         }
         return m => {
-            const key = keyScope(m) + ':', code = model(m.articleNumber);
+            const key = keyScope(m) + ':', code = articleCode(m.articleNumber);
             const refs = options(m,(code ? codes.get(key+code) : names.get(key+itemName(m)))||[]);
-            if (!refs.length || new Set(refs.map(r => [model(r.articleNumber),cents(net(r)),upliftApplies(r)].join('|'))).size !== 1) return null;
+            if (!refs.length || new Set(refs.map(r => [articleCode(r.articleNumber),cents(net(r)),upliftApplies(r)].join('|'))).size !== 1) return null;
             const r = refs[0], base = net(r), uplift = upliftApplies(r);
             return {base, uplift, expected:cents(base*(uplift?1.03:1))/100};
         };
