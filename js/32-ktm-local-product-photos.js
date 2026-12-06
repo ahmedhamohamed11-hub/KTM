@@ -3,8 +3,17 @@
   'use strict';
   const uid=m=>String(m.id);
   const clean=v=>String(v??'').trim();
-  const identity=m=>JSON.stringify([clean(m.manufacturer).toLowerCase(),clean(m.articleNumber).toLowerCase()]);
-  const eligible=m=>m&&clean(m.manufacturer)&&clean(m.articleNumber);
+  function photoArticle(m){
+    const sku=clean(m?.articleNumber);
+    if(sku)return sku;
+    const brand=clean(m?.manufacturer),name=clean(m?.name);
+    if(!brand||!name.toLowerCase().startsWith(brand.toLowerCase()+' '))return '';
+    const candidate=name.slice(brand.length+1);
+    // Only a whole, brand-prefixed technical model token; never convert prose, a job name or a service into a code.
+    return /^(?=[A-Z0-9./+\-]*\d)[A-Z0-9][A-Z0-9./+\-]{3,119}$/i.test(candidate)?candidate:'';
+  }
+  const identity=m=>JSON.stringify([clean(m.manufacturer).toLowerCase(),photoArticle(m).toLowerCase()]);
+  const eligible=m=>m&&clean(m.manufacturer)&&photoArticle(m);
   const key=m=>JSON.stringify([uid(m),identity(m)]);
   const MiB=1024*1024;
   const dataPattern=/^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/i;
@@ -117,7 +126,7 @@
     if(document.querySelector('[data-kmp-editor]'))return;
     const modal=showModal('Produktfoto lokal verwalten',`
       <div data-kmp-editor style="display:grid;gap:10px">
-        <p><strong>${escapeHtml(m.name||m.articleNumber)}</strong><br>${escapeHtml(m.manufacturer+' · '+m.articleNumber)}</p>
+        <p><strong>${escapeHtml(m.name||m.articleNumber)}</strong><br>${escapeHtml(m.manufacturer+' · '+photoArticle(m))}</p>
         <p>Nur ein eigenes oder freigegebenes Bild verwenden, das genau zu dieser Artikelnummer passt.
           JPG, PNG oder WebP bis 15 MB, auch ein Foto einer Katalogseite. Kein Upload in die Cloud.</p>
         <label>Bild auswählen <input type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" data-kmp-file></label>
@@ -274,7 +283,7 @@
           const li=document.createElement('li');
           const img=document.createElement('img');img.src=row.entry.dataUrl;img.alt='';
           img.loading='lazy';img.style.cssText='width:44px;height:36px;object-fit:contain;vertical-align:middle;margin-right:8px';
-          li.append(img,document.createTextNode([row.material.manufacturer,row.material.articleNumber,row.material.name].filter(Boolean).join(' · ')));
+          li.append(img,document.createTextNode([row.material.manufacturer,photoArticle(row.material),row.material.name].filter(Boolean).join(' · ')));
           preview.append(li);
         }
         status.textContent=pending.length+' eindeutige Zuordnung(en), '+skipped+' übersprungen.';
@@ -282,5 +291,5 @@
       }catch(error){if(turn===generation)status.textContent=error.message||'Bildpaket konnte nicht gelesen werden.';}
     });
   }
-  root.ktmLocalProductPhotos={buttonHtml,thumbAttr,mount,exactMatches,get};
+  root.ktmLocalProductPhotos={buttonHtml,thumbAttr,mount,exactMatches,get,photoArticle};
 })(globalThis);

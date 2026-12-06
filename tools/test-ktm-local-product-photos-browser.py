@@ -43,6 +43,7 @@ with sync_playwright() as pw:
        await db.addLocalOnly('materials',{...shared,id:'00000000-0000-4000-8000-000000000422',name:'Bildtest Ergänzung Süd',articleNumber:'S-1.0'});
        await db.addLocalOnly('materials',{...shared,id:'00000000-0000-4000-8000-000000000423',name:'Bildtest Doppelt A',articleNumber:'D-4'});
        await db.addLocalOnly('materials',{...shared,id:'00000000-0000-4000-8000-000000000424',name:'Bildtest Doppelt B',articleNumber:'D-4'});
+       await db.addLocalOnly('materials',{...shared,id:'00000000-0000-4000-8000-000000000425',name:'Muster SKU-555',articleNumber:''});
        app.navigate('materials');
     }""",old)
     page.locator('#matSearch').fill('Bildtest')
@@ -71,6 +72,7 @@ with sync_playwright() as pw:
     entries = [
         {'manufacturer':'Muster','articleNumber':'N-1.0','dataUrl':old}, # keep manually attached photo
         {'manufacturer':'Muster','articleNumber':' S-1.0 ','dataUrl':photo},
+        {'manufacturer':'Muster','articleNumber':'SKU-555','materialId':'00000000-0000-4000-8000-000000000425','dataUrl':photo},
         {'manufacturer':'Muster','articleNumber':'D-4','dataUrl':photo}, # ambiguous
         {'manufacturer':'Muster','articleNumber':'D4','dataUrl':photo}, # punctuation mismatch
         {'manufacturer':'Andere Marke','articleNumber':'S-1.0','dataUrl':photo}, # brand mismatch
@@ -84,7 +86,7 @@ with sync_playwright() as pw:
     picker.set_input_files({
         'name':'KTM-Foto-Paket.json.txt','mimeType':'text/plain','buffer':json.dumps({'version':1,'items':entries}).encode()
     })
-    pack.get_by_text('1 eindeutige Zuordnung(en), 5 übersprungen.',exact=True).wait_for()
+    pack.get_by_text('2 eindeutige Zuordnung(en), 5 übersprungen.',exact=True).wait_for()
     pack.get_by_text('Muster · S-1.0 · Bildtest Ergänzung Süd',exact=True).wait_for()
     pack.locator('[data-kmp-pack-confirm]').check()
     page.locator('.modal-overlay').filter(has=pack).get_by_role('button',name='Speichern').click()
@@ -95,6 +97,7 @@ with sync_playwright() as pw:
     assert page.locator('[data-kmp-thumb="00000000-0000-4000-8000-000000000423"] img').count() == 0
     assert page.locator('[data-kmp-thumb="00000000-0000-4000-8000-000000000424"] img').count() == 0
     assert page.evaluate("""async()=> !(await db.get('materials','00000000-0000-4000-8000-000000000422')).image""")
+    assert page.evaluate("""async()=> !!(await ktmLocalProductPhotos.get(JSON.stringify(['00000000-0000-4000-8000-000000000425',JSON.stringify(['muster','sku-555'])])))""")
     page.reload()
     page.locator('#matSearch').fill('Bildtest')
     page.locator('[data-kmp-thumb="00000000-0000-4000-8000-000000000421"]').scroll_into_view_if_needed()
