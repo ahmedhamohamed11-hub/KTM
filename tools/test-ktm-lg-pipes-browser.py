@@ -39,6 +39,9 @@ with sync_playwright() as pw:
     await db.addLocalOnly('materials',{id:'hose',name:'PVC-Kondensatschlauch Ø 16 mm',articleNumber:'116237',
       supplier:'Climastore',unit:'Bund',bundleLength:30,category:'Kondensat/Kondensatschläuche',
       sellingPrice:55.93,purchasePrice:0,priceIncludesVat:false});
+    await db.addLocalOnly('materials',{id:'hose18',name:'PVC-Kondensatschlauch Ø 18 mm',articleNumber:'116238',
+      supplier:'Climastore',unit:'Bund',bundleLength:30,category:'Kondensat/Kondensatschläuche',
+      sellingPrice:67.14,purchasePrice:0,priceIncludesVat:false});
     app.navigate('calc');
   }""")
   page.locator('#ktmStdBrand').select_option('LG')
@@ -56,6 +59,8 @@ with sync_playwright() as pw:
   hose=page.locator('[data-stdpart="drain"]')
   expect(hose.locator('option:checked')).to_contain_text('1,86 € Liste netto/m')
   expect(hose.locator('xpath=ancestor::div[contains(@class,"ktm-std-row")]')).to_contain_text('0,93 € netto · 1,12 € brutto')
+  hose.select_option('hose18')
+  expect(hose).to_have_value('hose18')
   gas.select_option('gas2')
   page.locator('#ktmStdKW').select_option('5')
   expect(gas).to_have_value('half')

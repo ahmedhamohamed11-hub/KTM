@@ -18,6 +18,13 @@ const prices=[
 const s={rooms:q.suggested.map((name,i)=>({name,model:'AA09SP.NS1',length:String(i+5),comm:'',duct:'',drain:''})),
   materials:{},mains:'15',mount:'bracket'};
 let x=q.evaluate(s,prices);
+const defaultHose={id:'hose16',articleNumber:'116237',size:'Ø 16 mm',name:'PVC-Kondensatschlauch Ø 16 mm',
+ supplier:'Climastore',category:'Kondensat/Kondensatschläuche',unit:'Bund',bundleLength:30,sellingPrice:55.93};
+const hoseMaterials=[...prices,defaultHose];
+let hoses=q.evaluate(s,hoseMaterials).lines.filter(l=>l.label==='Kondensatschlauch');
+assert.deepEqual(hoses.map(l=>[l.m.id,l.qty,l.group]),[[defaultHose.id,5,0],[defaultHose.id,6,1],[defaultHose.id,7,2],[defaultHose.id,8,3]]);
+hoses=q.evaluate({...s,materials:{drain:'d'}},hoseMaterials).lines.filter(l=>l.label==='Kondensatschlauch');
+assert.ok(hoses.every(l=>l.m.id==='d'));
 assert.equal(x.total,26);
 assert.equal(x.ready,true,JSON.stringify([x.warnings,x.lines.filter(l=>l.problem).map(l=>[l.label,l.problem])]))
 assert.equal(x.lines.length,27);

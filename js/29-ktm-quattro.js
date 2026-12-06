@@ -202,7 +202,7 @@
       const chosen=s.materials[id];
       const proposed=opts.filter(m=>!conflict.has(root.ktmCatalogKey(m))&&price(m).listNet>0);
       const dimension=id==='liquid'?'1/4':id==='gas'?'3/8':null;
-      const preferred=dimension?root.ktmInstallMaterials.preferredPipe(proposed,dimension,price,s.copperPreferences):null;
+      const preferred=dimension?root.ktmInstallMaterials.preferredPipe(proposed,dimension,price,s.copperPreferences):id==='drain'?root.ktmInstallMaterials.preferredDrain(proposed):null;
       const selected=chosen!=null?opts.find(m=>String(m.id)===String(chosen))||(id==='bracket'?mounting.resolveLegacy(chosen,opts,materials):null):preferred||(proposed.length===1?proposed[0]:null);
       pick[id]={opts,selected};
     }

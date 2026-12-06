@@ -109,7 +109,14 @@
             && price(m).recordedEkNet>0);
         return eligible.length===1?eligible[0]:null;
     }
-    root.ktmInstallMaterials={pipeDimension:installPipeDimension,preferredPipe:preferredInstallPipe,price:installPrice,readCopperPreferences,rememberInstallPipe};
+    function preferredDrain(options){
+        const exact=options.filter(m=>String(m.articleNumber||'').replace(/\s+/g,'')==='116237'&&
+            /^[ck]lima[ -]?store$/i.test(String(m.supplier||'').trim())&&
+            /(?:^|\D)16\s*mm\b/i.test([m.size,m.name].join(' '))&&
+            root.ktmCatalogUnit(m.unit)==='bund'&&Number(m.bundleLength)===30);
+        return exact.length===1?exact[0]:null;
+    }
+    root.ktmInstallMaterials={preferredDrain,pipeDimension:installPipeDimension,preferredPipe:preferredInstallPipe,price:installPrice,readCopperPreferences,rememberInstallPipe};
     const emptyHeat=()=>({roomLength:'',roomWidth:'',height:'',area:'',windows:'',persons:'',dir:'sued',shade:'normal',building:'normal'});
     const decimal=v=>/^\d+(?:[.,]\d+)?$/.test(String(v??'').trim())?Number(String(v).trim().replace(',','.')):NaN;
     const finitePositive=v=>Number.isFinite(v)&&v>0;
@@ -224,7 +231,7 @@
             const priced=matching.filter(m=>!clashes.has(ktmCatalogKey(m))&&price(m).listNet>0&&!root.ktmMaterialCatalog?.onRequest(m));
             const candidates=c.pipe?priced:matching;
             const automatic=c.optional?null:
-                (c.pipe?preferredInstallPipe(priced,dimensions[c.key],price,choices.copperPrefs):null)||
+                (c.pipe?preferredInstallPipe(priced,dimensions[c.key],price,choices.copperPrefs):c.key==='drain'?preferredDrain(priced):null)||
                 (priced.length===1?priced[0]:null);
             const selected=choices[c.key]==null?automatic:
                 choices[c.key]==='omit'?null:candidates.find(m=>comp(m.id,choices[c.key])||ktmCatalogKey(m)===choices[c.key])||(c.pipe?automatic:c.key==='mount'?mounting.resolveLegacy(choices[c.key],candidates,materials):null);
