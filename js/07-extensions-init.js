@@ -6038,87 +6038,104 @@
                 }));
             },
 
-            // Problem 6c: einen EK-Wert als den richtigen markieren, alle anderen
-            // Angebote darauf setzen - mit Vorschau der Margenaenderung und Undo.
+            // Work on exact offer positions and a single unit. Do not write to catalogue prices.
             async harmonizeEk(idx) {
                 const z = (window.__ekUebersicht || [])[idx];
-                if (!z) return;
-                const werte = [...new Set(z.verw.filter(v => v.ek != null).map(v => v.ek))].sort((a, b) => a - b);
-                if (!werte.length) { showToast('Für diesen Artikel ist nirgends ein EK hinterlegt.', 'info'); return; }
-                const GESCHUETZT = ['Auftrag erhalten', 'Rechnung erstellt', 'Bezahlt'];
-
-                const wahl = showModal(`Einkaufspreis vereinheitlichen – ${escapeHtml(z.m.name)}`, `
-                    <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
-                        Welcher Wert ist der richtige? Alle offenen Angebote werden darauf gesetzt.
-                        Angenommene und abgerechnete Angebote bleiben unverändert.
-                    </div>
-                    ${werte.map((w, i) => `<label class="dup-item" style="cursor:pointer;">
-                        <input type="radio" name="ekPick" value="${w}" ${i === 0 ? 'checked' : ''}>
-                        <span style="flex:1;">${formatCurrency(w)} <small>(${z.verw.filter(v => v.ek === w).length}× verwendet)</small></span>
+                if (!z) { showToast('Artikel nicht mehr verfügbar. Bitte Ansicht neu laden.', 'info'); return; }
+                const writable = o => o?.status === 'Angebot offen' || o?.status === 'Entwurf';
+                const editable = z.verw.filter(v => writable(v.offer));
+                if (!editable.length) { showToast('Für diesen Artikel gibt es keine bearbeitbaren Angebotsentwürfe.', 'info'); return; }
+                const werte = [...new Set(editable.map(v => v.ek).filter(Number.isFinite).map(x => Math.round(x*100)/100))].sort((a,b)=>a-b);
+                const standard = z.ekEinheit?.known ? Math.round(z.ekEinheit.ek*100)/100 : null;
+                const preferred = werte.includes(standard) ? standard : null;
+                const fingerprint = p => JSON.stringify(p ?? null);
+                const perOffer = new Map();
+                for (const v of editable) {
+                    if (!perOffer.has(v.offer.id)) perOffer.set(v.offer.id,[]);
+                    perOffer.get(v.offer.id).push(v);
+                }
+                let previous = document.querySelector('#modalContainer .ktm-ek-dialog');
+                if (previous) { previous.querySelector('.save-btn')?.focus(); return; }
+                const wahl = showModal(`Einkaufspreis vereinheitlichen: ${escapeHtml(z.m.name)}`, `
+                    <p>Nur EK in offenen Angeboten, netto je <strong>${escapeHtml(z.unit)}</strong>. Materialstamm, Verkaufspreise und abgeschlossene Angebote bleiben unverändert.</p>
+                    ${werte.map(w => `<label class="dup-item" style="cursor:pointer;">
+                        <input type="radio" name="ekPick" value="${w}" ${w === preferred ? 'checked' : ''}>
+                        <span style="flex:1;">${formatCurrency(w)}${w === standard ? ' (Standard-EK)' : ''}</span>
                     </label>`).join('')}
-                    <div class="form-group" style="margin-top:10px;">
-                        <label>… oder eigener Wert (€ netto)</label>
-                        <input type="number" step="0.01" min="0" id="ekEigen" placeholder="leer lassen = obige Auswahl">
+                    <div class="form-group">
+                        <label for="ekEigen">Eigener EK (netto je ${escapeHtml(z.unit)})</label>
+                        <input type="text" inputmode="decimal" id="ekEigen" placeholder="z. B. 1,90">
                     </div>`,
                     async (ov) => {
-                        const eigen = parseFloat(String(ov.querySelector('#ekEigen').value).replace(',', '.'));
-                        const ziel = (eigen >= 0 && isFinite(eigen)) ? eigen
-                                   : parseFloat(ov.querySelector('input[name="ekPick"]:checked').value);
-                        ov.remove();
-
-                        // Vorschau: welche Angebote aendern sich, und wie die Marge
-                        const materials = await db.getAll('materials');
-                        const ddH = (typeof getDealerDiscounts === 'function') ? await getDealerDiscounts() : {};
-                        const vorschau = [];
-                        for (const v of z.verw) {
-                            if (GESCHUETZT.includes(v.offer.status)) continue;
-                            if (v.ek != null && Math.abs(v.ek - ziel) < 0.005) continue;
-                            const vorher = offerProfitCore(v.offer, materials, ddH);
-                            const probe = JSON.parse(JSON.stringify(v.offer));
-                            for (const pp of (probe.positions || [])) {
-                                if (String(pp.name).toLowerCase() === String(v.pos.name).toLowerCase()) pp.purchasePriceNet = ziel;
+                        const value = ov.querySelector('#ekEigen').value.trim().replace(',','.');
+                        const selected = ov.querySelector('input[name="ekPick"]:checked');
+                        const ziel = value ? (/^\d+(?:\.\d{1,2})?$/.test(value) ? Number(value) : NaN) :
+                            selected ? Number(selected.value) : NaN;
+                        if (!Number.isFinite(ziel) || ziel < 0) {
+                            showToast('Bitte einen Wert wählen oder einen gültigen Netto-EK eingeben.', 'error'); return;
+                        }
+                        let nSaved = 0;
+                        try {
+                            const materials = await db.getAll('materials');
+                            const discounts = await getDealerDiscounts();
+                            const plan = [];
+                            for (const [id,uses] of perOffer) {
+                                const current = await db.get('offers',id);
+                                if (!writable(current)) continue;
+                                const changes = uses.filter(v => fingerprint(current.positions?.[v.index]) === fingerprint(v.pos) &&
+                                    (v.ek == null || Math.abs(v.ek-ziel)>=0.005));
+                                if (!changes.length) continue;
+                                const next = {...current,positions:[...current.positions]};
+                                for (const v of changes) next.positions[v.index] = {...current.positions[v.index],purchasePriceNet:ziel};
+                                const before = offerProfitCore(current,materials,discounts), after = offerProfitCore(next,materials,discounts);
+                                plan.push({id,changes,number:current.offerNumber,before,after,source:current});
                             }
-                            const nachher = offerProfitCore(probe, materials, ddH);
-                            vorschau.push({ offer: v.offer, mVor: vorher.margin, mNach: nachher.margin,
-                                            gVor: vorher.profit, gNach: nachher.profit });
-                        }
-                        if (!vorschau.length) { showToast('Nichts zu ändern – alle offenen Angebote haben diesen Wert bereits.', 'info'); return; }
-
-                        const ok = await showConfirm(
-                            `Einkaufspreis auf <strong>${formatCurrency(ziel)}</strong> setzen. Das ändert:<br><br>` +
-                            vorschau.slice(0, 12).map(p =>
-                                `• ${escapeHtml(p.offer.offerNumber || p.offer.id)}: Marge ${p.mVor.toFixed(1)} % → <strong>${p.mNach.toFixed(1)} %</strong> ` +
-                                `(${formatCurrency(p.gVor)} → ${formatCurrency(p.gNach)})`).join('<br>') +
-                            (vorschau.length > 12 ? `<br>… und ${vorschau.length - 12} weitere` : ''),
-                            { title: `${vorschau.length} Angebot(e) ändern`, okText: 'Jetzt vereinheitlichen' });
-                        if (!ok) return;
-
-                        // Undo-Sicherung der betroffenen Angebote VOR der Aenderung
-                        const sicherung = vorschau.map(p => JSON.parse(JSON.stringify(p.offer)));
-
-                        for (const p of vorschau) {
-                            const oo = await db.get('offers', p.offer.id);
-                            if (!oo) continue;
-                            for (const pp of (oo.positions || [])) {
-                                if (String(pp.name).toLowerCase() === String(z.m.name).toLowerCase()) pp.purchasePriceNet = ziel;
+                            if (!plan.length) {
+                                showToast('Keine passende offene Position zu ändern. Prüfe bei Bedarf die aktuelle Übersicht.', 'info'); return;
                             }
-                            await db.put('offers', oo);
-                        }
-                        // Standard im Katalog gleich mitziehen, sonst kommt der Widerspruch
-                        // beim naechsten Angebot sofort wieder
-                        const nm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                        for (const mm of await db.getAll('materials')) {
-                            if (nm(mm.name) !== nm(z.m.name)) continue;
-                            await db.put('materials', { ...mm, purchasePrice: ziel });
-                        }
-
-                        showUndoToast(`${vorschau.length} Angebot(e) auf ${formatCurrency(ziel)} vereinheitlicht.`, async () => {
-                            for (const alt of sicherung) await db.put('offers', alt);
-                            showToast('Änderung rückgängig gemacht.', 'info');
+                            const ok = await showConfirm(
+                                `Netto-EK auf <strong>${formatCurrency(ziel)} / ${escapeHtml(z.unit)}</strong> setzen?<br><br>` +
+                                plan.slice(0,12).map(p=>`• ${escapeHtml(p.number||p.id)}: Marge ${p.before.margin.toFixed(1)} % → ${p.after.margin.toFixed(1)} %`).join('<br>')+
+                                (plan.length>12?`<br>… und ${plan.length-12} weitere`:''),
+                                {title:`${plan.length} offene Angebote ändern`,okText:'Jetzt vereinheitlichen',danger:false});
+                            if (!ok) return;
+                            const undo = [];
+                            for (const p of plan) {
+                                const fresh = await db.get('offers',p.id);
+                                if (!writable(fresh) || (p.source.updatedAt && fresh.updatedAt !== p.source.updatedAt) ||
+                                    p.changes.some(v=>fingerprint(fresh.positions?.[v.index])!==fingerprint(v.pos))) continue;
+                                const next = {...fresh,positions:[...fresh.positions]};
+                                for (const v of p.changes) next.positions[v.index] = {...fresh.positions[v.index],purchasePriceNet:ziel};
+                                await db.put('offers',next);
+                                undo.push({id:p.id, updatedAt:next.updatedAt, changes:p.changes.map(v=>({index:v.index,before:v.pos,after:next.positions[v.index]}))});
+                                nSaved++;
+                            }
+                            if (!nSaved) { showToast('Angebote haben sich geändert. Bitte neu prüfen.', 'info'); return; }
+                            ov.remove();
+                            showUndoToast(`${nSaved} Angebot(e) vereinheitlicht${nSaved<plan.length?' · geänderte Angebote übersprungen':''}.`,async()=>{
+                                let restored=0;
+                                for (const u of undo) {
+                                    const fresh=await db.get('offers',u.id);
+                                    if (!writable(fresh) || (u.updatedAt && fresh.updatedAt!==u.updatedAt) ||
+                                        u.changes.some(c=>fingerprint(fresh.positions?.[c.index])!==fingerprint(c.after))) continue;
+                                    const positions=[...fresh.positions];
+                                    for (const c of u.changes) positions[c.index]=c.before;
+                                    await db.put('offers',{...fresh,positions}); restored++;
+                                }
+                                showToast(restored===undo.length?'Änderung rückgängig gemacht.':`${restored} Angebote wiederhergestellt. Neuere Änderungen bleiben erhalten.`,'info');
+                                app.navigate('ekUebersicht');
+                            });
                             app.navigate('ekUebersicht');
-                        });
-                        app.navigate('ekUebersicht');
+                        } catch (error) {
+                            console.error('EK-Vereinheitlichung:',error);
+                            showToast(nSaved ? `${nSaved} Angebote gespeichert; Rest fehlgeschlagen. Bitte Übersicht neu öffnen.` :
+                                'Einkaufspreis konnte nicht gespeichert werden.', 'error');
+                            if (nSaved) { ov.remove(); app.navigate('ekUebersicht'); }
+                        }
                     });
+                if (!wahl) { showToast('EK-Dialog konnte nicht angezeigt werden. Bitte Ansicht neu laden.', 'error'); return; }
+                wahl.classList.add('ktm-ek-dialog');
+                wahl.querySelector('.save-btn').textContent = 'Vorschau prüfen';
             },
 
             // ---------- Schnell-Angebot ----------
