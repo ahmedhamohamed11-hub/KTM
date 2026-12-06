@@ -44,6 +44,7 @@ with sync_playwright() as pw:
       ['K1','Kommunikationskabel 4x1,5 mm2','Elektroinstallation','m','',2,'Test','K1',{customData:{ktmEkBenchmark:{net:2.33,unit:'m',url:'https://example.test/price',label:'Preisquelle Test'}}}],
       ['K2','Kommunikationsleitung andere Ausführung','Elektroinstallation','m','',5,'Test','K2',{}],
       ['K5','H05VV 5G 1,5gr','Elektroinstallation/Anschlussleitungen','Bund','',168.05,'Test','530 0320',{bundleLength:100}],
+      ['KC','PVC-Mantelleitung 4 × 1,5 mm² · Climastore','Elektroinstallation/Anschlussleitungen','Bund','',119.05,'','105634',{bundleLength:50,purchasePrice:59.53,dealerDiscount:50,supplier:'Climastore'}],
       ['S1','Kondensatschlauch','Kondensat/Kondensatschläuche','m','',3,'Test','S1',{}],
       ['KK1','Kabelkanal','Kabelkanäle','Stange','80×60',24,'Test','KK1',{bundleLength:2}],
       ['KM1','Optimal Kanal 80×60','Kabelkanäle/Rohrleitungskanäle','m','',10.7,'Test','410 0200',{}],
@@ -62,7 +63,9 @@ with sync_playwright() as pw:
   page.locator('#ktmStdKW').select_option('5')
   expect(page.locator('[data-std-electrical]')).to_contain_text('Circuit Breaker 20 A')
   expect(page.locator('[data-std-electrical]')).to_contain_text('B-/C-Charakteristik hier nicht angegeben')
-  expect(page.locator('[data-stdpart="comm"]')).to_have_value('K1')
+  expect(page.locator('[data-stdpart="comm"]')).to_have_value('KC')
+  expect(page.locator('[data-stdpart="comm"]').locator('xpath=ancestor::div[contains(@class,"ktm-std-row")]')).to_contain_text('1,19 € netto · 1,43 € brutto je m')
+  page.locator('[data-stdpart="comm"]').select_option('K1')
   expect(page.get_by_text('Online-Vergleich (kein bestätigter EK):')).to_contain_text('2,33 € netto/m')
   expect(page.get_by_text('Bei diesem LG-Set nennt der',exact=False)).to_contain_text('4 × 1,0 mm² inkl. Schutzleiter')
   comm=page.locator('[data-stdpart="comm"]')

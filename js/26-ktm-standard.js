@@ -120,9 +120,16 @@
     const commSku=new Set(['5300315','5300320','5300100','5300200','12182184']);
     const commGauge=m=>String(m?.name||'').normalize('NFKC').match(/(?:^|[^\d])([45])\s*[xg×]\s*1[,.]5(?![\d,.])/i)?.[1]||'';
     const commDefault=m=>/^kommunikationskabel\s+4\s*[x×]\s*1[,.]5\s*mm[²2]$/i.test(String(m.name||'').trim())&&root.ktmCatalogUnit(m.unit)==='m';
-    const commCandidate=m=>/kommunikation|verbindungsleitung|steuerleitung/i.test(m.name||'')||
+    const climastoreComm=m=>String(m.articleNumber||'').replace(/\s+/g,'')==='105634'&&
+        /^[ck]lima[ -]?store$/i.test(String(m.supplier||'').trim())&&commGauge(m)==='4'&&
+        root.ktmCatalogUnit(m.unit)==='bund'&&Number(m.bundleLength)===50;
+    const commCandidate=m=>/kommunikation|verbindungsleitung|steuerleitung/i.test(m.name||'')||climastoreComm(m)||
         Boolean(commGauge(m)&&commSku.has(String(m.articleNumber||'').replace(/\s+/g,'')));
-    const preferredComm=opts=>{const hits=opts.filter(commDefault);return hits.length===1?hits[0]:null;};
+    const preferredComm=opts=>{
+        const exact=opts.filter(climastoreComm);
+        if(exact.length===1)return exact[0];
+        const hits=opts.filter(commDefault);return hits.length===1?hits[0]:null;
+    };
     function communicationPrice(m,discounts,discount,unit){
         const p=installPrice(m,discounts,discount,unit);
         if(m?.customData?.ktmEkSource&&p.recordedEkNet>0)return {...p,ekSource:'Eigener Kalkulations-EK'};
@@ -246,10 +253,9 @@
             const priced=matching.filter(m=>!clashes.has(ktmCatalogKey(m))&&price(m).listNet>0&&!root.ktmMaterialCatalog?.onRequest(m));
             const candidates=c.pipe?priced:matching;
             const preferredBasics=priced.filter(m=>
-                c.key==='duct'&&String(m.articleNumber||'').replace(/\s+/g,'')==='4100200'&&/80\s*[x×]\s*60/.test(m.name||'')||
-                c.key==='comm'&&commDefault(m));
+                c.key==='duct'&&String(m.articleNumber||'').replace(/\s+/g,'')==='4100200'&&/80\s*[x×]\s*60/.test(m.name||''));
             const automatic=c.optional?null:
-                (c.pipe?preferredInstallPipe(priced,dimensions[c.key],price,choices.copperPrefs):c.key==='drain'?preferredDrain(priced):null)||
+                (c.pipe?preferredInstallPipe(priced,dimensions[c.key],price,choices.copperPrefs):c.key==='drain'?preferredDrain(priced):c.key==='comm'?preferredComm(priced):null)||
                 (preferredBasics.length===1?preferredBasics[0]:null)||(priced.length===1?priced[0]:null);
             const selected=choices[c.key]==null?automatic:
                 choices[c.key]==='omit'?null:candidates.find(m=>comp(m.id,choices[c.key])||ktmCatalogKey(m)===choices[c.key])||(c.pipe?automatic:c.key==='mount'?mounting.resolveLegacy(choices[c.key],candidates,materials):null);

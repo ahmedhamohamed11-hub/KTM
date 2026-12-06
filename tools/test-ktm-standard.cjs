@@ -53,6 +53,16 @@ assert.match(ktmStandardRows(missing,set,{},5,{},20).issues.join(' '),/Netto-Lis
     assert.equal(c.communicationPrice({...cable,purchasePrice:115},{},0,'m').ekNet,1.15);
     assert.ok(Math.abs(c.communicationPrice(cable,{'Lieferant:Technocold':10},0,'m').ekNet-1.51245)<1e-8);
     assert.equal(c.communicationPrice(cable,{},0,'Bund').ekNet,null);
+    const climastore={name:'PVC-Mantelleitung 4 × 1,5 mm² · Climastore',articleNumber:'105634',supplier:'Climastore',
+      unit:'Bund',bundleLength:50,sellingPrice:119.05,purchasePrice:59.53,dealerDiscount:50};
+    const fallback={name:'Kommunikationskabel 4x1,5 mm2',unit:'m',sellingPrice:2.35,purchasePrice:1};
+    assert.ok(c.commCandidate(climastore));
+    assert.equal(c.preferredComm([fallback,climastore]),climastore);
+    assert.equal(c.preferredComm([fallback,{...climastore,supplier:'Unrelated'}]),fallback);
+    assert.equal(c.communicationPrice(climastore,{},0,'m').ekNet,59.53/50);
+    assert.equal(c.communicationPrice(climastore,{},0,'m').ekGross,1.43);
+    assert.equal(c.communicationPrice(climastore,{},0,'Bund').ekNet,59.53);
+
 }
 const priceGroup = {sellingPrice:100,unit:'Stk',manufacturer:'LG',supplier:'Klimastore'};
 const rates = {'Lieferant:Klimastore':30,LG:20,Meterware:100,'4156':100};
