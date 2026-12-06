@@ -1,0 +1,57 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const read = f => fs.readFileSync(path.join(__dirname,'..','js',f),'utf8');
+const sandbox = {contentArea:{}, console, idJS: JSON.stringify, escapeHtml: String, formatCurrency:n=>Number(n).toFixed(2)};
+sandbox.window=sandbox;
+vm.createContext(sandbox);
+for (const f of ['24-ktm-prices.js','39-ktm-catalog-audit.js','09-katalog-import.js','06-lernen-rechnungen.js'])
+    vm.runInContext(read(f),sandbox);
+const {duplicateGroups,priceReference,differingListPrices,net,cents} = sandbox.ktmCatalogAudit;
+const material = (id, name, articleNumber, sellingPrice, other = {}) =>
+    ({id,name,articleNumber,sellingPrice,manufacturer:'Daikin',category:'Klimageräte',unit:'Stk',...other});
+const rx = material('1','RXM25A9','RXM25A9',1242.18);
+const rxSet = material('2','Perfera Truhengerät Set 2,4 kW (FVXM25B + RXM25A9)','FVXM25B+RXM25A9',2349.43);
+const his = material('3','HB25XU0AG','HB25XU0AG',350.2,{manufacturer:'Hisense'});
+const hisSet = material('4','Uni Pure Set 2,6 kW (HB25XU0AG + AS25XU0EW)','HB25XU0AG+AS25XU0EW',1143.3,{manufacturer:'Hisense'});
+const copy = material('5','Daikin RXM25A9','',1242.18);
+const wrong = material('6','Daikin RXM25A9','',1206);
+const compatible = [rx,rxSet,his,hisSet,copy,
+    material('a','RXM25A9','RXM25A9',1242.18,{manufacturer:'Other'}),
+    material('b','RXM25A9','RXM25A9',1242.18,{unit:'Set'}),
+    material('c','RXM25A9','RXM25A9',1242.18,{supplier:'Schiessl'}),
+    material('d','RXM25A9-AB','RXM25A9-AB',1242.18)];
+assert.equal(duplicateGroups(compatible).length,1);
+assert.deepEqual(Array.from(duplicateGroups(compatible)[0],r=>r.id),['1','5']);
+assert.equal(differingListPrices([rx,copy]),false);
+assert.equal(differingListPrices([rx,wrong]),true);
+const find = priceReference(sandbox.KTM_KATALOG);
+const examples = [['Perfera FVXM35B','FVXM35B',1275.14],['2MXM40A9 (2 IE)','2MXM40A9',1919.92],['Comfora FTXP71N','FTXP71N',1116.52]]
+    .map(([n,k,p],i)=>material('e'+i,n,k,p));
+for(const m of [...examples,rx,rxSet,his,hisSet]) assert.equal(find(m).expected,m.sellingPrice,m.name);
+assert.equal(find(material('u','RXM25A9','RXM25A9-OTHER',1206)),null);
+assert.equal(find({...rx,manufacturer:'LG'}),null);
+assert.equal(find({...rx,unit:'m'}),null);
+assert.equal(find({...rx,supplier:'Schiessl'}),null);
+assert.equal(find({...rx,articleNumber:'',name:'Kit RXM25A9'}),null);
+assert.equal(find(material('l','LG MU2R17.U13','MU2R17.U13',2152.7,{manufacturer:'LG'})).expected,2152.7);
+assert.equal(cents(net({...rx,priceIncludesVat:true,sellingPrice:1490.62})),124218);
+const wait = () => new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+    sandbox.db={getAll:async()=>compatible};
+    sandbox.renderKatalogDuplikate();
+    await wait();
+    assert.match(sandbox.contentArea.innerHTML,/1 Gruppe gefunden/);
+    assert.doesNotMatch(sandbox.contentArea.innerHTML,/FVXM25B\+RXM25A9|HB25XU0AG/);
+    sandbox.db={getAll:async()=>[...examples,rxSet,hisSet]};
+    sandbox.renderKatalogpreisCheck();
+    await wait();
+    assert.match(sandbox.contentArea.innerHTML,/Keine Abweichungen gefunden/);
+    sandbox.db={getAll:async()=>[{...examples[0],sellingPrice:1238}]};
+    sandbox.renderKatalogpreisCheck();
+    await wait();
+    assert.match(sandbox.contentArea.innerHTML,/Referenz netto inkl\. 3 %/);
+    assert.match(sandbox.contentArea.innerHTML,/1275.14/);
+    console.log('Katalogansichten: echte Dubletten, Einzelgeräte/Sets sowie Netto-Referenz +3 % bestätigt.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

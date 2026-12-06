@@ -91,60 +91,38 @@
             await setSetting('financeManualEntries', JSON.stringify(list));
         }
 
-        // ===== Problem 2d: Katalog-Dublettenpruefung =====
-        // Listet alle Materialien mit gleichem oder sehr aehnlichem Namen (Schreib-
-        // weisen wie "4x1,5" vs "4*1,5" werden gleichgesetzt), aber unterschiedlicher
-        // ID oder unterschiedlichem Preis. Zusammenfuehren verschiebt alle Verweise
-        // (Angebotspositionen, Projektmaterialien) auf den gewaehlten Eintrag und
-        // loescht die uebrigen.
+        // A complete set and its components are separate catalogue identities.
         function renderKatalogDuplikate() {
             (async () => {
                 const materials = await db.getAll('materials');
-                const norm = (typeof normalizeArtName === 'function') ? normalizeArtName : (s => String(s || '').toLowerCase().trim());
-                // Gleicher Vergleich wie beim automatischen Anlegen: ohne Leerzeichen und
-                // Sonderzeichen, damit "Kondensatschlauch" und "Kondensat Schlauch 16mm"
-                // als Dublette erkannt werden (genau diese Paare sind entstanden).
-                const schluessel = (v) => String(v || '').toLowerCase()
-                    .replace(/[äöüß]/g, c => ({ 'ä':'ae','ö':'oe','ü':'ue','ß':'ss' }[c]))
-                    .replace(/[^a-z0-9]/g, '');
-                const eintraege = materials.map(m => ({ m, k: schluessel(m.name) })).filter(e => e.k);
-                const benutzt = new Set();
-                const dupGroups = [];
-                for (const e of eintraege) {
-                    if (benutzt.has(e.m.id)) continue;
-                    const gruppe = eintraege.filter(o => !benutzt.has(o.m.id)
-                        && (o.k === e.k || o.k.includes(e.k) || e.k.includes(o.k)));
-                    if (gruppe.length > 1) {
-                        gruppe.forEach(o => benutzt.add(o.m.id));
-                        // Eintrag mit gepflegtem Einkaufspreis nach vorne - der sollte
-                        // beim Zusammenfuehren behalten werden.
-                        gruppe.sort((a, b) => (Number(b.m.purchasePrice) || 0) - (Number(a.m.purchasePrice) || 0));
-                        dupGroups.push(gruppe.map(o => o.m));
-                    }
-                }
+                const audit = window.ktmCatalogAudit;
+                const dupGroups = audit.duplicateGroups(materials);
 
                 contentArea.innerHTML = `
                     <div class="fo-wrap">
                         <div class="fo-hint" style="margin-bottom:16px;">
-                            Artikel mit gleichem oder sehr ähnlichem Namen, aber unterschiedlicher Katalog-ID.
-                            Schreibweisen wie „4x1,5“ und „4×1,5“ zählen dabei als gleich.
+                            Nur übereinstimmende Artikel. Komplettsets, Einzelgeräte und andere Größen bleiben getrennt.
                             ${dupGroups.length ? `<strong>${dupGroups.length} Gruppe${dupGroups.length > 1 ? 'n' : ''} gefunden.</strong>` : '<strong>Keine Dubletten gefunden.</strong>'}
                         </div>
-                        ${dupGroups.map((g, gi) => `
+                        ${dupGroups.map((g, gi) => {
+                            const conflict = audit.differingListPrices(g);
+                            return `
                             <div class="dup-group">
                                 <div class="dup-group-name">${escapeHtml(g[0].name)} <span style="font-weight:400;color:var(--text-muted);font-size:12px;">(${g.length} Einträge)</span></div>
                                 ${g.map((m, mi) => `
                                     <div class="dup-item">
                                         <label>
-                                            <input type="radio" name="dupKeep${gi}" value="${escapeHtml(String(m.id))}" ${mi === 0 ? 'checked' : ''}>
+                                            <input type="radio" name="dupKeep${gi}" value="${escapeHtml(String(m.id))}" ${mi === 0 && !conflict ? 'checked' : ''} ${conflict ? 'disabled' : ''}>
                                             <span>${escapeHtml(m.manufacturer || '–')}${m.articleNumber ? ' · ' + escapeHtml(m.articleNumber) : ''} <small>(${escapeHtml(m.category || '')}${m.size ? ' · ' + escapeHtml(m.size) : ''})</small></span>
                                         </label>
-                                        <strong>${formatCurrency(Number(m.sellingPrice) || 0)}</strong>
+                                        <strong>${audit.net(m) == null ? 'Ohne Preis' : formatCurrency(audit.net(m)) + ' netto'}</strong>
                                     </div>`).join('')}
                                 <div class="dup-actions">
-                                    <button type="button" class="btn btn-sm btn-primary" onclick="app.mergeCatalogDuplicates(${gi})">Ausgewählten Eintrag behalten, Rest zusammenführen</button>
+                                    ${conflict ? '<small>Unterschiedliche Netto-Listenpreise. Erst Preise prüfen, dann zusammenführen.</small>' :
+                                        `<button type="button" class="btn btn-sm btn-primary" style="max-width:100%;white-space:normal" onclick="app.mergeCatalogDuplicates(${gi})">Einträge zusammenführen</button>`}
                                 </div>
-                            </div>`).join('')}
+                            </div>`;
+                        }).join('')}
                     </div>`;
                 window.__dupGroups = dupGroups;
             })().catch(e => {
@@ -240,52 +218,18 @@
         // kaputten Wert bis heute in der Datenbank. Diese Seite vergleicht jedes
         // Material mit dem Herstellerkatalog (js/09-katalog-import.js, die
         // verifizierte Quelle) und zeigt Abweichungen mit einem Korrektur-Knopf.
-        function normalizeArtNr(s) {
-            // "1" und "I" werden am Zeilenende der Artikelnummer oft verwechselt
-            // (Druck/OCR) - fuer den Vergleich gleichsetzen.
-            return String(s || '').toUpperCase().replace(/\s+/g, '').replace(/1$/, 'I');
-        }
         function renderKatalogpreisCheck() {
             (async () => {
                 const materials = await db.getAll('materials');
-                const katalog = window.KTM_KATALOG || [];
-                // Robuste Zuordnung: Artikelnummer normalisiert (Gross/Klein, Leerzeichen,
-                // haeufige "1"/"I"-Verwechslung am Ende von LG-Nummern), sonst ueber den
-                // Namen. Der Herstellerkatalog ist die verifizierte Quelle.
-                const byArt = new Map(), byName = new Map();
-                for (const k of katalog) {
-                    if (!(Number(k.sellingPrice) > 0)) continue;
-                    if (k.articleNumber) byArt.set(normalizeArtNr(k.articleNumber), k);
-                    const nk = (typeof normalizeArtName === 'function' ? normalizeArtName(k.name) : String(k.name).toLowerCase());
-                    if (!byName.has(nk)) byName.set(nk, k);
-                }
-                const findRef = (m) => {
-                    // 1. ueber die Artikelnummer (sicherste Zuordnung)
-                    if (m.articleNumber) {
-                        const r = byArt.get(normalizeArtNr(m.articleNumber));
-                        if (r) return r;
-                    }
-                    // 2. ueber den vollstaendigen Namen
-                    const nk = (typeof normalizeArtName === 'function' ? normalizeArtName(m.name) : String(m.name || '').toLowerCase());
-                    if (byName.has(nk)) return byName.get(nk);
-                    // 3. Artikelnummer AUS DEM NAMEN herausziehen. Viele Materialien heissen
-                    // "LG EZ09CYN.CSJ1", der Katalogeintrag aber "Standard II EZ09CYN.CSJI" -
-                    // ohne diesen Schritt findet die Pruefung sie nicht und meldet faelsch-
-                    // licherweise "0 Preise".
-                    const worte = String(m.name || '').toUpperCase().split(/[\s,;]+/).filter(Boolean);
-                    for (const w of worte) {
-                        if (w.length < 5) continue;               // zu kurz fuer eine Artikelnummer
-                        const r = byArt.get(normalizeArtNr(w));
-                        if (r) return r;
-                    }
-                    return null;
-                };
+                const audit = window.ktmCatalogAudit;
+                const findRef = audit.priceReference(window.KTM_KATALOG);
 
                 const preisFalsch = [], ekFalsch = [];
                 for (const m of materials) {
                     const ref = findRef(m);
-                    if (ref && Math.abs(Number(ref.sellingPrice) - (Number(m.sellingPrice) || 0)) > 0.5) {
-                        preisFalsch.push({ m, soll: Number(ref.sellingPrice), ist: Number(m.sellingPrice) || 0 });
+                    const current = audit.net(m);
+                    if (ref && (current == null || audit.cents(ref.expected) !== audit.cents(current))) {
+                        preisFalsch.push({ m, soll: ref.expected, ist: current, basis: ref.base, aufschlag: ref.uplift });
                     }
                     // Fest eingetragener EK in Hoehe des Listenpreises = 0 % Rabatt.
                     // Das entstand durch einen alten Bug, der das EK-Feld automatisch
@@ -294,7 +238,7 @@
                     // EK = Preis voellig normal und darf nicht als Fehler gemeldet werden.
                     const istArbeit = (typeof isLaborPos === 'function') ? isLaborPos(m) : /arbeit|montage|lohn|stunde/i.test(m.category || '');
                     const ek = Number(m.purchasePrice) || 0;
-                    const lp = Number(m.sellingPrice) || 0;
+                    const lp = current || 0;
                     if (!istArbeit && ek > 0 && lp > 0 && Math.abs(ek - lp) < 0.5) ekFalsch.push(m);
                 }
                 window.__preisCheckTreffer = preisFalsch;
@@ -303,21 +247,17 @@
                 const gesamt = preisFalsch.length + ekFalsch.length;
                 contentArea.innerHTML = `
                     <div class="fo-wrap">
-                        <div class="fo-hint"><strong>Vergleich mit dem hinterlegten Herstellerkatalog.</strong>
-                            Stand, Netto-/Bruttobasis und Preiseinheit vor einer Änderung prüfen. Kein Sammel-Überschreiben.
+                        <div class="fo-hint"><strong>Vergleich der Netto-Listenpreise.</strong>
+                            Bei Klima, Kupfer und passenden Kondensatartikeln enthält die Referenz den 3-%-Aufschlag bereits. Nur eindeutig zugeordnete Artikel werden verglichen. Kein Sammel-Überschreiben.
                         </div>
                         ${!gesamt ? '<div class="fo-hint">Keine Abweichungen gefunden.</div>' : ''}
 
                         ${preisFalsch.length ? `<div class="fo-hint" style="margin:16px 0 8px;"><strong>Listenpreise, die vom Herstellerkatalog abweichen:</strong></div>` : ''}
                         ${preisFalsch.map((t, i) => {
-                            const f = t.soll > 0 ? t.ist / t.soll : 0;
-                            const hinweis = Math.abs(f - 1.2) < 0.01 ? ' · einmal verdoppelt (× 1,20)'
-                                : Math.abs(f - 1.44) < 0.01 ? ' · zweimal verdoppelt (× 1,44)'
-                                : Math.abs(f - 1.728) < 0.01 ? ' · dreimal verdoppelt (× 1,73)' : '';
                             return `<div class="dup-group">
                                 <div class="dup-group-name">${escapeHtml(t.m.name)}</div>
-                                <div class="dup-item"><label><span>Gespeichert${hinweis}</span></label><strong style="color:var(--danger);">${formatCurrency(t.ist)}</strong></div>
-                                <div class="dup-item"><label><span>Hinterlegte Referenz</span></label><strong style="color:var(--success);">${formatCurrency(t.soll)}</strong></div>
+                                <div class="dup-item"><label><span>Gespeichert netto</span></label><strong style="color:var(--danger);">${t.ist == null ? 'Ohne Preis' : formatCurrency(t.ist)}</strong></div>
+                                <div class="dup-item"><label><span>Referenz netto${t.aufschlag ? ' inkl. 3 %' : ''}</span></label><strong style="color:var(--success);">${formatCurrency(t.soll)}</strong></div>
                                 <div class="dup-actions"><button type="button" class="btn btn-sm" onclick="app.openMaterialModal(${idJS(t.m.id)})">Material einzeln prüfen</button></div>
                             </div>`;
                         }).join('')}
@@ -326,7 +266,7 @@
                         ${ekFalsch.map(m => `<div class="dup-group">
                             <div class="dup-group-name">${escapeHtml(m.name)}</div>
                             <div class="dup-item"><label><span>Fest eingetragener Einkauf</span></label><strong style="color:var(--danger);">${formatCurrency(Number(m.purchasePrice) || 0)}</strong></div>
-                            <div class="dup-item"><label><span>Listenpreis netto</span></label><strong>${formatCurrency(Number(m.sellingPrice) || 0)}</strong></div>
+                            <div class="dup-item"><label><span>Listenpreis netto</span></label><strong>${formatCurrency(audit.net(m))}</strong></div>
                         </div>`).join('')}` : ''}
                     </div>`;
             })().catch(e => {

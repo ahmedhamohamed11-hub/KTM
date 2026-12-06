@@ -5911,6 +5911,15 @@
                     { title: 'Dubletten zusammenführen', okText: 'Zusammenführen' });
                 if (!ok) return;
 
+                const audit = window.ktmCatalogAudit;
+                const current = await Promise.all(group.map(m => db.get('materials', m.id)));
+                const verified = audit?.duplicateGroups(current.filter(Boolean)) || [];
+                if (current.some(m => !m) || verified.length !== 1 || verified[0].length !== group.length ||
+                    audit.differingListPrices(verified[0]) || !current.some(m => String(m.id) === keepId)) {
+                    showToast('Artikel oder Preise haben sich geändert. Bitte neu prüfen.', 'error');
+                    app.navigate('katalogDuplikate');
+                    return;
+                }
                 let angebotePositionen = 0, angeboteAnzahl = 0, pmAnzahl = 0;
                 const alleAngebote = await db.getAll('offers');
                 for (const o of alleAngebote) {
@@ -5936,51 +5945,6 @@
                 showToast(`Zusammengeführt: ${angebotePositionen} Position${angebotePositionen === 1 ? '' : 'en'} in ${angeboteAnzahl} Angebot${angeboteAnzahl === 1 ? '' : 'en'}, ${pmAnzahl} Projektmaterial${pmAnzahl === 1 ? '' : 'ien'} umgestellt.`, 'success');
                 app.navigate('katalogDuplikate');
             },
-
-            // Einzelnes Material auf den Katalog-Listenpreis zuruecksetzen (Reparatur
-            // eines historisch verdoppelten Nettopreises).
-            async fixMaterialPriceFromCatalog(idx) {
-                const t = (window.__preisCheckTreffer || [])[idx];
-                if (!t) return;
-                const mat = await db.get('materials', t.m.id);
-                if (!mat) return;
-                await db.put('materials', { ...mat, sellingPrice: t.soll });
-                showToast(`„${mat.name}“: ${formatCurrency(t.ist)} → ${formatCurrency(t.soll)} korrigiert.`, 'success');
-                app.navigate('katalogpreisCheck');
-            },
-
-            // Komplettreparatur: Listenpreise auf den Herstellerkatalog zuruecksetzen UND
-            // fest eingetragene Einkaufspreise entfernen, die genau dem Listenpreis
-            // entsprechen (dort greift sonst nie ein Haendlerrabatt).
-            async repairAllCatalogPrices() {
-                const preise = window.__preisCheckTreffer || [];
-                const eks = window.__ekCheckTreffer || [];
-                if (!preise.length && !eks.length) { showToast('Nichts zu reparieren.', 'info'); return; }
-                const ok = await showConfirm(
-                    `<strong>${preise.length}</strong> Listenpreis(e) auf den Herstellerkatalog zurücksetzen und ` +
-                    `<strong>${eks.length}</strong> fest eingetragene Einkaufspreis(e) entfernen?<br><br>` +
-                    `Danach gilt überall der Katalogpreis und dein hinterlegter Händlerrabatt.`,
-                    { title: 'Alles reparieren', okText: 'Jetzt reparieren' });
-                if (!ok) return;
-
-                let nP = 0, nE = 0;
-                for (const t of preise) {
-                    const mat = await db.get('materials', t.m.id);
-                    if (!mat) continue;
-                    await db.put('materials', { ...mat, sellingPrice: t.soll });
-                    nP++;
-                }
-                for (const m of eks) {
-                    const mat = await db.get('materials', m.id);
-                    if (!mat) continue;
-                    await db.put('materials', { ...mat, purchasePrice: 0 });
-                    nE++;
-                }
-                showToast(`Repariert: ${nP} Listenpreis(e), ${nE} Einkaufspreis(e) entfernt.`, 'success');
-                app.navigate('katalogpreisCheck');
-            },
-
-            // Alle gefundenen Abweichungen auf einmal korrigieren.
 
             // Duplikat-Angebote loeschen. Angenommene/abgerechnete Angebote werden
             // NIE geloescht, egal was ausgewaehlt ist - an denen haengen Rechnungen.
@@ -6435,7 +6399,7 @@
             // ===== Hersteller-Katalog importieren (Samsung, Daikin ...) =====
             async confirmImportKatalog() {
                 const count = (window.KTM_KATALOG || []).length;
-                const ok = await showConfirm(`Es werden ${count} Einträge (Samsung, Daikin, LG, Hisense, Bosch, SUMO – inkl. Komplett-Sets) abgeglichen.<br><br><strong>Neue</strong> Geräte werden angelegt, <strong>bereits vorhandene</strong> bekommen den aktuellen Listenpreis und die aktuellen Katalogdaten.<br><br>Deine eigenen Angaben bleiben erhalten: Bestand, Einkaufspreis, Bilder und Favoriten werden nicht überschrieben. Fortfahren?`, { title: 'Katalog importieren / aktualisieren', okText: 'Abgleichen', danger: false });
+                const ok = await showConfirm(`Es werden ${count} Einträge (Samsung, Daikin, LG, Hisense, Bosch, SUMO – inkl. Komplett-Sets) abgeglichen.<br><br><strong>Neue</strong> Geräte werden angelegt, <strong>Vorhandene Artikel</strong> behalten individuell hinterlegte Preise. Eindeutige Altpreise erhalten bei Klima, Kupfer und passendem Kondensat einmalig 3 %.<br><br>Deine eigenen Angaben bleiben erhalten: Bestand, Einkaufspreis, Bilder und Favoriten werden nicht überschrieben. Fortfahren?`, { title: 'Katalog importieren / aktualisieren', okText: 'Abgleichen', danger: false });
                 if (ok) this.importHerstellerKatalog();
             },
 
@@ -6443,6 +6407,8 @@
                 const katalog = window.KTM_KATALOG || [];
                 if (!katalog.length) { showToast('Kein Katalog gefunden.', 'error'); return; }
 
+                const audit = window.ktmCatalogAudit;
+                const currentReference = audit.priceReference(katalog);
                 const existing = await db.getAll('materials');
                 // Vorhandene nach Marke+Artikelnummer indizieren, damit ein zweiter Import
                 // die Katalogdaten AKTUALISIERT statt sie zu ueberspringen.
@@ -6455,7 +6421,16 @@
                 for (const item of katalog) {
                     const key = `${(item.manufacturer || '').toLowerCase()}|${(item.articleNumber || item.name || '').toLowerCase()}`;
                     const cur = byKey.get(key);
+                    const ref = currentReference(item);
                     if (cur) {
+                        if (ktmCatalogSupplier(cur) || ktmCatalogUnit(cur.unit) !== ktmCatalogUnit(item.unit) ||
+                            (Number(cur.bundleLength)||0) !== (Number(item.bundleLength)||0)) { unchanged++; continue; }
+                        const current = audit.net(cur);
+                        const oldList = ref?.uplift && current != null && audit.cents(current) === audit.cents(ref.base) &&
+                            currentReference(cur)?.expected === ref.expected;
+                        const fill = current == null && ref && currentReference(cur)?.expected === ref.expected;
+                        const setNet = oldList || fill;
+
                         // Nur Katalogfelder anfassen. Alles, was Ahmed selbst gepflegt hat
                         // (stock, purchasePrice, images, favorit, eigene Notizen-Ergaenzungen)
                         // bleibt unangetastet.
@@ -6466,10 +6441,10 @@
                             category: item.category || cur.category || 'Klimaanlagen',
                             bauart: item.bauart || cur.bauart || '',
                             size: item.size || cur.size || '',
-                            sellingPrice: Number(item.sellingPrice) || 0,
+                            ...(setNet ? { sellingPrice: ref.expected, priceIncludesVat: false } : {}),
                             notes: item.notes || cur.notes || ''
                         };
-                        const changed = ['name','series','category','bauart','size','sellingPrice','notes']
+                        const changed = ['name','series','category','bauart','size','sellingPrice','priceIncludesVat','notes']
                             .some(f => String(cur[f] ?? '') !== String(next[f] ?? ''));
                         if (changed) { await db.put('materials', next); updated++; }
                         else unchanged++;
@@ -6483,9 +6458,11 @@
                         bauart: item.bauart || '',
                         articleNumber: item.articleNumber || '',
                         size: item.size || '',
-                        unit: 'Stk',
+                        unit: item.unit || 'Stk',
+                        bundleLength: item.bundleLength ?? undefined,
                         purchasePrice: 0,
-                        sellingPrice: Number(item.sellingPrice) || 0,
+                        sellingPrice: ref?.expected ?? 0,
+                        priceIncludesVat: false,
                         notes: item.notes || '',
                         stock: 0,
                         images: []
