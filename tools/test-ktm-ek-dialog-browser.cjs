@@ -1,6 +1,6 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process'),assert=require('node:assert/strict');
 const root=path.join(__dirname,'..'), js=f=>fs.readFileSync(path.join(root,'js',f),'utf8');
-const core=js('01-core-db-sync.js'), ext=js('07-extensions-init.js');
+const core=js('01-core-db-sync.js'), ext=js('07a-app-erweiterungen.js')+js('07-extensions-init.js');
 const slice=(s,a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start+1);assert.ok(start>=0&&end>start);return s.slice(start,end);};
 const html=`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="file://${root}/styles/app.css">
 <main id="mount"></main><div id="modalContainer"></div><div id="toastContainer"></div><output id="result">FAIL default</output>

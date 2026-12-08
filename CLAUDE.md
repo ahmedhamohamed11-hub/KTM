@@ -18,7 +18,9 @@ automatisch nach dem Push, dauert 1–2 Minuten.
 |---|---|
 | `js/01-core-db-sync.js` | DB, Sync, `recomputeOffer`, `offerProfitCore`, `ekInfo` |
 | `js/03-pages.js` | Renderer, `CALC_STATE`, **Build-Nummer** |
-| `js/07-extensions-init.js` | Modals, PDF-Export, App-Methoden (~7800 Zeilen) |
+| `js/07a-app-erweiterungen.js` | App-Erweiterungen `ktmV2Extensions` (~4000 Zeilen), lädt direkt vor 07 |
+| `js/07-extensions-init.js` | `app`-Objekt, Navigation, Start (~4200 Zeilen) |
+| `js/48`–`52` | Finanz-Drilldown, Katalog-Link, Mahn-/Terminliste, Steuer-Export, Kontoauszug |
 | `js/06-lernen-rechnungen.js` | Rechnungen, Finanzübersicht |
 | `js/09-katalog-import.js` | Katalogdaten, 236 Einträge |
 | `styles/app.css` | Styles |
