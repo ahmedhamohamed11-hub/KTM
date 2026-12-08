@@ -814,6 +814,11 @@
 
                 contentArea.innerHTML = `
                     <div class="fo-wrap">
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.openSteuerExport()">📤 Export für Steuerberater</button>
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.openBankAbgleich()">🏦 Kontoauszug abgleichen</button>
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.openMahnliste()">📨 Mahnliste</button>
+                        </div>
                         <div class="fo-grid">
                             <div class="fo-card fo-card--click" onclick="app.foDrill('umsatz')"><span>Umsatz (fakturiert)</span><b>${formatCurrency(umsatzGesamt)}</b><small>${anzRechnungen} Rechnung${anzRechnungen === 1 ? '' : 'en'} · ${formatCurrency(umsatzJahr)} in ${jahr}</small></div>
                             <div class="fo-card fo-card--click" onclick="app.foDrill('eingenommen')"><span>Davon eingenommen</span><b>${formatCurrency(einnahmenGesamt)}</b><small>${bezahlteRechnungen} bezahlte/angezahlte Rechnung${bezahlteRechnungen === 1 ? '' : 'en'} · antippen ›</small></div>

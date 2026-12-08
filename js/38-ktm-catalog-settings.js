@@ -105,7 +105,7 @@
         el('technocold-catalog')?.addEventListener('click',()=>app.navigate('produktkatalog','technocold'));
         el('review').addEventListener('click',()=>root.openKtmPriceReview());
         el('documents').addEventListener('click',()=>{
-            el('docPages').innerHTML='<iframe src="katalog.html?v=2627a" class="katalog-frame" title="Kataloge 2026/27" loading="lazy"></iframe>';
+            el('docPages').innerHTML='<iframe src="katalog.html?v=2627b" class="katalog-frame" title="Kataloge 2026/27" loading="lazy"></iframe>';
         });
         el('ownDocs').addEventListener('click',()=>app.renderKatalogUpload(null,el('docPages')).catch(e=>showToast(e.message,'error')));
         // Mount the existing photo-package preview/import when its panel is opened.

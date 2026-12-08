@@ -742,7 +742,7 @@
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
-                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v229</span></div>
+                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v230</span></div>
                         </div>
                     </div>`;
             })().catch(e => {
@@ -845,10 +845,10 @@
 
                 // To-do-Zeilen zusammenstellen (nur was wirklich ansteht)
                 const todos = [];
-                if (overdue.length) todos.push({ cls: 'over', icon: '⚠️', title: `${overdue.length} überfällige Rechnung${overdue.length !== 1 ? 'en' : ''}`, sub: `offen ${formatCurrency(overdueSum)} · zum Mahnen tippen`, link: 'invoices' });
+                if (overdue.length) todos.push({ cls: 'over', icon: '⚠️', title: `${overdue.length} überfällige Rechnung${overdue.length !== 1 ? 'en' : ''}`, sub: `offen ${formatCurrency(overdueSum)} · zum Mahnen tippen`, link: 'invoices', action: 'app.openMahnliste()' });
                 if (pendingOffers.length) todos.push({ cls: 'soon', icon: '📨', title: `${pendingOffers.length} Angebot${pendingOffers.length !== 1 ? 'e' : ''} ohne Antwort`, sub: 'seit über 1 Woche verschickt · nachhaken', link: 'offers' });
-                if (mntOver.length || mntDue.length) todos.push({ cls: mntOver.length ? 'over' : 'soon', icon: '🔧', title: mntOver.length ? `${mntOver.length} Wartung${mntOver.length !== 1 ? 'en' : ''} überfällig` : `${mntDue.length} Wartung${mntDue.length !== 1 ? 'en' : ''} fällig`, sub: 'zum Öffnen tippen', link: 'maintenance' });
-                if (fgasOver || fgasDue) todos.push({ cls: fgasOver ? 'over' : 'soon', icon: '🧊', title: fgasOver ? `${fgasOver} F-Gase-Prüfung${fgasOver !== 1 ? 'en' : ''} überfällig` : `${fgasDue} F-Gase-Prüfung${fgasDue !== 1 ? 'en' : ''} bald fällig`, sub: 'Dichtheitsprüfung · tippen für Anlagen', link: 'equipment' });
+                if (mntOver.length || mntDue.length) todos.push({ cls: mntOver.length ? 'over' : 'soon', icon: '🔧', title: mntOver.length ? `${mntOver.length} Wartung${mntOver.length !== 1 ? 'en' : ''} überfällig` : `${mntDue.length} Wartung${mntDue.length !== 1 ? 'en' : ''} fällig`, sub: 'Kunden anrufen oder per WhatsApp Termin anbieten', link: 'maintenance', action: 'app.openTerminliste()' });
+                if (fgasOver || fgasDue) todos.push({ cls: fgasOver ? 'over' : 'soon', icon: '🧊', title: fgasOver ? `${fgasOver} F-Gase-Prüfung${fgasOver !== 1 ? 'en' : ''} überfällig` : `${fgasDue} F-Gase-Prüfung${fgasDue !== 1 ? 'en' : ''} bald fällig`, sub: 'Dichtheitsprüfung · Kunden kontaktieren', link: 'equipment', action: 'app.openTerminliste()' });
                 if (openDeposits.length) todos.push({ cls: 'info', icon: '💶', title: `${openDeposits.length} offene${openDeposits.length !== 1 ? '' : 'r'} Restbetrag${openDeposits.length !== 1 ? '¨e' : ''}`.replace('¨e', 'e'), sub: `noch ${formatCurrency(openDepositsSum)} ausständig · tippen`, link: 'offers' });
 
                 contentArea.innerHTML = `
@@ -863,7 +863,7 @@
                     </button>
                     ${todos.length ? `<div class="todo-center">
                         <div class="todo-head">Das steht an</div>
-                        ${todos.map(t => `<div class="todo-item ${t.cls}" onclick="app.navigate('${t.link}')">
+                        ${todos.map(t => `<div class="todo-item ${t.cls}" onclick="${t.action && typeof app[t.action.slice(4, -2)] === 'function' ? t.action : `app.navigate('${t.link}')`}">
                             <span class="todo-ico">${t.icon}</span>
                             <div class="todo-txt"><strong>${t.title}</strong><span>${t.sub}</span></div>
                             <span class="todo-arrow">›</span>

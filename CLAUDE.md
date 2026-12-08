@@ -132,7 +132,9 @@ stehen – er landet sonst dauerhaft in der Git-Historie.
 
 ## Testen
 
-Es gibt keine automatisierten Tests. Nach jeder Änderung mindestens:
+Vor jedem Push: `node tools/pruefen.cjs` (Syntax aller JS-Dateien + Preislogik-Test
+`tools/test-preise.cjs`). `tools/push.js` ruft das automatisch auf; für `git push`
+einmalig `node tools/pruefen.cjs --hook` ausführen. Zusätzlich mindestens:
 
 ```bash
 for f in js/*.js; do node -e "new (require('vm').Script)(require('fs').readFileSync('$f','utf8'))" || echo "FEHLER $f"; done

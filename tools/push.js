@@ -244,6 +244,10 @@ Optionen:
 
     if (!dateien.length) abbruch('Keine Dateien angegeben.');
 
+    // Vor jedem Push: Syntax aller JS-Dateien + Preislogik gegenrechnen (tools/pruefen.cjs)
+    try { execSync(`"${process.execPath}" tools/pruefen.cjs`, { stdio: 'inherit', cwd: projektWurzel() }); }
+    catch { abbruch('Prüfung fehlgeschlagen – nichts gepusht.'); }
+
     const einmalig = [...new Set(dateien)];
     nachricht = nachricht || `Aktualisierung: ${einmalig.join(', ')}`;
 

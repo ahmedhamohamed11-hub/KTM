@@ -46,6 +46,7 @@
                                 <div class="ae-pos">
                                     <div class="ae-pos-kopf">
                                         <input type="text" class="ae-f" data-i="${i}" data-f="name" value="${escapeHtml(p.name || '')}" placeholder="Bezeichnung">
+                                        <button type="button" class="btn btn-sm btn-outline ae-kat" data-i="${i}" title="Katalogseite öffnen" hidden>📖</button>
                                         <button class="btn btn-sm btn-danger" onclick="app.aeLoeschen(${i})" title="Position löschen">${icon('trash')}</button>
                                     </div>
                                     <input type="text" class="ae-f ae-beschr" data-i="${i}" data-f="description" value="${escapeHtml(p.description || '')}" placeholder="Beschreibung (erscheint im Angebot)">
@@ -119,6 +120,7 @@
                         </div>
                     `;
                     binden(box);
+                    window.ktmKatalogLink?.decorate(box, entwurf.positions);
                 };
 
                 const binden = (box) => {
