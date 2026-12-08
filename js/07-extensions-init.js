@@ -1448,7 +1448,7 @@
                 const seite = typeof openBrand === 'string' && openBrand.startsWith('seite:') ? openBrand.slice(6) : '';
                 area.innerHTML = `
                     <div class="katalog-frame-wrap">
-                        <iframe src="katalog.html?v=2627b${seite ? '&seite=' + encodeURIComponent(seite) : ''}" class="katalog-frame" title="Kataloge 2026/27" loading="lazy"></iframe>
+                        <iframe src="katalog.html?v=2627c${seite ? '&seite=' + encodeURIComponent(seite) : ''}" class="katalog-frame" title="Kataloge 2026/27" loading="lazy"></iframe>
                     </div>`;
             },
 
