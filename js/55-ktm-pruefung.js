@@ -70,7 +70,13 @@
                 const offers = await db.getAll('offers');
                 const ek = offers.filter(o => ekVerdacht(o, byId, dd).length);
                 const kupfer = mats.filter(m => istKupfer(m) && /daikin|lg|samsung|toshiba|hisense|bosch/i.test(m.manufacturer || ''));
-                const dub = window.ktmCatalogAudit?.duplicateGroups ? window.ktmCatalogAudit.duplicateGroups(mats).length : 0;
+                // gleiche Zählung wie die Seite „Katalog-Dubletten“ (nur aktive bzw. zu prüfende Einträge)
+                let dub = 0;
+                try {
+                    const cat = await window.ktmMaterialCatalog?.load();
+                    if (cat && window.ktmCatalogAudit?.duplicateGroups)
+                        dub = window.ktmCatalogAudit.duplicateGroups(mats).filter(g => g.every(cat.isActive) || g.some(m => cat.needsReview(m, 'list'))).length;
+                } catch (e) { dub = 0; }
                 const items = [];
                 if (ek.length) items.push(`<div class="todo-item over" onclick="app.ekVerdachtListe()"><span class="todo-ico">💶</span><div class="todo-txt"><strong>${ek.length} Angebot${ek.length > 1 ? 'e' : ''} mit falschem Einkaufspreis</strong><span>EK = Listenpreis gespeichert · Gewinn zu niedrig · tippen zum Prüfen</span></div><span class="todo-arrow">›</span></div>`);
                 if (kupfer.length) items.push(`<div class="todo-item soon" onclick="app.kupferRabatt()"><span class="todo-ico">🧵</span><div class="todo-txt"><strong>Kupferrohr-Einkauf festlegen</strong><span>${kupfer.length} Kupferrohre laufen über einen Geräte-Markenrabatt · einmal Rabatt eintragen</span></div><span class="todo-arrow">›</span></div>`);
