@@ -742,7 +742,7 @@
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
-                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v236</span></div>
+                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v237</span></div>
                         </div>
                     </div>`;
             })().catch(e => {
@@ -2507,7 +2507,7 @@
                         </div>
                     </div>
 
-                    <div class="panel settings-form" style="margin-bottom:18px;">
+                    ${window.__ktmAuth && window.__ktmAuth.email ? `                    <div class="panel settings-form" style="margin-bottom:18px;">
                         <div class="panel-title">👤 Mein Konto</div>
                         <div class="account-box">
                             <div class="account-info">
@@ -2516,7 +2516,7 @@
                             </div>
                             <button class="btn btn-outline" id="stgLogoutBtn">Abmelden</button>
                         </div>
-                    </div>
+                    </div>` : ''}
 
                     <div class="panel settings-form" style="margin-bottom:18px;">
                         <div class="panel-title">Firmendaten</div>
