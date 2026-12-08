@@ -83,6 +83,9 @@
   siteAddress: 'site_address',
 
   ekOverride: 'ek_override',
+  followUps: 'follow_ups',
+  stockBooked: 'stock_booked',
+  lastDone: 'last_done',
   createdAt: 'created_at',
   updatedAt: 'updated_at'
 };

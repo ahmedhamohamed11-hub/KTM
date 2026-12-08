@@ -136,6 +136,7 @@
                             <button class="btn btn-outline btn-sm" onclick="app.calendarShiftMonth(1)">›</button>
                         </div>
                         <div class="toolbar-spacer"></div>
+                        <button class="btn btn-outline" onclick="app.tagesroute()">🧭 Tagesroute</button>
                         <button class="btn btn-primary" onclick="app.openEventModal()">${icon('plus')} Termin</button>
                     </div>
                     <div class="cal-layout">

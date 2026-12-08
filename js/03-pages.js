@@ -742,7 +742,7 @@
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
-                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v231</span></div>
+                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v232</span></div>
                         </div>
                     </div>`;
             })().catch(e => {
@@ -846,7 +846,7 @@
                 // To-do-Zeilen zusammenstellen (nur was wirklich ansteht)
                 const todos = [];
                 if (overdue.length) todos.push({ cls: 'over', icon: '⚠️', title: `${overdue.length} überfällige Rechnung${overdue.length !== 1 ? 'en' : ''}`, sub: `offen ${formatCurrency(overdueSum)} · zum Mahnen tippen`, link: 'invoices', action: 'app.openMahnliste()' });
-                if (pendingOffers.length) todos.push({ cls: 'soon', icon: '📨', title: `${pendingOffers.length} Angebot${pendingOffers.length !== 1 ? 'e' : ''} ohne Antwort`, sub: 'seit über 1 Woche verschickt · nachhaken', link: 'offers' });
+                if (pendingOffers.length) todos.push({ cls: 'soon', icon: '📨', title: `${pendingOffers.length} Angebot${pendingOffers.length !== 1 ? 'e' : ''} ohne Antwort`, sub: 'seit über 1 Woche verschickt · nachhaken', link: 'offers', action: 'app.openNachhakListe()' });
                 if (mntOver.length || mntDue.length) todos.push({ cls: mntOver.length ? 'over' : 'soon', icon: '🔧', title: mntOver.length ? `${mntOver.length} Wartung${mntOver.length !== 1 ? 'en' : ''} überfällig` : `${mntDue.length} Wartung${mntDue.length !== 1 ? 'en' : ''} fällig`, sub: 'Kunden anrufen oder per WhatsApp Termin anbieten', link: 'maintenance', action: 'app.openTerminliste()' });
                 if (fgasOver || fgasDue) todos.push({ cls: fgasOver ? 'over' : 'soon', icon: '🧊', title: fgasOver ? `${fgasOver} F-Gase-Prüfung${fgasOver !== 1 ? 'en' : ''} überfällig` : `${fgasDue} F-Gase-Prüfung${fgasDue !== 1 ? 'en' : ''} bald fällig`, sub: 'Dichtheitsprüfung · Kunden kontaktieren', link: 'equipment', action: 'app.openTerminliste()' });
                 if (openDeposits.length) todos.push({ cls: 'info', icon: '💶', title: `${openDeposits.length} offene${openDeposits.length !== 1 ? '' : 'r'} Restbetrag${openDeposits.length !== 1 ? '¨e' : ''}`.replace('¨e', 'e'), sub: `noch ${formatCurrency(openDepositsSum)} ausständig · tippen`, link: 'offers' });
@@ -916,7 +916,7 @@
                     </div>
                     ${(() => {
                         const low = materialsAll.filter(m => m.minStock > 0 && (Number(m.stock) || 0) < Number(m.minStock));
-                        return low.length ? `<div class="warn-banner" onclick="app.navigate('materials')">⚠ <strong>${low.length} Material${low.length > 1 ? 'ien' : ''} unter Mindestbestand:</strong> ${low.slice(0, 4).map(m => escapeHtml(m.name)).join(', ')}${low.length > 4 ? ' …' : ''} – jetzt nachbestellen</div>` : '';
+                        return low.length ? `<div class="warn-banner" onclick="app.navigate('materials')">⚠ <strong>${low.length} Material${low.length > 1 ? 'ien' : ''} unter Mindestbestand:</strong> ${low.slice(0, 4).map(m => escapeHtml(m.name)).join(', ')}${low.length > 4 ? ' …' : ''} – jetzt nachbestellen <button type="button" class="btn btn-sm btn-outline" style="margin-left:8px;" onclick="event.stopPropagation();app.nachbestellenMindestbestand()">🛒 Nachbestellen</button></div>` : '';
                     })()}
 
                     <div class="panel-title">${icon('activity')} Schnellzugriff</div>
@@ -2325,6 +2325,11 @@
                                             <button class="btn btn-sm btn-outline" title="Variante mit anderer Klimamarke – alles andere bleibt gleich" onclick="app.createOfferVariant(${idJS(o.id)})">⇄ Variante</button>
                                             <button class="btn btn-sm btn-outline" title="Anzahlung & vereinbarter Preis" onclick="app.openOfferPayment(${idJS(o.id)})">💶 Zahlung</button>
                                             <button class="btn btn-sm btn-outline" title="Material aus diesem Angebot bestellen" onclick="app.createOrderFromOffer(${idJS(o.id)})">🛒 Bestellen</button>
+                                            <button class="btn btn-sm btn-outline" title="Je Lieferant bestellen, Lagerbestand abziehen" onclick="app.bestellenJeLieferant(${idJS(o.id)})">🛒 Je Lieferant</button>
+                                            <button class="btn btn-sm btn-outline" title="Verbrauchtes Material vom Lager abbuchen" onclick="app.lagerAbbuchen(${idJS(o.id)})">📦 Vom Lager${o.stockBooked ? ' ✓' : ''}</button>
+                                            <button class="btn btn-sm btn-outline" title="Varianten nebeneinander, Kunde wählt" onclick="app.openVariantenvergleich(${idJS(o.id)})">⚖ Varianten</button>
+                                            <button class="btn btn-sm btn-outline" title="Beim Kunden nachfragen" onclick="app.nachhaken(${idJS(o.id)})">💬 Nachhaken</button>
+                                            <button class="btn btn-sm btn-outline" title="Stunden/Fahrten erfassen, tatsächlicher Gewinn" onclick="app.openNachkalkulation(${idJS(o.id)})">⏱ Nachkalkulation</button>
                                             <button class="btn btn-sm btn-outline" title="Rechnung aus diesem Angebot erzeugen" onclick="app.createInvoiceFromOffer(${idJS(o.id)})">🧾 Rechnung</button>
                                             <button class="btn btn-sm btn-danger" onclick="app.deleteOffer(${idJS(o.id)})">${icon('trash')} Löschen</button>
                                             </details>
@@ -2415,6 +2420,7 @@
                                         <td><span class="status-badge ${orderStatusClass(o.status || 'Offen')}">${escapeHtml(o.status || 'Offen')}</span></td>
                                         <td style="text-align:right;white-space:nowrap;">
                                             <button class="btn btn-sm btn-primary" onclick="app.exportOrderPDF(${idJS(o.id)})">${icon('pdf')} PDF</button>
+                                            ${Array.isArray(o.lines) && o.lines.some(l => l.materialId != null) && !o.stockBooked ? `<button class="btn btn-sm btn-outline" title="Ware eingegangen – ins Lager buchen" onclick="app.wareneingang(${idJS(o.id)})">📦 Eingang</button>` : ''}
                                             <button class="btn btn-sm btn-outline" onclick="app.openOrderModal(${idJS(o.id)})">${icon('edit')}</button>
                                             ${getCustomFields('orders').length ? `<button class="btn btn-sm btn-outline" title="Zusatzfelder" onclick="app.openCustomDataModal('orders', ${idJS(o.id)})">🔧</button>` : ''}
                                             <button class="btn btn-sm btn-danger" onclick="app.deleteOrder(${idJS(o.id)})">${icon('trash')}</button>
@@ -2896,6 +2902,7 @@
                         <div class="mnt-sub">${escapeHtml(custName(m.customerId))}${m.interval ? ' · ' + escapeHtml(m.interval) : ''}</div>
                     </div>
                     <div class="mnt-due ${od ? 'over' : sn ? 'soon' : ''}">${m.dueDate ? m.dueDate.toLocaleDateString('de-AT') : '–'}</div>
+                    <button type="button" class="btn btn-sm btn-outline" style="margin-left:8px;" onclick="event.stopPropagation();app.wartungErledigt('${m.id}')">✓ Erledigt</button>
                 </div>`;
             };
 

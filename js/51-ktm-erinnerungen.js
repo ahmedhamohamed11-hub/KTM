@@ -89,6 +89,7 @@
                         <div class="fo-row-amount" style="color:${over ? 'var(--danger)' : 'var(--warning)'};">${over ? 'überfällig seit ' : 'bis '}${it.due.toLocaleDateString('de-AT')}</div>
                         <div style="display:flex;gap:6px;flex-wrap:wrap;width:100%;margin-top:8px;">
                             <button type="button" class="btn btn-sm btn-outline" onclick="document.querySelectorAll('.modal-overlay').forEach(o=>o.remove());${it.open}">Öffnen</button>
+                            ${typeof app.planTermin === 'function' ? `<button type="button" class="btn btn-sm btn-outline" onclick='app.planTermin(${escapeHtml(JSON.stringify({ title: it.kind + " " + erName(it.c), type: "Wartung", customerId: it.c ? String(it.c.id) : "", date: toLocalDateString(it.due < now ? new Date() : it.due) }))})'>📅 Termin</button>` : ''}
                             ${it.c && it.c.phone ? `<a class="btn btn-sm btn-outline" href="tel:${escapeHtml(erTel(it.c.phone))}">📞 Anrufen</a>
                             <a class="btn btn-sm btn-primary" target="_blank" rel="noopener" href="https://wa.me/${erWa(it.c.phone)}?text=${encodeURIComponent(text)}">💬 Termin per WhatsApp</a>` : '<span style="font-size:11.5px;color:var(--text-muted);align-self:center;">keine Telefonnummer beim Kunden</span>'}
                         </div>
