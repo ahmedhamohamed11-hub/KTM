@@ -23,6 +23,7 @@ automatisch nach dem Push, dauert 1–2 Minuten.
 | `js/48`–`52` | Finanz-Drilldown, Katalog-Link, Mahn-/Terminliste, Steuer-Export, Kontoauszug |
 | `js/53-ktm-auftrag.js` | Varianten, Nachhaken, Bestellen je Lieferant, Lager, Wartung erledigt, Tagesroute, Nachkalkulation |
 | `js/54-ktm-ux.js` + `styles/ktm-ux.css` | Heute-Bereich, Projekt-Zentrale, Handy-Karten für Tabellen |
+| `js/55-ktm-pruefung.js` | Automatische Prüfung: EK = Listenpreis (nur Hinweis + Korrigieren), Angebotsstatus bei Rechnung, Kupferrohr-Rabatt |
 | `js/06-lernen-rechnungen.js` | Rechnungen, Finanzübersicht |
 | `js/09-katalog-import.js` | Katalogdaten, 236 Einträge |
 | `styles/app.css` | Styles |

@@ -742,7 +742,7 @@
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
-                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v233</span></div>
+                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v234</span></div>
                         </div>
                     </div>`;
             })().catch(e => {
@@ -856,6 +856,7 @@
                 contentArea.innerHTML = `
                     <section class="ktm-evap-hero"><div class="ktm-evap-copy"><div class="ktm-evap-kicker">KTM · KÄLTETECHNIK MANAGER</div><h2>Deine Kältetechnik im Überblick</h2><p>Projekte, Berechnungen und Material an einem Ort.</p></div></section>
                     <div data-ktm-heute></div>
+                    <div data-ktm-pruef></div>
                     <button type="button" class="dash-calc-btn" onclick="app.navigate('calc')">
                         <span class="dash-calc-ico">🔢</span>
                         <span class="dash-calc-txt">
@@ -2225,6 +2226,8 @@
                 const customers = await db.getAll('customers');
                 const materials = await db.getAll('materials');
                 const dealerDiscounts = (typeof getDealerDiscounts === 'function') ? await getDealerDiscounts() : {};
+                // Angebote mit (nicht stornierter) Rechnung stehen bei den Rechnungen, nicht mehr hier
+                const _invOffers = new Map((await db.getAll('invoices')).filter(i => i.offerId != null && invoiceStatus(i) !== 'Storniert').map(i => [String(i.offerId), i]));
                 // Marge-Schwellen (frei einstellbar via Settings, sonst Standard 10/20)
                 let marginThresholds = { low: 10, high: 20 };
                 try { const t = await getSetting('marginThresholds'); if (t) marginThresholds = JSON.parse(t); } catch (e) {}
@@ -2278,6 +2281,9 @@
                     const cust = proj ? customers.find(c => String(c.id) === String(proj.customerId)) : null;
                     const hay = `${o.offerNumber || ''} ${proj?.title || ''} ${cust ? cust.firstName + ' ' + cust.lastName : ''}`.toLowerCase();
                     if (q && !hay.includes(q)) return false;
+                    const _abger = _invOffers.has(String(o.id));
+                    if (statusFilter === '__abgerechnet') return _abger;
+                    if (_abger) return false;
                     if (statusFilter && (o.status || 'Angebot offen') !== statusFilter) return false;
                     return true;
                 }).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
@@ -2291,6 +2297,7 @@
                         <select class="filter-select" id="offStatusFilter">
                             <option value="">Alle Status</option>
                             ${statuses.map(s => `<option value="${escapeHtml(s)}" ${statusFilter === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+                            <option value="__abgerechnet" ${statusFilter === '__abgerechnet' ? 'selected' : ''}>Abgerechnet (mit Rechnung, ${_invOffers.size})</option>
                         </select>
                         <div class="toolbar-spacer"></div>
                         <button class="btn btn-outline btn-sm" onclick="app.exportOffersExcel()">Excel Export</button>
@@ -2306,7 +2313,7 @@
                                     const cust = proj ? customers.find(c => String(c.id) === String(proj.customerId)) : null;
                                     const p = offerProfit(o);
                                     const profitCell = p.hasData
-                                        ? `<td><div class="mg-badge ${p.complete ? marginColor(p.margin) : 'mg-yellow'}" onclick="event.stopPropagation(); app.showOfferDiagnosis(${idJS(o.id)})" title="Klick für Details">${p.profit >= 0 ? '+' : ''}${formatCurrency(p.profit)}<span class="mg-pct">${p.margin.toFixed(1)}%</span></div>${!p.complete ? `<div class="mg-note mg-note--click" onclick="event.stopPropagation(); app.showMissingEkQuick(${idJS(o.id)})" title="Klick: fehlende Einkaufspreise direkt eintragen">⚠️ ${p.missingCount} × EK fehlt ›</div>` : ''}</td>`
+                                        ? `<td><div class="mg-badge ${p.complete ? marginColor(p.margin) : 'mg-yellow'}" onclick="event.stopPropagation(); app.showOfferDiagnosis(${idJS(o.id)})" title="Klick für Details">${p.profit >= 0 ? '+' : ''}${formatCurrency(p.profit)}<span class="mg-pct">${p.margin.toFixed(1)}%</span></div>${!p.complete ? `<div class="mg-note mg-note--click" onclick="event.stopPropagation(); app.showMissingEkQuick(${idJS(o.id)})" title="Klick: fehlende Einkaufspreise direkt eintragen">⚠️ ${p.missingCount} × EK fehlt ›</div>` : ''}<span data-ktm-ekcheck="${escapeHtml(String(o.id))}"></span></td>`
                                         : `<td><span class="mg-na">–</span></td>`;
                                     return `<tr class="offer-row">
                                         <td><button type="button" class="btn btn-sm btn-outline" onclick="app.openOfferEdit(${idJS(o.id)})" title="Angebot bearbeiten">${escapeHtml(o.offerNumber || 'Angebot')}</button></td>
@@ -2321,7 +2328,7 @@
                                             return `<td><strong>${formatCurrency(_hatVereinbart ? Number(o.agreedPrice) : _aktuell)}</strong>${(_hatVereinbart && Number(o.agreedPrice) !== _aktuell) ? `<div style="font-size:11px;color:var(--text-muted);text-decoration:line-through;">${formatCurrency(_aktuell)}</div>` : ''}`;
                                         })()}${(Number(o.depositAmount) > 0) ? `<div style="font-size:11px;color:var(--success);">Anz. ${formatCurrency(o.depositAmount)} · Rest ${formatCurrency(Math.max(0, ((o.agreedPrice != null && o.agreedPrice !== '') ? Number(o.agreedPrice) : ((typeof recomputeOffer === 'function' ? recomputeOffer(o).total : Number(o.totalPrice || 0)))) - Number(o.depositAmount)))}</div>` : ''}</td>
                                         ${profitCell}
-                                        <td><span class="status-badge ${getStatusClass(o.status || 'Angebot offen')}">${escapeHtml(o.status || 'Angebot offen')}</span></td>
+                                        <td><span class="status-badge ${getStatusClass(o.status || 'Angebot offen')}">${escapeHtml(o.status || 'Angebot offen')}</span>${_invOffers.has(String(o.id)) ? `<div style="font-size:11px;color:var(--text-muted);">Rechnung ${escapeHtml(_invOffers.get(String(o.id)).invoiceNumber || '')} · ${escapeHtml(invoiceStatus(_invOffers.get(String(o.id))))}</div>` : ''}</td>
                                         <td style="text-align:right;" onclick="event.stopPropagation();">
                                             <details class="frost-row-actions"><summary>Aktionen</summary>
                                             <div class="ktm-act-group"><span class="ktm-act-lbl">Kunde</span>
@@ -2486,6 +2493,20 @@
                 }
 
                 contentArea.innerHTML = `
+                    <div class="panel settings-form" style="margin-bottom:18px;">
+                        <div class="panel-title">🔎 Prüfungen & Preispflege</div>
+                        <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px;">Die App prüft automatisch im Hintergrund und meldet sich am Dashboard, wenn etwas nicht passt. Hier kannst du die Prüfungen auch selbst öffnen.</div>
+                        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.ekVerdachtListe()">💶 Falsche Einkaufspreise</button>
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.kupferRabatt()">🧵 Kupferrohr-Rabatt</button>
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('preiskontrolle')">Rabatte und Preisabweichungen</button>
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('katalogpreisCheck')">Katalogpreise abgleichen</button>
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('katalogDuplikate')">Katalog-Dubletten</button>
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('angebotDuplikate')">Doppelte Angebote</button>
+                            <button type="button" class="btn btn-sm btn-outline" onclick="app.navigate('ekUebersicht')">EK-Übersicht</button>
+                        </div>
+                    </div>
+
                     <div class="panel settings-form" style="margin-bottom:18px;">
                         <div class="panel-title">👤 Mein Konto</div>
                         <div class="account-box">
