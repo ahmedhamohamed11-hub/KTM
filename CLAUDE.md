@@ -22,6 +22,7 @@ automatisch nach dem Push, dauert 1–2 Minuten.
 | `js/07-extensions-init.js` | `app`-Objekt, Navigation, Start (~4200 Zeilen) |
 | `js/48`–`52` | Finanz-Drilldown, Katalog-Link, Mahn-/Terminliste, Steuer-Export, Kontoauszug |
 | `js/53-ktm-auftrag.js` | Varianten, Nachhaken, Bestellen je Lieferant, Lager, Wartung erledigt, Tagesroute, Nachkalkulation |
+| `js/54-ktm-ux.js` + `styles/ktm-ux.css` | Heute-Bereich, Projekt-Zentrale, Handy-Karten für Tabellen |
 | `js/06-lernen-rechnungen.js` | Rechnungen, Finanzübersicht |
 | `js/09-katalog-import.js` | Katalogdaten, 236 Einträge |
 | `styles/app.css` | Styles |

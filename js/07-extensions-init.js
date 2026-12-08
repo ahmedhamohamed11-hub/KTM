@@ -333,6 +333,8 @@
                     const offers = await db.getAll('offers');
                     const invoices = await db.getAll('invoices');
 
+                    const srchCust = id => { const c = customers.find(x => String(x.id) === String(id)); return c ? `${c.firstName || ''} ${c.lastName || ''}`.trim() : ''; };
+                    const srchProj = id => id == null ? null : projects.find(x => String(x.id) === String(id));
                     const results = [
                         ...customers.filter(c =>
                             (c.firstName + ' ' + c.lastName).toLowerCase().includes(query) ||
@@ -347,17 +349,23 @@
                         ...equipment.filter(e =>
                             `${e.manufacturer || ''} ${e.model || ''} ${e.serialNumber || ''} ${e.location || ''} ${e.refrigerant || ''}`.toLowerCase().includes(query)
                         ).map(e => ({ type: 'Anlage', title: `${e.manufacturer || ''} ${e.model || 'Anlage'}`.trim() + (e.serialNumber ? ' · SN ' + e.serialNumber : ''), id: e.id, link: 'equipment' })),
+                        // Angebote/Rechnungen auch über Kundennamen und Gerätemodell finden
                         ...offers.filter(o =>
-                            `${o.offerNumber || ''} ${o.title || ''} ${o.status || ''}`.toLowerCase().includes(query)
-                        ).map(o => ({ type: 'Angebot', title: `${o.offerNumber || 'Angebot'}${o.title ? ' · ' + o.title : ''}`, id: o.id, link: 'offers' })),
+                            `${o.offerNumber || ''} ${o.title || ''} ${o.status || ''} ${srchCust(o.customerId ?? srchProj(o.projectId)?.customerId)} ${(o.positions || []).map(p => p.name || '').join(' ')}`.toLowerCase().includes(query)
+                        ).map(o => ({ type: 'Angebot', title: `${o.offerNumber || 'Angebot'}${o.title ? ' · ' + o.title : ''}${srchCust(o.customerId ?? srchProj(o.projectId)?.customerId) ? ' · ' + srchCust(o.customerId ?? srchProj(o.projectId)?.customerId) : ''}`, id: o.id, link: 'offers', open: `app.openOfferEdit(${idJS(o.id)})` })),
                         ...invoices.filter(inv =>
-                            `${inv.invoiceNumber || ''} ${inv.status || ''}`.toLowerCase().includes(query)
-                        ).map(inv => ({ type: 'Rechnung', title: `${inv.invoiceNumber || 'Rechnung'}`, id: inv.id, link: 'invoices' })),
+                            `${inv.invoiceNumber || ''} ${inv.status || ''} ${srchCust(inv.customerId)}`.toLowerCase().includes(query)
+                        ).map(inv => ({ type: 'Rechnung', title: `${inv.invoiceNumber || 'Rechnung'}${srchCust(inv.customerId) ? ' · ' + srchCust(inv.customerId) : ''}`, id: inv.id, link: 'invoices', open: typeof app.foInvoice === 'function' ? `app.foInvoice(${idJS(inv.id)})` : '' })),
                         ...materials.filter(m =>
                             `${m.name || ''} ${m.manufacturer || ''} ${m.series || ''} ${m.articleNumber || ''}`.toLowerCase().includes(query)
                         ).map(m => ({ type: 'Material', title: m.name, id: m.id, link: 'materials' })),
                     ];
 
+                    try {
+                        await window.ktmKatalogLink?.load();
+                        const seite = window.ktmKatalogLink?.findPage(query.toUpperCase());
+                        if (seite) results.unshift({ type: 'Katalog', title: 'Katalogseite zu „' + query + '“', id: seite, link: 'kundenkataloge', open: `app.navigate('kundenkataloge', 'seite:${seite}')` });
+                    } catch (e) { /* Katalog optional */ }
                     contentArea.innerHTML = `
                         <h1 class="page-title">Suchergebnisse für "${escapeHtml(query)}"</h1>
                         <div class="table-container">
@@ -368,7 +376,7 @@
                                         <tr>
                                             <td><span class="status-badge ${r.type === 'Kunde' ? 'status-neu' : r.type === 'Projekt' ? 'status-aktiv' : r.type === 'Anlage' ? 'status-offen' : r.type === 'Rechnung' ? 'status-bezahlt' : 'status-offen'}">${r.type}</span></td>
                                             <td><strong>${escapeHtml(r.title)}</strong></td>
-                                            <td><button class="btn btn-sm btn-primary" onclick="app.navigate('${r.link}', ${idJS(r.id)})">Öffnen</button></td>
+                                            <td><button class="btn btn-sm btn-primary" onclick="${r.open ? escapeHtml(r.open) : `app.navigate('${r.link}', ${idJS(r.id)})`}">Öffnen</button></td>
                                         </tr>
                                     `).join('') : '<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">Keine Ergebnisse</td></tr>'}
                                 </tbody>

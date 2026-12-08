@@ -38,7 +38,7 @@
                 document.getElementById('ktmKatOverlay')?.remove();
                 const ov = document.createElement('div');
                 ov.id = 'ktmKatOverlay';
-                ov.style.cssText = 'position:fixed;inset:0;z-index:10050;background:#fff;display:flex;flex-direction:column;';
+                ov.style.cssText = 'position:fixed;inset:0;z-index:10050;background:var(--bg-secondary,#fff);display:flex;flex-direction:column;';
                 ov.innerHTML = '<div style="display:flex;justify-content:flex-end;padding:6px 10px;border-bottom:1px solid var(--border,#ddd);">' +
                     '<button type="button" class="btn btn-sm btn-primary">✕ Katalog schließen</button></div>' +
                     '<iframe src="katalog.html?v=2627b&seite=' + encodeURIComponent(seite) + '" style="flex:1;border:0;width:100%;" title="Katalogseite"></iframe>';

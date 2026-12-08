@@ -742,7 +742,7 @@
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
-                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v232</span></div>
+                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v233</span></div>
                         </div>
                     </div>`;
             })().catch(e => {
@@ -802,7 +802,9 @@
                     ...orders.map(o => ({ t: 'Bestellung', title: o.supplier || 'Bestellung', at: o.updatedAt || o.createdAt, link: 'orders', id: null }))
                 ].filter(a => a.at).sort((a, b) => (b.at || '').localeCompare(a.at || '')).slice(0, 6);
 
-                const overdue = invoices.filter(inv => invoiceStatus(inv) === 'Überfällig');
+                // überfällig = Fälligkeit vorbei und noch etwas offen (auch teilbezahlte), wie in der Mahnliste
+                const _heute = toLocalDateString(new Date());
+                const overdue = invoices.filter(inv => invoiceStatus(inv) !== 'Storniert' && invoiceOpen(inv) > 0.004 && inv.dueDate && inv.dueDate < _heute);
                 const overdueSum = overdue.reduce((s, inv) => s + invoiceOpen(inv), 0);
 
                 // Fällige Wartungen (nächster Termin <= heute+30 Tage)
@@ -853,6 +855,7 @@
 
                 contentArea.innerHTML = `
                     <section class="ktm-evap-hero"><div class="ktm-evap-copy"><div class="ktm-evap-kicker">KTM · KÄLTETECHNIK MANAGER</div><h2>Deine Kältetechnik im Überblick</h2><p>Projekte, Berechnungen und Material an einem Ort.</p></div></section>
+                    <div data-ktm-heute></div>
                     <button type="button" class="dash-calc-btn" onclick="app.navigate('calc')">
                         <span class="dash-calc-ico">🔢</span>
                         <span class="dash-calc-txt">
@@ -1336,6 +1339,7 @@
                                         <button class="btn btn-sm btn-danger" onclick="app.deleteProject(${idJS(project.id)})">${icon('trash')} Projekt löschen</button></div></details>
                                     </div>
                                 </div>
+                                <div data-ktm-zentrale="${escapeHtml(String(project.id))}"></div>
                                 ${projectHub}
                                 ${project.notes ? `<p style="margin-bottom:14px;"><strong>Notizen:</strong> ${escapeHtml(project.notes)}</p>` : ''}
 
@@ -2320,18 +2324,23 @@
                                         <td><span class="status-badge ${getStatusClass(o.status || 'Angebot offen')}">${escapeHtml(o.status || 'Angebot offen')}</span></td>
                                         <td style="text-align:right;" onclick="event.stopPropagation();">
                                             <details class="frost-row-actions"><summary>Aktionen</summary>
-                                            <button class="btn btn-sm btn-primary" onclick="app.promptExportOfferPDF(${idJS(o.id)})">${icon('pdf')} PDF</button>
-                                            <button class="btn btn-sm btn-outline" onclick="app.promptExportOfferPDF(${idJS(o.id)})" title="Per WhatsApp, E-Mail o. Ä. teilen">📤 Teilen</button>
-                                            <button class="btn btn-sm btn-outline" title="Variante mit anderer Klimamarke – alles andere bleibt gleich" onclick="app.createOfferVariant(${idJS(o.id)})">⇄ Variante</button>
-                                            <button class="btn btn-sm btn-outline" title="Anzahlung & vereinbarter Preis" onclick="app.openOfferPayment(${idJS(o.id)})">💶 Zahlung</button>
-                                            <button class="btn btn-sm btn-outline" title="Material aus diesem Angebot bestellen" onclick="app.createOrderFromOffer(${idJS(o.id)})">🛒 Bestellen</button>
-                                            <button class="btn btn-sm btn-outline" title="Je Lieferant bestellen, Lagerbestand abziehen" onclick="app.bestellenJeLieferant(${idJS(o.id)})">🛒 Je Lieferant</button>
-                                            <button class="btn btn-sm btn-outline" title="Verbrauchtes Material vom Lager abbuchen" onclick="app.lagerAbbuchen(${idJS(o.id)})">📦 Vom Lager${o.stockBooked ? ' ✓' : ''}</button>
-                                            <button class="btn btn-sm btn-outline" title="Varianten nebeneinander, Kunde wählt" onclick="app.openVariantenvergleich(${idJS(o.id)})">⚖ Varianten</button>
+                                            <div class="ktm-act-group"><span class="ktm-act-lbl">Kunde</span>
+                                            <button class="btn btn-sm btn-primary" onclick="app.promptExportOfferPDF(${idJS(o.id)})">${icon('pdf')} PDF / Teilen</button>
                                             <button class="btn btn-sm btn-outline" title="Beim Kunden nachfragen" onclick="app.nachhaken(${idJS(o.id)})">💬 Nachhaken</button>
-                                            <button class="btn btn-sm btn-outline" title="Stunden/Fahrten erfassen, tatsächlicher Gewinn" onclick="app.openNachkalkulation(${idJS(o.id)})">⏱ Nachkalkulation</button>
+                                            <button class="btn btn-sm btn-outline" title="Variante mit anderer Klimamarke – alles andere bleibt gleich" onclick="app.createOfferVariant(${idJS(o.id)})">⇄ Variante</button>
+                                            <button class="btn btn-sm btn-outline" title="Varianten nebeneinander, Kunde wählt" onclick="app.openVariantenvergleich(${idJS(o.id)})">⚖ Vergleichen</button>
+                                            </div>
+                                            <div class="ktm-act-group"><span class="ktm-act-lbl">Material</span>
+                                            <button class="btn btn-sm btn-outline" title="Je Lieferant bestellen, Lagerbestand abziehen" onclick="app.bestellenJeLieferant(${idJS(o.id)})">🛒 Bestellen</button>
+                                            <button class="btn btn-sm btn-outline" title="Alles in eine Bestellung (frei bearbeitbar)" onclick="app.createOrderFromOffer(${idJS(o.id)})">🛒 Eine Bestellung</button>
+                                            <button class="btn btn-sm btn-outline" title="Verbrauchtes Material vom Lager abbuchen" onclick="app.lagerAbbuchen(${idJS(o.id)})">📦 Vom Lager${o.stockBooked ? ' ✓' : ''}</button>
+                                            </div>
+                                            <div class="ktm-act-group"><span class="ktm-act-lbl">Geld</span>
+                                            <button class="btn btn-sm btn-outline" title="Anzahlung & vereinbarter Preis" onclick="app.openOfferPayment(${idJS(o.id)})">💶 Zahlung</button>
                                             <button class="btn btn-sm btn-outline" title="Rechnung aus diesem Angebot erzeugen" onclick="app.createInvoiceFromOffer(${idJS(o.id)})">🧾 Rechnung</button>
-                                            <button class="btn btn-sm btn-danger" onclick="app.deleteOffer(${idJS(o.id)})">${icon('trash')} Löschen</button>
+                                            <button class="btn btn-sm btn-outline" title="Stunden/Fahrten erfassen, tatsächlicher Gewinn" onclick="app.openNachkalkulation(${idJS(o.id)})">⏱ Nachkalkulation</button>
+                                            </div>
+                                            <div class="ktm-act-group"><button class="btn btn-sm btn-danger" onclick="app.deleteOffer(${idJS(o.id)})">${icon('trash')} Löschen</button></div>
                                             </details>
                                         </td>
                                     </tr>`;
