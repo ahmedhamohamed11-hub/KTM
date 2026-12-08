@@ -32,7 +32,7 @@
             <summary>Katalogunterlagen und lokale Produktfotos</summary>
             <p>Herstellerunterlagen zeigen Modelle, nicht deine aktuellen Preise.</p>
             <div class="toolbar">
-              <button type="button" class="btn btn-sm btn-outline" data-catalog-settings="documents">LG, Samsung und weitere blättern</button>
+              <button type="button" class="btn btn-sm btn-outline" data-catalog-settings="documents">Kataloge 2026/27 blättern</button>
               <button type="button" class="btn btn-sm btn-outline" data-catalog-settings="ownDocs">Eigene Katalogseiten (z. B. Tecno)</button>
               ${root.ktmLocalProductPhotos?'<button type="button" class="btn btn-sm btn-outline" data-catalog-settings="photos" data-kmp-import disabled>Foto-Paket laden</button>':''}
             </div>
@@ -105,7 +105,7 @@
         el('technocold-catalog')?.addEventListener('click',()=>app.navigate('produktkatalog','technocold'));
         el('review').addEventListener('click',()=>root.openKtmPriceReview());
         el('documents').addEventListener('click',()=>{
-            el('docPages').innerHTML='<iframe src="katalog.html?v=44d" class="katalog-frame" title="Herstellerkatalog LG, Samsung und weitere" loading="lazy"></iframe>';
+            el('docPages').innerHTML='<iframe src="katalog.html?v=2627a" class="katalog-frame" title="Kataloge 2026/27" loading="lazy"></iframe>';
         });
         el('ownDocs').addEventListener('click',()=>app.renderKatalogUpload(null,el('docPages')).catch(e=>showToast(e.message,'error')));
         // Mount the existing photo-package preview/import when its panel is opened.

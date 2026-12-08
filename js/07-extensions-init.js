@@ -4101,7 +4101,7 @@
                         const target=new URL(location.href);
                         target.searchParams.delete('katalogpaket');
                         history.replaceState(history.state,'',target.pathname+target.search+target.hash);
-                        this.navigate('katalog',null,{replace:true});
+                        this.navigate('kundenkataloge',null,{replace:true});
                     } else if (anlageId && !restore) {
                         this.navigate('dashboard',null,{replace:true});
                         this.navigate('equipment');
@@ -4266,7 +4266,7 @@
                     case 'dashboard': renderDashboard(); break;
                     case 'calc': (mode==='multi'?ktmQuattro.render(param):renderKtmStandard(false,param))
                         .catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
-                    case 'kundenkataloge': ktmCustomerCatalogs.render(param); break;
+                    case 'kundenkataloge': this.renderKatalog(param); break;
                     case 'produktkatalog': openKtmProjectCatalog(null,null,['clima','schiessl','technocold'].includes(param)?param:null); break;
                     case 'customers': renderCustomers(); break;
                     case 'projects': renderProjects(param); break;
@@ -5412,12 +5412,11 @@
                 const area = document.getElementById('contentArea');
                 // Der fertige, professionell gestaltete Katalog wird in einem Rahmen
                 // (iframe) geöffnet. Er bringt seine eigenen Bilder und sein Design mit.
+                // KTM-Kataloge 2026/27: LG, Toshiba, Daikin, Samsung, Hisense, Bosch, Montagezubehör
                 area.innerHTML = `
-                    <div id="ktmOwnCatalogPanel"></div>
                     <div class="katalog-frame-wrap">
-                        <iframe src="katalog.html?v=44d" class="katalog-frame" title="Produktkatalog" loading="lazy"></iframe>
+                        <iframe src="katalog.html?v=2627a" class="katalog-frame" title="Kataloge 2026/27" loading="lazy"></iframe>
                     </div>`;
-                window.ktmOwnCatalog?.mount(area.querySelector('#ktmOwnCatalogPanel'));
             },
 
             // Alte Upload-Katalog-Funktionen (eigene Seitenbilder) bleiben verfügbar,
