@@ -742,7 +742,7 @@
                                 <button class="btn btn-outline" onclick="app.calcReset()">Neu starten</button>
                             </div>
                             <div id="calcAiBox" class="calc-ai-box"></div>
-                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v240</span></div>
+                            <div class="calc-note">Der finale Preis wird nach Besichtigung bestätigt. Richtwerte für Kühllast, Montage und U-Wert. <span style="opacity:0.6;">· Build v241</span></div>
                         </div>
                     </div>`;
             })().catch(e => {
@@ -778,9 +778,11 @@
                 const offeneBestellungen = orders.filter(o => !['Geliefert', 'Storniert'].includes(o.status)).length;
                 const todayStr = toLocalDateString(new Date());
                 const heutigeTermine = events.filter(ev => ev.date === todayStr).length;
-                const umsatz = offers
-                    .filter(o => ['Auftrag erhalten'].includes(o.status))
-                    .reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0);
+                // Umsatz = gestellte Rechnungen (ohne stornierte) – gleiche Zahl wie Finanzen → Übersicht.
+                // Früher: Summe der Angebote „Auftrag erhalten“ (veraltete Angebotsbeträge, doppelt mit Rechnungen).
+                const umsatz = invoices
+                    .filter(inv => invoiceStatus(inv) !== 'Storniert')
+                    .reduce((sum, inv) => sum + (Number(inv.totalPrice) || 0), 0);
 
                 document.getElementById('customerCount').textContent = customers.length;
                 document.getElementById('projectCount').textContent = projects.length;
@@ -907,9 +909,9 @@
                             <div class="stat-label">Heutige Termine</div>
                             <div class="stat-value">${heutigeTermine}</div>
                         </div>
-                        <div class="stat-card">
+                        <div class="stat-card" onclick="app.navigate('finanzuebersicht')" style="cursor:pointer;">
                             <div class="stat-ico ico-green">${icon('euro')}</div>
-                            <div class="stat-label">Gesamtumsatz</div>
+                            <div class="stat-label">Gesamtumsatz (Rechnungen)</div>
                             <div class="stat-value" style="font-size:20px;">${formatCurrency(umsatz)}</div>
                         </div>
                         <div class="stat-card" onclick="app.navigate('invoices')" style="cursor:pointer;">
@@ -944,7 +946,7 @@
                     </div>
 
                     <div class="panel" style="margin-top:22px;">
-                        <div class="panel-title">📊 Umsatz – letzte 6 Monate <span style="font-weight:500;color:var(--text-muted);font-size:12px;margin-left:6px;">bezahlte Rechnungen + erhaltene Aufträge</span></div>
+                        <div class="panel-title">📊 Umsatz – letzte 6 Monate <span style="font-weight:500;color:var(--text-muted);font-size:12px;margin-left:6px;">Geld eingegangen · Zahlungen auf Rechnungen</span></div>
                         ${(() => {
                             const now = new Date();
                             const months = [];
@@ -958,8 +960,9 @@
                                 const m = months.find(x => x.key === k);
                                 if (m) m.sum += Number(amount) || 0;
                             };
-                            for (const inv of invoices) for (const p of (inv.payments || [])) bucket(p.date, p.amount);
-                            for (const o of offers) if (o.status === 'Auftrag erhalten') bucket(o.createdAt, o.totalPrice);
+                            // Nur echte Zahlungseingänge (Datum der Zahlung). Angebote zählen NICHT mehr –
+                            // sonst stand derselbe Auftrag doppelt drin (Angebot + Zahlung auf die Rechnung).
+                            for (const inv of invoices) if (invoiceStatus(inv) !== 'Storniert') for (const p of (inv.payments || [])) bucket(p.date, p.amount);
                             const max = Math.max(...months.map(m => m.sum), 1);
                             const bw = 100 / 6;
                             return `<svg viewBox="0 0 100 46" style="width:100%;max-width:560px;height:auto;display:block;">
