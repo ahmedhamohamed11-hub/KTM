@@ -810,19 +810,20 @@
                 const gewinn = einnahmenGesamt - ausgabenGesamt + posSaldo;
                 const freiVerfuegbar = gewinn - manRuecklage;
                 window.__foKaufZeilen = kaufZeilen;   // fuer die Aufschlüsselung beim Antippen
+                window.__foSummary = { umsatzGesamt, einnahmenGesamt, ausgabenGesamt, nochOffen, gewinn, freiVerfuegbar, manRuecklage };   // fuer js/48 (Antippen)
 
                 contentArea.innerHTML = `
                     <div class="fo-wrap">
                         <div class="fo-grid">
-                            <div class="fo-card"><span>Umsatz (fakturiert)</span><b>${formatCurrency(umsatzGesamt)}</b><small>${anzRechnungen} Rechnung${anzRechnungen === 1 ? '' : 'en'} · ${formatCurrency(umsatzJahr)} in ${jahr}</small></div>
-                            <div class="fo-card"><span>Davon eingenommen</span><b>${formatCurrency(einnahmenGesamt)}</b><small>${bezahlteRechnungen} bezahlte/angezahlte Rechnung${bezahlteRechnungen === 1 ? '' : 'en'}</small></div>
+                            <div class="fo-card fo-card--click" onclick="app.foDrill('umsatz')"><span>Umsatz (fakturiert)</span><b>${formatCurrency(umsatzGesamt)}</b><small>${anzRechnungen} Rechnung${anzRechnungen === 1 ? '' : 'en'} · ${formatCurrency(umsatzJahr)} in ${jahr}</small></div>
+                            <div class="fo-card fo-card--click" onclick="app.foDrill('eingenommen')"><span>Davon eingenommen</span><b>${formatCurrency(einnahmenGesamt)}</b><small>${bezahlteRechnungen} bezahlte/angezahlte Rechnung${bezahlteRechnungen === 1 ? '' : 'en'} · antippen ›</small></div>
                             <div class="fo-card fo-card--click" onclick="app.openPurchaseBreakdown()"><span>Tatsächlich eingekauft</span><b>${formatCurrency(ausgabenGesamt)}</b><small>${rechnungenMitEk} Rechnung${rechnungenMitEk === 1 ? '' : 'en'} mit belegtem Einkauf${rechnungenOhneAngebot > 0 ? ` · ${rechnungenOhneAngebot} ohne Angebot` : ''} · antippen zum Bearbeiten ›</small></div>
-                            <div class="fo-card"><span>Noch offen beim Kunden</span><b>${formatCurrency(nochOffen)}</b><small>über alle Rechnungen</small></div>
-                            <div class="fo-card fo-card--gewinn"><span>Bleibt als Gewinn</span><b style="color:${gewinn >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCurrency(gewinn)}</b><small>eingenommen − eingekauft${posSaldo !== 0 ? ` ${posSaldo >= 0 ? '+' : '−'} ${formatCurrency(Math.abs(posSaldo))} eigene Posten` : ''}, real (kein Angebotswert)</small></div>
+                            <div class="fo-card fo-card--click" onclick="app.foDrill('offen')"><span>Noch offen beim Kunden</span><b>${formatCurrency(nochOffen)}</b><small>über alle Rechnungen</small></div>
+                            <div class="fo-card fo-card--gewinn fo-card--click" onclick="app.foDrill('gewinn')"><span>Bleibt als Gewinn</span><b style="color:${gewinn >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCurrency(gewinn)}</b><small>eingenommen − eingekauft${posSaldo !== 0 ? ` ${posSaldo >= 0 ? '+' : '−'} ${formatCurrency(Math.abs(posSaldo))} eigene Posten` : ''}, real (kein Angebotswert)</small></div>
                             ${manRuecklage > 0 ? `
-                            <div class="fo-card"><span>🔒 Zurückgelegt</span><b>${formatCurrency(manRuecklage)}</b><small>Rücklage – gehört noch zum Gewinn, ist nur beiseitegelegt</small></div>
-                            <div class="fo-card"><span>Frei verfügbar</span><b style="color:${freiVerfuegbar >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCurrency(freiVerfuegbar)}</b><small>Gewinn abzüglich Rücklage</small></div>` : ''}
-                            ${aufZeitSumme > 0 ? `<div class="fo-card"><span>📋 Offen auf Zeit</span><b style="color:var(--warning);">${formatCurrency(aufZeitSumme)}</b><small>${offenAufZeit.length} Posten noch nicht bezahlt – noch nicht im Gewinn abgezogen</small></div>` : ''}
+                            <div class="fo-card fo-card--click" onclick="app.foDrill('ruecklage')"><span>🔒 Zurückgelegt</span><b>${formatCurrency(manRuecklage)}</b><small>Rücklage – gehört noch zum Gewinn, ist nur beiseitegelegt</small></div>
+                            <div class="fo-card fo-card--click" onclick="app.foDrill('frei')"><span>Frei verfügbar</span><b style="color:${freiVerfuegbar >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCurrency(freiVerfuegbar)}</b><small>Gewinn abzüglich Rücklage</small></div>` : ''}
+                            ${aufZeitSumme > 0 ? `<div class="fo-card fo-card--click" onclick="app.foDrill('aufzeit')"><span>📋 Offen auf Zeit</span><b style="color:var(--warning);">${formatCurrency(aufZeitSumme)}</b><small>${offenAufZeit.length} Posten noch nicht bezahlt – noch nicht im Gewinn abgezogen</small></div>` : ''}
                         </div>
 
                         <div class="fo-hint">Einnahmen/Einkauf-Karten beziehen sich nur auf ausgestellte Rechnungen. Eigene Posten (unten) sind separat und fließen nur in den Gewinn ein. Für die Vorkalkulation eines einzelnen Auftrags die Gewinn-Diagnose im jeweiligen Angebot verwenden.</div>
