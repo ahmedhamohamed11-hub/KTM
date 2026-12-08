@@ -82,13 +82,16 @@
 
   siteAddress: 'site_address',
 
+  ekOverride: 'ek_override',
   createdAt: 'created_at',
   updatedAt: 'updated_at'
 };
         const REVERSE_MAP = Object.fromEntries(Object.entries(FIELD_MAP).map(([k,v])=>[v,k]));
-// The invoice endpoint has no private access control for internal purchase amounts.
+// Seit Build v229 wird der von Hand korrigierte Einkauf je Rechnung (ekOverride ->
+// Spalte ek_override) mit der Cloud abgeglichen. Die Funktion bleibt fuer die
+// bestehenden Aufrufer erhalten, filtert aber nichts mehr heraus.
 function ktmLocalInvoiceEk(table, key) {
-    return table === 'invoices' && (key === 'ekOverride' || key === 'ek_override');
+    return false;
 }
 function toSnake(o, table) {
     const r = {};
@@ -185,7 +188,6 @@ function toSnake(o, table) {
                     if(eligibleKtmSyncRow(table,row)) {
                         if(!row._synced) writes++;
                         if(ktmSyncMissing(row,table)) partial++;
-                        if(table==='invoices' && row.ekOverride!=null && row.ekOverride!=='') localInvoiceEk=true;
                     } else if (table==='settings'&&row.key===PENDING_DELETES_KEY) {
                         try {
                             const queue=JSON.parse(row.value||'[]');
@@ -595,6 +597,17 @@ await db.putLocalOnly(table, merged);
             ktmSyncState.busy=true;
             publishKtmSyncStatus();
             try {
+                // Einmalig nach dem Update auf v229: Rechnungen mit lokal korrigiertem
+                // Einkauf zuerst hochladen. Sonst wuerde der Server-Wert (noch leer) den
+                // lokalen Wert beim Abgleich ueberschreiben.
+                try {
+                    if (!localStorage.getItem('ktmEkCloud1')) {
+                        for (const iv of await db.getAll('invoices')) {
+                            if (iv.ekOverride != null && iv.ekOverride !== '' && iv._synced) { iv._synced = false; await db.putLocalOnly('invoices', iv); }
+                        }
+                        localStorage.setItem('ktmEkCloud1', '1');
+                    }
+                } catch (e) { console.warn('Einkauf-Abgleich vorbereiten:', e); }
                 // Pending rows preserve the local version if the upload failed.
                 await backgroundSyncPush(true);
 
