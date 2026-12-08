@@ -4266,6 +4266,7 @@
                     case 'dashboard': renderDashboard(); break;
                     case 'calc': (mode==='multi'?ktmQuattro.render(param):renderKtmStandard(false,param))
                         .catch(e=>showToast(e.message||'Schnellberechnung nicht verfügbar.', 'error')); break;
+                    case 'kundenkataloge': ktmCustomerCatalogs.render(param); break;
                     case 'produktkatalog': openKtmProjectCatalog(null,null,['clima','schiessl','technocold'].includes(param)?param:null); break;
                     case 'customers': renderCustomers(); break;
                     case 'projects': renderProjects(param); break;

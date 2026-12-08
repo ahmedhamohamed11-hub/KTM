@@ -48,6 +48,7 @@
     <link rel="stylesheet" href="styles/app.css?v=material-tree-2">
     <link rel="stylesheet" href="styles/ktm-verdampfer.css?v=1">
     <link rel="stylesheet" href="styles/ktm-marketplace.css?v=geraetevorschlag-1">
+    <link rel="stylesheet" href="styles/ktm-customer-catalogs.css?v=1">
 </head>
 <body data-theme="light">
 
@@ -146,6 +147,7 @@
                     Projekte
                     <span class="nav-badge" id="projectCount">0</span>
                 </button>
+                <button type="button" class="nav-item" data-page="kundenkataloge"><span class="nav-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5C9.5 3.8 6.3 3.6 3 4.5v13c3.3-.9 6.5-.7 9 1s5.7-1.9 9-1v-13c-3.3-.9-6.5-.7-9 1Z"/><path d="M6 8h3m-3 3h3m6-3h3m-3 3h3"/></svg></span> Kataloge</button>
                 <button type="button" class="nav-item" data-page="produktkatalog"><span class="nav-icon" aria-hidden="true">▤</span> Produktkatalog</button>
                 <button type="button" class="nav-item" data-page="calc"><span class="nav-icon" aria-hidden="true">▦</span> Schnellberechnung</button>
                 <button type="button" class="nav-item" data-page="calendar"><span class="nav-icon" aria-hidden="true">▦</span> Kalender</button>
@@ -244,6 +246,10 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             Kalender
         </button>
+        <button data-bnav="kundenkataloge" onclick="app.navigate('kundenkataloge')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5C9.5 3.8 6.3 3.6 3 4.5v13c3.3-.9 6.5-.7 9 1s5.7-1.9 9-1v-13c-3.3-.9-6.5-.7-9 1Z"/><path d="M6 8h3m-3 3h3m6-3h3m-3 3h3"/></svg>
+            Kataloge
+        </button>
         <button data-bnav="menu" id="bottomNavMenu" onclick="event.stopPropagation();app.toggleSidebar();">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
             Menü
@@ -262,12 +268,13 @@
     <script defer src="js/33-ktm-climastore.js?v=clima-1"></script>
     <script defer src="js/34-ktm-catalog-guide.js?v=guide-1"></script>
     <script defer src="js/35-ktm-photo-sources.js?v=photo-source-2"></script>
-    <script defer src="js/27-ktm-project-catalog.js?v=zimmer-1"></script>
+    <script defer src="js/27-ktm-project-catalog.js?v=kundenkatalog-1"></script>
+    <script defer src="js/47-ktm-customer-catalogs.js?v=1"></script>
     <script defer src="js/29-ktm-quattro.js?v=geraetevorschlag-1"></script>
     <script defer src="js/28-ktm-price-review.js?v=single-uebernahme-1"></script>
     <script defer src="js/29-ktm-backup.js?v=quattro-1"></script>
     <script defer src="js/01-core-db-sync.js?v=technocold-1"></script>
-    <script defer src="js/02-ui-helpers.js?v=quattro-1"></script>
+    <script defer src="js/02-ui-helpers.js?v=kundenkatalog-1"></script>
     <script defer src="js/32-ktm-local-product-photos.js?v=cloudcheck-1"></script>
     <script defer src="js/33-ktm-catalog-areas.js?v=material-tree-1"></script>
     <script defer src="js/37-ktm-series-catalog.js?v=serien-1"></script>
@@ -275,7 +282,7 @@
     <script defer src="js/40-ktm-technocold.js?v=1"></script>
     <script defer src="js/38-ktm-catalog-settings.js?v=material-tree-1"></script>
     <script defer src="js/41-ktm-material-catalog.js?v=cloudcheck-1"></script>
-    <script defer src="js/03-pages.js?v=zimmer-1"></script>
+    <script defer src="js/03-pages.js?v=kundenkatalog-1"></script>
     <script defer src="js/04-projekt-technik.js?v=3417fc442f"></script>
     <script defer src="js/05-plan-editor.js?v=633eac9b89"></script>
     <script defer src="js/39-ktm-catalog-audit.js?v=4"></script>
@@ -284,7 +291,7 @@
     <script defer src="js/08-anlagen-wartung.js"></script>
     <script defer src="js/43-ktm-own-catalog.js?v=2"></script>
     <script defer src="js/42-ktm-dealer-price-compare.js?v=1"></script>
-    <script defer src="js/07-extensions-init.js?v=pack-import-2"></script>
+    <script defer src="js/07-extensions-init.js?v=kundenkatalog-1"></script>
     <script defer src="js/10-kaelte.js?v=d75eb199b7"></script>
     <script defer src="js/11-kaelte-engine.js?v=cc088ee33b"></script>
     <script defer src="js/12-kaelte-thermo.js?v=2ff592d94e"></script>

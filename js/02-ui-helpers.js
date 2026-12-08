@@ -2,7 +2,7 @@
 
         const PAGE_TITLES = {
             dashboard: 'Dashboard', customers: 'Kunden', projects: 'Projekte',
-            calendar: 'Kalender', materials: 'Materialstamm', produktkatalog: 'Produktkatalog', offers: 'Angebote',
+            calendar: 'Kalender', materials: 'Materialstamm', produktkatalog: 'Produktkatalog', kundenkataloge: 'Kataloge', offers: 'Angebote',
             orders: 'Bestellungen', invoices: 'Rechnungen', finanzuebersicht: 'Finanzen – Übersicht', schnellangebot: 'Freies Angebot (Tabelle)', katalogDuplikate: 'Katalog-Dubletten', preiskontrolle: 'Preis-/Rabattkontrolle', katalogpreisCheck: 'Katalogpreise abgleichen', angebotDuplikate: 'Doppelte Angebote', ekUebersicht: 'EK-Übersicht', settings: 'Einstellungen', backup: 'Backup', fields: 'Felder & Kategorien',
             calc: 'Schnellberechnung', quattro: 'Schnellberechnung · Quattro', equipment: 'Anlagen', maintenance: 'Wartung', katalog: 'Katalogunterlagen', kaelte: 'Kälteanlagen-Auslegung'
         };
