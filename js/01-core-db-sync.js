@@ -12,13 +12,42 @@
         try {
             if (window.supabase && typeof window.supabase.createClient === 'function') {
                 sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-                supabaseAvailable = true;
+                // Cloud-Abgleich erst NACH der Anmeldung (Supabase-Login). Ohne Anmeldung
+                // arbeitet die App lokal weiter; supabaseAvailable wird in ktmAuthReady gesetzt.
             } else {
                 console.warn('Supabase SDK nicht geladen – App läuft im Offline-/Lokal-Modus.');
             }
         } catch (e) {
             console.warn('Supabase-Initialisierung fehlgeschlagen:', e);
         }
+        // ---- Anmeldung (Supabase Auth) ----
+        // Ohne gültige Sitzung wird NICHT synchronisiert. So kann nach dem Einschalten
+        // des Zugriffsschutzes (RLS) nie ein leerer Abruf lokale Daten verdrängen.
+        let ktmAuthSession = null;
+        let ktmCloudStarted = false;
+        function ktmStartCloud() {
+            if (ktmCloudStarted || !supabaseAvailable || !navigator.onLine) return;
+            ktmCloudStarted = true;
+            initialFullSync().then(initRealtime);
+        }
+        const ktmAuthReady = (async () => {
+            if (!sb) return null;
+            try {
+                const { data } = await sb.auth.getSession();
+                ktmAuthSession = data?.session || null;
+            } catch (e) { console.warn('Anmeldestatus nicht lesbar:', e); }
+            supabaseAvailable = !!ktmAuthSession;
+            try {
+                sb.auth.onAuthStateChange((event, session) => {
+                    ktmAuthSession = session || null;
+                    supabaseAvailable = !!session;
+                    if (event === 'PASSWORD_RECOVERY') setTimeout(() => window.ktmAuthUI?.recovery(), 300);
+                    if (event === 'SIGNED_IN' && session) setTimeout(ktmStartCloud, 0);
+                    setTimeout(() => { try { window.ktmAuthUI?.update(); publishKtmSyncStatus(); } catch (e) {} }, 0);
+                });
+            } catch (e) { console.warn('Anmelde-Ereignisse nicht verfügbar:', e); }
+            return ktmAuthSession;
+        })();
 // Lokale Store-Namen -> Supabase-Tabellennamen (snake_case)
         const TABLE_MAP = { projectMaterials: 'project_materials', refrigerantLog: 'refrigerant_log' };
         const sbTable = (t) => TABLE_MAP[t] || t;
@@ -137,7 +166,7 @@ function toSnake(o, table) {
             if(state.lastChecked) parts.push('Letzte Prüfung: '+new Date(state.lastChecked).toLocaleString('de-AT'));
             if(state.busy||state.uploadBusy) { mode='checking'; text='Cloud-Abgleich läuft …'; }
             else if(!navigator.onLine || !supabaseAvailable) {
-                mode='local'; text=(!navigator.onLine?'Offline':'Cloud nicht verfügbar')+(pending?' · lokale Änderungen offen':' · nur dieses Gerät');
+                mode='local'; text=(!navigator.onLine?'Offline':(sb&&!ktmAuthSession?'Nicht angemeldet':'Cloud nicht verfügbar'))+(pending?' · lokale Änderungen offen':' · nur dieses Gerät');
             } else if(state.localError || state.pushProblem || state.pullProblem || state.localAhead || inv?.partial) {
                 mode='error'; text='Cloud-Abgleich unvollständig';
             } else if(pending) {

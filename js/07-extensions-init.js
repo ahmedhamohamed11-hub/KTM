@@ -4142,8 +4142,11 @@
                 } catch (e) { /* Reparatur optional */ }
                 try { await loadLearned(); if (typeof KTM_LOGO_DEFAULT !== 'undefined') { const curLogo = await getSetting('companyLogo', ''); if (!curLogo || (typeof KTM_LOGO_OLD_PREFIX !== 'undefined' && curLogo.startsWith(KTM_LOGO_OLD_PREFIX))) { await setSetting('companyLogo', KTM_LOGO_DEFAULT); } } } catch (e) { /* optional */ }
 
-                if (navigator.onLine) initialFullSync().then(initRealtime);
-                else refreshKtmSyncStatus();
+                ktmAuthReady.then(() => {
+                    if (navigator.onLine && supabaseAvailable) ktmStartCloud();
+                    else refreshKtmSyncStatus();
+                    window.ktmAuthUI?.update();
+                });
             },
 
             hideSplash() {
@@ -4201,7 +4204,7 @@
                 });
 
                 window.addEventListener('offline',()=>{ktmSyncState.pulled=false;publishKtmSyncStatus();scheduleKtmSyncRefresh();});
-                window.addEventListener('online',()=>{publishKtmSyncStatus();scheduleKtmSyncRefresh();});
+                window.addEventListener('online',()=>{publishKtmSyncStatus();scheduleKtmSyncRefresh();ktmStartCloud();});
                 document.getElementById('syncBtn')?.addEventListener('click', async (event) => {
                     const button=event.currentTarget;
                     button.disabled=true;
