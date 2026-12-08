@@ -63,11 +63,17 @@
 .ktm-customer-catalog-bar {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
     margin-bottom: 12px;
 }
 
-.ktm-customer-catalog-bar [hidden] {
+.ktm-customer-catalog-bar h2 {
+    margin: 0;
+    font-size: clamp(1.05rem, 3vw, 1.5rem);
+}
+
+.ktm-pdf-book [hidden] {
     display: none;
 }
 
@@ -85,6 +91,71 @@
     max-width: 100%;
 }
 
+.ktm-pdf-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    max-width: 980px;
+    margin: 0 auto 10px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-secondary-solid);
+}
+
+.ktm-pdf-toolbar button {
+    min-width: 42px;
+    min-height: 42px;
+    padding-inline: 9px;
+}
+
+.ktm-pdf-toolbar label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ktm-pdf-toolbar select {
+    min-height: 40px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding-inline: 5px;
+    background: var(--bg-secondary-solid);
+    color: var(--text-primary);
+}
+
+.ktm-pdf-stage {
+    max-width: 980px;
+    margin-inline: auto;
+    overflow-x: auto;
+}
+
+.ktm-pdf-stage canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #fff;
+}
+
+.ktm-pdf-stage.zoomed canvas {
+    width: 190%;
+    max-width: none;
+}
+
+.ktm-pdf-status {
+    margin: 10px 0;
+    color: var(--text-muted);
+}
+
+.ktm-pdf-import-one input {
+    max-width: 100%;
+}
+
 .pc.pc-presentation .pc-series-actions,
 .pc.pc-presentation .pc-presentation-internal {
     display: none;
@@ -93,3 +164,4 @@
 .pc.pc-presentation .pc-series-model {
     grid-template-columns: minmax(0, 1fr);
 }
+

@@ -489,7 +489,7 @@ async put(storeName, data) {
 
         function softRefreshCurrentPage() {
     if(app.currentPage === 'quattro') return; // Laufende Berechnung nicht durch Sync zurücksetzen.
-    if (['produktkatalog','backup'].includes(app.currentPage)) return; // Datei- und Prüfansichten nicht durch Realtime ersetzen.
+    if (['produktkatalog','kundenkataloge','backup'].includes(app.currentPage)) return; // Datei- und Prüfansichten nicht durch Realtime ersetzen.
     if (app.currentPage === 'projects' && app.currentProjectId && typeof app.reloadProject === 'function') {
         app.reloadProject(app.currentProjectId);
     } else {
