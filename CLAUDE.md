@@ -24,7 +24,7 @@ automatisch nach dem Push, dauert 1–2 Minuten.
 | `js/53-ktm-auftrag.js` | Varianten, Nachhaken, Bestellen je Lieferant, Lager, Wartung erledigt, Tagesroute, Nachkalkulation |
 | `js/54-ktm-ux.js` + `styles/ktm-ux.css` | Heute-Bereich, Projekt-Zentrale, Handy-Karten für Tabellen |
 | `js/55-ktm-pruefung.js` | Automatische Prüfung: EK = Listenpreis (nur Hinweis + Korrigieren), Angebotsstatus bei Rechnung, Kupferrohr-Rabatt |
-| `js/56-ktm-rechnung-gewinn.js` | Gewinn je Rechnung, Einkauf nur für diesen Auftrag ändern (Position → purchasePriceNet am Angebot, gesamt → ekOverride an der Rechnung; Materialstamm nie) |
+| `js/56-ktm-rechnung-gewinn.js` | Gewinn je Rechnung = Rechnungsbetrag − Einkauf MIT USt. (Wunsch Inhaber). Einkauf je Position mit USt. eingeben → purchasePriceNet = Eingabe/1,2; gesamt → ekOverride (MIT USt.). Finanzübersicht rechnet gleich. Materialstamm nie |
 | `js/06-lernen-rechnungen.js` | Rechnungen, Finanzübersicht |
 | `js/09-katalog-import.js` | Katalogdaten, 236 Einträge |
 | `styles/app.css` | Styles |

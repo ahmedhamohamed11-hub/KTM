@@ -1910,7 +1910,7 @@
                 document.querySelector('.modal-overlay')?.remove();
                 const modal = showModal(`Einkauf – ${iv.invoiceNumber || ''}`, `
                     <div class="form-group">
-                        <label>Tatsächlicher Einkauf für diese Rechnung (€)</label>
+                        <label>Tatsächlicher Einkauf für diese Rechnung (€, mit USt. – so wie bezahlt)</label>
                         <input type="number" step="0.01" min="0" id="poAmount" value="${iv.ekOverride != null && iv.ekOverride !== '' ? Number(iv.ekOverride).toFixed(2) : (zeile ? zeile.berechnet.toFixed(2) : '')}">
                         <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">Berechnet aus den Materialpreisen: ${formatCurrency(zeile ? zeile.berechnet : 0)}. Trag hier den echten Betrag laut Lieferantenrechnung ein, wenn er abweicht. Der Wert wird mit allen Geräten abgeglichen.</div>
                     </div>

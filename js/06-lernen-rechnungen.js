@@ -778,14 +778,17 @@
                     const C = (typeof offerProfitCore === 'function') ? offerProfitCore(o, materials, ddF) : null;
                     if (!C) continue;
                     const hatOverride = iv.ekOverride != null && iv.ekOverride !== '';
-                    const wert = hatOverride ? Number(iv.ekOverride) : C.ekIst;
+                    // Einkauf MIT USt. (so wie bezahlt) – passt zu „eingenommen“ (Zahlungen mit USt.).
+                    // Gleiche Rechnung wie die Gewinn-Spalte bei den Rechnungen (js/56, ktmEkMitUst).
+                    const ekBerechnet = (C.materialCost + (C.sonstige || 0)) * 1.2;
+                    const wert = hatOverride ? Number(iv.ekOverride) : ekBerechnet;
                     eingekauft += wert;
                     if (wert > 0) rechnungenMitEk++;
                     const cust = custById.get(String(iv.customerId));
                     kaufZeilen.push({
                         invoiceId: iv.id, invoiceNumber: iv.invoiceNumber || '',
                         kunde: cust ? `${cust.firstName || ''} ${cust.lastName || ''}`.trim() : (iv.customerName || 'Ohne Kunde'),
-                        berechnet: C.ekIst, wert, hatOverride
+                        berechnet: ekBerechnet, wert, hatOverride
                     });
                 }
 
@@ -822,7 +825,7 @@
                         <div class="fo-grid">
                             <div class="fo-card fo-card--click" onclick="app.foDrill('umsatz')"><span>Umsatz (fakturiert)</span><b>${formatCurrency(umsatzGesamt)}</b><small>${anzRechnungen} Rechnung${anzRechnungen === 1 ? '' : 'en'} · ${formatCurrency(umsatzJahr)} in ${jahr}</small></div>
                             <div class="fo-card fo-card--click" onclick="app.foDrill('eingenommen')"><span>Davon eingenommen</span><b>${formatCurrency(einnahmenGesamt)}</b><small>${bezahlteRechnungen} bezahlte/angezahlte Rechnung${bezahlteRechnungen === 1 ? '' : 'en'} · antippen ›</small></div>
-                            <div class="fo-card fo-card--click" onclick="app.openPurchaseBreakdown()"><span>Tatsächlich eingekauft</span><b>${formatCurrency(ausgabenGesamt)}</b><small>${rechnungenMitEk} Rechnung${rechnungenMitEk === 1 ? '' : 'en'} mit belegtem Einkauf${rechnungenOhneAngebot > 0 ? ` · ${rechnungenOhneAngebot} ohne Angebot` : ''} · antippen zum Bearbeiten ›</small></div>
+                            <div class="fo-card fo-card--click" onclick="app.openPurchaseBreakdown()"><span>Tatsächlich eingekauft (mit USt.)</span><b>${formatCurrency(ausgabenGesamt)}</b><small>${rechnungenMitEk} Rechnung${rechnungenMitEk === 1 ? '' : 'en'} mit belegtem Einkauf${rechnungenOhneAngebot > 0 ? ` · ${rechnungenOhneAngebot} ohne Angebot` : ''} · antippen zum Bearbeiten ›</small></div>
                             <div class="fo-card fo-card--click" onclick="app.foDrill('offen')"><span>Noch offen beim Kunden</span><b>${formatCurrency(nochOffen)}</b><small>über alle Rechnungen</small></div>
                             <div class="fo-card fo-card--gewinn fo-card--click" onclick="app.foDrill('gewinn')"><span>Bleibt als Gewinn</span><b style="color:${gewinn >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCurrency(gewinn)}</b><small>eingenommen − eingekauft${posSaldo !== 0 ? ` ${posSaldo >= 0 ? '+' : '−'} ${formatCurrency(Math.abs(posSaldo))} eigene Posten` : ''}, real (kein Angebotswert)</small></div>
                             ${manRuecklage > 0 ? `
