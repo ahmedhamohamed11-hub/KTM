@@ -769,10 +769,11 @@
                 const offerById = new Map(offers.map(o => [String(o.id), o]));
                 const ddF = (typeof getDealerDiscounts === 'function') ? await getDealerDiscounts() : {};
                 let eingekauft = 0, rechnungenMitEk = 0, rechnungenOhneAngebot = 0;
+                let gewinnRechnungen = 0;   // = Summe der Gewinn-Spalte bei Rechnungen (Rechnungsbetrag − Einkauf mit USt.)
                 const kaufZeilen = [];
                 for (const iv of invoices) {
                     if (iv.status === 'Storniert') continue;
-                    if (iv.offerId == null) { rechnungenOhneAngebot++; continue; }
+                    if (iv.offerId == null) { rechnungenOhneAngebot++; if (iv.ekOverride != null && iv.ekOverride !== '') gewinnRechnungen += (Number(iv.totalPrice) || 0) - Number(iv.ekOverride); continue; }
                     const o = offerById.get(String(iv.offerId));
                     if (!o) continue;
                     const C = (typeof offerProfitCore === 'function') ? offerProfitCore(o, materials, ddF) : null;
@@ -783,6 +784,7 @@
                     const ekBerechnet = (C.materialCost + (C.sonstige || 0)) * 1.2;
                     const wert = hatOverride ? Number(iv.ekOverride) : ekBerechnet;
                     eingekauft += wert;
+                    gewinnRechnungen += (Number(iv.totalPrice) || 0) - wert;
                     if (wert > 0) rechnungenMitEk++;
                     const cust = custById.get(String(iv.customerId));
                     kaufZeilen.push({
@@ -813,7 +815,7 @@
                 const gewinn = einnahmenGesamt - ausgabenGesamt + posSaldo;
                 const freiVerfuegbar = gewinn - manRuecklage;
                 window.__foKaufZeilen = kaufZeilen;   // fuer die Aufschlüsselung beim Antippen
-                window.__foSummary = { umsatzGesamt, einnahmenGesamt, ausgabenGesamt, nochOffen, gewinn, freiVerfuegbar, manRuecklage };   // fuer js/48 (Antippen)
+                window.__foSummary = { gewinnRechnungen, posSaldo, umsatzGesamt, einnahmenGesamt, ausgabenGesamt, nochOffen, gewinn, freiVerfuegbar, manRuecklage };   // fuer js/48 (Antippen)
 
                 contentArea.innerHTML = `
                     <div class="fo-wrap">
@@ -827,7 +829,8 @@
                             <div class="fo-card fo-card--click" onclick="app.foDrill('eingenommen')"><span>Davon eingenommen</span><b>${formatCurrency(einnahmenGesamt)}</b><small>${bezahlteRechnungen} bezahlte/angezahlte Rechnung${bezahlteRechnungen === 1 ? '' : 'en'} · antippen ›</small></div>
                             <div class="fo-card fo-card--click" onclick="app.openPurchaseBreakdown()"><span>Tatsächlich eingekauft (mit USt.)</span><b>${formatCurrency(ausgabenGesamt)}</b><small>${rechnungenMitEk} Rechnung${rechnungenMitEk === 1 ? '' : 'en'} mit belegtem Einkauf${rechnungenOhneAngebot > 0 ? ` · ${rechnungenOhneAngebot} ohne Angebot` : ''} · antippen zum Bearbeiten ›</small></div>
                             <div class="fo-card fo-card--click" onclick="app.foDrill('offen')"><span>Noch offen beim Kunden</span><b>${formatCurrency(nochOffen)}</b><small>über alle Rechnungen</small></div>
-                            <div class="fo-card fo-card--gewinn fo-card--click" onclick="app.foDrill('gewinn')"><span>Bleibt als Gewinn</span><b style="color:${gewinn >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCurrency(gewinn)}</b><small>eingenommen − eingekauft${posSaldo !== 0 ? ` ${posSaldo >= 0 ? '+' : '−'} ${formatCurrency(Math.abs(posSaldo))} eigene Posten` : ''}, real (kein Angebotswert)</small></div>
+                            <div class="fo-card fo-card--click" onclick="app.navigate('invoices')"><span>Gewinn aus Rechnungen</span><b style="color:${gewinnRechnungen >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCurrency(gewinnRechnungen)}</b><small>Rechnungsbetrag − Einkauf mit USt. · gleiche Zahl wie „Gewinn gesamt“ bei Rechnungen ›</small></div>
+                            <div class="fo-card fo-card--gewinn fo-card--click" onclick="app.foDrill('gewinn')"><span>Bleibt als Gewinn (auf dem Konto)</span><b style="color:${gewinn >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCurrency(gewinn)}</b><small>Gewinn aus Rechnungen${nochOffen > 0 ? ` − ${formatCurrency(nochOffen)} noch nicht bezahlt` : ''}${posSaldo !== 0 ? ` ${posSaldo >= 0 ? '+' : '−'} ${formatCurrency(Math.abs(posSaldo))} eigene Posten (Werkzeug, Löhne …)` : ''} · antippen ›</small></div>
                             ${manRuecklage > 0 ? `
                             <div class="fo-card fo-card--click" onclick="app.foDrill('ruecklage')"><span>🔒 Zurückgelegt</span><b>${formatCurrency(manRuecklage)}</b><small>Rücklage – gehört noch zum Gewinn, ist nur beiseitegelegt</small></div>
                             <div class="fo-card fo-card--click" onclick="app.foDrill('frei')"><span>Frei verfügbar</span><b style="color:${freiVerfuegbar >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCurrency(freiVerfuegbar)}</b><small>Gewinn abzüglich Rücklage</small></div>` : ''}

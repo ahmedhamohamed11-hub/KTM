@@ -87,6 +87,10 @@
                             sign + formatCurrency(Math.abs(Number(e.amount) || 0)), offen ? 'var(--warning)' : (e.type === 'ausgabe' ? 'var(--danger)' : 'var(--success)'));
                     }
                     body += foSumRow('= Gewinn', formatCurrency(S.gewinn || 0), true);
+                    if (kind === 'gewinn' && S.gewinnRechnungen != null) {
+                        const diff = (S.gewinnRechnungen || 0) - (S.gewinn || 0);
+                        body += `<div style="font-size:12px;color:var(--text-muted);margin-top:10px;line-height:1.5;">Zum Vergleich: <b>Gewinn aus Rechnungen ${formatCurrency(S.gewinnRechnungen)}</b> (Spalte „Gewinn“ bei Rechnungen). Der Unterschied von ${formatCurrency(Math.abs(diff))} kommt von den eigenen Posten${(S.nochOffen || 0) > 0 ? ` und den ${formatCurrency(S.nochOffen)}, die Kunden noch nicht bezahlt haben` : ''}.</div>`;
+                    }
                     if (kind === 'frei') {
                         for (const e of entries.filter(x => x.type === 'ruecklage'))
                             body += foRow(`app.foOpen('openFinanceEntryModal', '${escapeHtml(String(e.id))}')`, `🔒 Rücklage: ${escapeHtml(e.label || '')}`, e.date ? formatDate(e.date) : '', '−' + formatCurrency(Math.abs(Number(e.amount) || 0)), 'var(--accent)');
