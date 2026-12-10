@@ -892,6 +892,9 @@
                     .sort((a, b) => (b.inv.date || '').localeCompare(a.inv.date || ''));
 
                 const openSum = invoices.reduce((s, inv) => invoiceStatus(inv) === 'Storniert' ? s : s + invoiceOpen(inv), 0);
+                // Gewinn je Rechnung (Verkauf ohne USt. − Einkauf) – js/56-ktm-rechnung-gewinn.js
+                const gewinnMap = window.ktmRechnungGewinn ? await window.ktmRechnungGewinn(invoices).catch(() => new Map()) : new Map();
+                const gewinnSum = rows.reduce((s, { inv, st }) => { const g = gewinnMap.get(String(inv.id)); return st === 'Storniert' || !g ? s : s + g.gewinn; }, 0);
 
                 contentArea.innerHTML = `
                     <div class="toolbar">
@@ -904,11 +907,12 @@
                             ${INVOICE_STATUSES.map(s => `<option value="${s}" ${statusFilter === s ? 'selected' : ''}>${s}</option>`).join('')}
                         </select>
                         <div class="toolbar-spacer"></div>
+                        <div class="survey-chip" style="border-color:var(--success);"><span>Gewinn${statusFilter || q ? ' (Auswahl)' : ' gesamt'}</span><strong style="color:var(--success);">${formatCurrency(gewinnSum)}</strong></div>
                         <div class="survey-chip" style="border-color:var(--warning);"><span>Offen gesamt</span><strong style="color:var(--warning);">${formatCurrency(openSum)}</strong></div>
                     </div>
                     <div class="table-container">
                         <table>
-                            <thead><tr><th>Nummer</th><th>Kunde</th><th>Datum</th><th>Fällig</th><th style="text-align:right;">Betrag</th><th style="text-align:right;">Offen</th><th>Status</th><th style="text-align:right;">Aktionen</th></tr></thead>
+                            <thead><tr><th>Nummer</th><th>Kunde</th><th>Datum</th><th>Fällig</th><th style="text-align:right;">Betrag</th><th style="text-align:right;">Gewinn</th><th style="text-align:right;">Offen</th><th>Status</th><th style="text-align:right;">Aktionen</th></tr></thead>
                             <tbody>
                                 ${rows.map(({ inv, st }) => {
                                     const cust = customers.find(c => String(c.id) === String(inv.customerId));
@@ -920,6 +924,7 @@
                                         <td>${formatDate(inv.date)}</td>
                                         <td>${inv.dueDate ? formatDate(inv.dueDate) : '-'}</td>
                                         <td style="text-align:right;"><strong>${formatCurrency(inv.totalPrice || 0)}</strong></td>
+                                        ${(() => { const g = gewinnMap.get(String(inv.id)); return `<td style="text-align:right;"><button type="button" class="rg-cell" title="Einkauf und Gewinn ansehen / ändern" onclick="app.openRechnungGewinn(${idJS(inv.id)})">${g ? `<strong style="color:${g.gewinn < 0 ? 'var(--danger)' : 'var(--success)'};">${formatCurrency(g.gewinn)}</strong>${g.fehlt ? '<small>EK fehlt teilweise</small>' : g.hatOverride ? '<small>EK von Hand</small>' : ''}` : '<small>EK eintragen</small>'}</button></td>`; })()}
                                         <td style="text-align:right;color:${open > 0 ? 'var(--danger)' : 'var(--success)'};font-weight:700;">${formatCurrency(open)}</td>
                                         <td><span class="status-badge ${invoiceStatusClass(st)}">${st}</span></td>
                                         <td style="text-align:right;white-space:nowrap;">
@@ -932,7 +937,7 @@
                                             <button class="btn btn-sm btn-danger" onclick="app.deleteInvoice(${idJS(inv.id)})">${icon('trash')}</button>
                                         </td>
                                     </tr>`;
-                                }).join('') || `<tr><td colspan="8" style="padding:0;"><div class="empty-state"><div style="font-size:40px;">🧾</div><p>Noch keine Rechnungen.<br>Erzeuge eine Rechnung mit einem Klick aus einem Angebot.</p><button class="btn btn-primary" onclick="app.navigate('offers')">Zu den Angeboten</button></div></td></tr>`}
+                                }).join('') || `<tr><td colspan="9" style="padding:0;"><div class="empty-state"><div style="font-size:40px;">🧾</div><p>Noch keine Rechnungen.<br>Erzeuge eine Rechnung mit einem Klick aus einem Angebot.</p><button class="btn btn-primary" onclick="app.navigate('offers')">Zu den Angeboten</button></div></td></tr>`}
                             </tbody>
                         </table>
                     </div>

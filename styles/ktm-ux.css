@@ -38,3 +38,22 @@
   .frost-row-actions[open] { display:block; }
   .ktm-act-group .btn { flex:1 1 auto; }
 }
+
+/* Gewinn je Rechnung (v242) */
+.rg-cell { background:none; border:1px dashed transparent; border-radius:8px; padding:4px 6px; cursor:pointer; text-align:right; display:inline-flex; flex-direction:column; align-items:flex-end; font:inherit; color:inherit; }
+.rg-cell:hover { border-color:var(--accent); background:var(--accent-light, rgba(18,128,143,.08)); }
+.rg-cell small { font-size:10.5px; color:var(--text-muted); font-weight:600; }
+.rg-sum { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
+.rg-sum > div { border:1px solid var(--border); border-radius:var(--radius-sm); padding:8px 10px; display:grid; gap:2px; }
+.rg-sum span { font-size:11px; color:var(--text-muted); text-transform:uppercase; letter-spacing:.3px; font-weight:700; }
+.rg-sum b { font-size:16px; }
+.rg-sum .rg-g { border-color:var(--success); }
+.rg-list { display:grid; gap:6px; }
+.rg-row { display:grid; grid-template-columns:1fr 150px 90px; gap:8px; align-items:center; padding:8px; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.rg-name { font-size:13px; font-weight:600; display:grid; }
+.rg-name small { font-weight:500; color:var(--text-muted); font-size:11px; }
+.rg-in { display:flex; align-items:center; gap:4px; margin:0; }
+.rg-in input { width:90px; text-align:right; }
+.rg-in span { font-size:11px; color:var(--text-muted); white-space:nowrap; }
+.rg-tot { text-align:right; font-weight:700; font-size:13px; }
+@media (max-width:720px) { .rg-row { grid-template-columns:1fr; } .rg-tot { text-align:left; } }
